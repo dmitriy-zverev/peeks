@@ -484,8 +484,9 @@ At the very bottom of the settings window the app version is shown (e.g.,
 
 You don't need to type a string in settings: click the shortcut block with the
 pencil icon, then press a key combo (e.g., `⌘⇧K`) — Snapcode records it in
-`CommandOrControl+Shift+K` format and displays it as `⌘⇧K`. `Esc` cancels
-recording. If the combo is taken by another app or clashes with Snapcode's
+`CommandOrControl+Shift+K` format and displays it as `⌘⇧K`. Global shortcuts are
+temporarily unregistered while recording, so assigning an already used combo
+is captured instead of triggering the app action. `Esc` cancels recording. If the combo is taken by another app or clashes with Snapcode's
 other hotkey, a warning appears in the header — reassign it.
 
 ---

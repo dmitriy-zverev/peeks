@@ -1,6 +1,7 @@
 import * as React from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { unregisterAll } from "@tauri-apps/plugin-global-shortcut";
 import {
   AlertCircle,
   BookOpen,
@@ -267,6 +268,19 @@ export function SettingsDialog({
     window.addEventListener("keydown", handler, true);
     return () => window.removeEventListener("keydown", handler, true);
   }, [recordingHotkey]);
+
+  const recording = recordingHotkey !== null;
+  React.useEffect(() => {
+    if (!recording) return;
+    void emitTo("main", "hotkeys-recording", { recording: true }).catch(
+      () => {},
+    );
+    return () => {
+      void emitTo("main", "hotkeys-recording", { recording: false }).catch(
+        () => {},
+      );
+    };
+  }, [recording]);
 
   React.useEffect(() => {
     if (!open) setRecordingHotkey(null);
@@ -619,9 +633,18 @@ export function SettingsDialog({
                         ? t("settings.hotkeyCancelAria", { label })
                         : t("settings.hotkeyAssignAria", { label })
                     }
-                    onClick={(event) => {
+                    onClick={async (event) => {
                       event.currentTarget.blur();
-                      setRecordingHotkey(recording ? null : field);
+                      if (recording) {
+                        setRecordingHotkey(null);
+                        return;
+                      }
+                      try {
+                        await unregisterAll();
+                      } catch {
+                        // Still enter capture mode if there was nothing to unregister.
+                      }
+                      setRecordingHotkey(field);
                     }}
                     className={cn(
                       "group flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-md border px-2.5 text-left font-mono fs-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",

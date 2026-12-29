@@ -940,6 +940,7 @@ export default function App() {
   // Shortcuts
   // ---------------------------------------------------------------------------
 
+  const shortcutsPausedRef = React.useRef(false);
   const registerShortcuts = React.useCallback(
     async (
       toggleCombo: string,
@@ -996,6 +997,47 @@ export default function App() {
     },
     [tr],
   );
+
+  const resumeShortcuts = React.useCallback(() => {
+    if (!shortcutsPausedRef.current) return;
+    shortcutsPausedRef.current = false;
+    const current = settingsRef.current;
+    void registerShortcuts(
+      current.hotkeyToggle,
+      current.hotkeyScreenshot,
+    ).then(() => {
+      void invoke("update_tray_shortcuts", {
+        toggle: current.hotkeyToggle,
+        screenshot: current.hotkeyScreenshot,
+      }).catch(() => {});
+    });
+  }, [registerShortcuts]);
+
+  React.useEffect(() => {
+    if (!hydrated) return;
+    let disposed = false;
+    let unlisten: UnlistenFn | null = null;
+    listen<{ recording: boolean }>("hotkeys-recording", (event) => {
+      if (event.payload.recording) {
+        shortcutsPausedRef.current = true;
+        for (const combo of registeredShortcutsRef.current) {
+          void unregister(combo).catch(() => {});
+        }
+        registeredShortcutsRef.current = [];
+      } else {
+        resumeShortcuts();
+      }
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, [hydrated, resumeShortcuts]);
 
   // ---------------------------------------------------------------------------
   // Hydration, theme, notifications, shortcuts
@@ -1324,6 +1366,7 @@ export default function App() {
 
     add(
       listen("settings-closed", () => {
+        resumeShortcuts();
         window.requestAnimationFrame(() => {
           textareaRef.current?.focus();
         });
@@ -1377,7 +1420,7 @@ export default function App() {
         }
       });
     };
-  }, [addAttachment, handleOpencodeEvent, openSettings]);
+  }, [addAttachment, handleOpencodeEvent, openSettings, resumeShortcuts]);
 
   React.useEffect(() => {
     const handler = (event: KeyboardEvent) => {
