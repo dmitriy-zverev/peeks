@@ -188,12 +188,12 @@ const en = {
   "input.placeholder": "Ask me…",
   "input.textareaAria": "Prompt to OpenCode",
   "input.cardPositionAria": "Card {current} of {total}",
-  "input.cardPositionTooltip": "Card {current} of {total}\nShift+arrows: switch",
+  "input.cardPositionTooltip": "Card {current} of {total}\nShift+↑/↓: switch",
   "input.sendAria": "Send",
   "input.sendBusyTooltip":
     "OpenCode is working. Wait for the response or press Stop",
   "input.sendTooltip":
-    "Send: Enter\nNew line: Shift+Enter\nPrompt history: ↑/↓ in empty input\nSession cards: Shift+arrows",
+    "Send: Enter\nNew line: Shift+Enter\nPrompt history: ↑/↓ in empty input\nSession cards: Shift+↑/↓\nTabs: Shift+←/→",
   "input.stopping": "Stopping task…",
 
   "usage.fiveHour": "5-hour limit",
@@ -213,7 +213,7 @@ const en = {
   "usage.output": "Output",
   "usage.cache": "Cache",
   "usage.spendAria": "Usage: {value}",
-  "usage.cardsHint": "Shift+arrows: switch cards",
+  "usage.cardsHint": "Shift+↑/↓: switch cards",
 
   "palette.commandsTitle": "OpenCode commands",
   "palette.skillsTitle": "OpenCode skills",
@@ -445,12 +445,12 @@ const ru: Record<TranslationKey, string> = {
   "input.placeholder": "Спроси меня…",
   "input.textareaAria": "Запрос к OpenCode",
   "input.cardPositionAria": "Карточка {current} из {total}",
-  "input.cardPositionTooltip": "Карточка {current} из {total}\nShift+стрелки: переключение",
+  "input.cardPositionTooltip": "Карточка {current} из {total}\nShift+↑/↓: переключение",
   "input.sendAria": "Отправить",
   "input.sendBusyTooltip":
     "OpenCode работает. Дождитесь ответа или нажмите «Стоп»",
   "input.sendTooltip":
-    "Отправить: Enter\nПеренос строки: Shift+Enter\nИстория промптов: ↑/↓ в пустом поле\nКарточки сессии: Shift+стрелки",
+    "Отправить: Enter\nПеренос строки: Shift+Enter\nИстория промптов: ↑/↓ в пустом поле\nКарточки сессии: Shift+↑/↓\nВкладки: Shift+←/→",
   "input.stopping": "Останавливаем задачу…",
 
   "usage.fiveHour": "5-часовой лимит",
@@ -470,7 +470,7 @@ const ru: Record<TranslationKey, string> = {
   "usage.output": "Вывод",
   "usage.cache": "Кэш",
   "usage.spendAria": "Расходы: {value}",
-  "usage.cardsHint": "Shift+стрелки: переключение карточек",
+  "usage.cardsHint": "Shift+↑/↓: переключение карточек",
 
   "palette.commandsTitle": "Команды OpenCode",
   "palette.skillsTitle": "Скиллы OpenCode",

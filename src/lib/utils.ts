@@ -36,6 +36,25 @@ export function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
+/** UI surfaces that own their keyboard shortcuts while they are open. */
+export const SHORTCUT_OVERLAY_SELECTOR =
+  '[data-slot="dialog-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="tooltip-content"]';
+
+export function hasOpenShortcutOverlay(): boolean {
+  return document.querySelector(SHORTCUT_OVERLAY_SELECTOR) !== null;
+}
+
+/** Editable elements receive their own keys unless a handler already used them. */
+export function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  return (
+    target.closest(
+      'input, textarea, select, [contenteditable=""], [contenteditable="true"]',
+    ) !== null
+  );
+}
+
 /** Pretty label for macOS shortcuts: CommandOrControl -> ⌘. */
 export function prettyShortcut(shortcut: string): string {
   return shortcut

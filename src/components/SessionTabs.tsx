@@ -22,9 +22,18 @@ export function SessionTabs({
 }: SessionTabsProps) {
   const t = useT();
   const listRef = React.useRef<HTMLDivElement | null>(null);
+  const dragRef = React.useRef<{
+    pointerId: number;
+    startX: number;
+    startScroll: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressClickRef = React.useRef(false);
+  const [dragging, setDragging] = React.useState(false);
 
   // Keep the active tab visible inside the strip without scrolling any outer
-  // container or the window vertically.
+  // container or the window vertically. Minimal horizontal delta is the
+  // equivalent of `nearest` alignment; reduced motion skips the animation.
   React.useEffect(() => {
     const container = listRef.current;
     if (!container || !activeTab) return;
@@ -34,12 +43,11 @@ export function SessionTabs({
     if (!active) return;
     const containerRect = container.getBoundingClientRect();
     const activeRect = active.getBoundingClientRect();
-    const margin = 4;
     let delta = 0;
-    if (activeRect.left < containerRect.left + margin) {
-      delta = activeRect.left - containerRect.left - margin;
-    } else if (activeRect.right > containerRect.right - margin) {
-      delta = activeRect.right - containerRect.right + margin;
+    if (activeRect.left < containerRect.left) {
+      delta = activeRect.left - containerRect.left;
+    } else if (activeRect.right > containerRect.right) {
+      delta = activeRect.right - containerRect.right;
     }
     if (delta === 0) return;
     const reduced = window.matchMedia(
@@ -51,12 +59,84 @@ export function SessionTabs({
     });
   }, [activeTab, tabs]);
 
+  // Translate vertical wheel/trackpad movement into horizontal strip scroll
+  // while the strip actually overflows; the listener is non-passive so the
+  // page/window does not absorb the gesture.
+  React.useEffect(() => {
+    const container = listRef.current;
+    if (!container) return;
+    const onWheel = (event: WheelEvent) => {
+      if (container.scrollWidth <= container.clientWidth) return;
+      const delta =
+        Math.abs(event.deltaX) > Math.abs(event.deltaY)
+          ? event.deltaX
+          : event.deltaY;
+      if (delta === 0) return;
+      event.preventDefault();
+      container.scrollLeft += delta;
+    };
+    container.addEventListener("wheel", onWheel, { passive: false });
+    return () => container.removeEventListener("wheel", onWheel);
+  }, []);
+
+  const endDrag = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (drag.moved) suppressClickRef.current = true;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    dragRef.current = null;
+    setDragging(false);
+  };
+
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    suppressClickRef.current = false;
+    if (event.pointerType !== "mouse" || event.button !== 0) return;
+    const container = event.currentTarget;
+    if (container.scrollWidth <= container.clientWidth) return;
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startScroll: container.scrollLeft,
+      moved: false,
+    };
+  };
+
+  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const dx = event.clientX - drag.startX;
+    if (!drag.moved) {
+      if (Math.abs(dx) < 4) return;
+      drag.moved = true;
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setDragging(true);
+    }
+    event.currentTarget.scrollLeft = drag.startScroll - dx;
+  };
+
+  const handleClickCapture = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!suppressClickRef.current) return;
+    suppressClickRef.current = false;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
   return (
     <div
       ref={listRef}
       role="tablist"
       aria-label={t("tabs.listAria")}
-      className="mt-1 flex h-7 w-full min-w-0 shrink-0 flex-nowrap items-center gap-1 overflow-x-auto overflow-y-hidden px-1 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onClickCapture={handleClickCapture}
+      className={cn(
+        "mt-1 flex h-7 w-full min-w-0 shrink-0 flex-nowrap items-center gap-1 overflow-x-auto overflow-y-hidden px-1 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+        dragging && "cursor-grabbing select-none",
+      )}
     >
       {tabs.map((tab) => {
         const active = tab.id === activeTab;

@@ -16,7 +16,11 @@ import {
 import { UsageIndicator } from "@/components/UsageIndicator";
 import { useT } from "@/lib/i18n";
 import type { Attachment, UsageInfo } from "@/lib/opencode";
-import { cn, prettyShortcut } from "@/lib/utils";
+import {
+  cn,
+  hasOpenShortcutOverlay,
+  prettyShortcut,
+} from "@/lib/utils";
 
 const BASE_TEXTAREA_HEIGHT = 40;
 const MAX_TEXTAREA_HEIGHT = 140;
@@ -40,6 +44,7 @@ interface PromptInputProps {
   onPaletteKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => boolean;
   onHistoryNavigate?: (direction: "older" | "newer") => boolean;
   onCardNavigate?: (direction: "older" | "newer") => void;
+  onTabNavigate?: (direction: "previous" | "next") => void;
   cardPosition?: { current: number; total: number } | null;
   usage: UsageInfo | null;
   usageLoading?: boolean;
@@ -65,6 +70,7 @@ export function PromptInput({
   onPaletteKeyDown,
   onHistoryNavigate,
   onCardNavigate,
+  onTabNavigate,
   cardPosition,
   usage,
   usageLoading,
@@ -89,23 +95,31 @@ export function PromptInput({
   }, [value, resize]);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.defaultPrevented) return;
     const modified = event.metaKey || event.ctrlKey || event.altKey;
-    if (
-      onCardNavigate &&
+    const plainShift =
       event.shiftKey &&
       !modified &&
       !event.nativeEvent.isComposing &&
-      (event.key === "ArrowUp" ||
-        event.key === "ArrowDown" ||
-        event.key === "ArrowLeft" ||
-        event.key === "ArrowRight")
+      !hasOpenShortcutOverlay();
+    // Shift+Left/Right switch session tabs before selecting text in the input.
+    if (
+      plainShift &&
+      !event.repeat &&
+      onTabNavigate &&
+      (event.key === "ArrowLeft" || event.key === "ArrowRight")
     ) {
       event.preventDefault();
-      onCardNavigate(
-        event.key === "ArrowUp" || event.key === "ArrowLeft"
-          ? "older"
-          : "newer",
-      );
+      onTabNavigate(event.key === "ArrowLeft" ? "previous" : "next");
+      return;
+    }
+    if (
+      plainShift &&
+      onCardNavigate &&
+      (event.key === "ArrowUp" || event.key === "ArrowDown")
+    ) {
+      event.preventDefault();
+      onCardNavigate(event.key === "ArrowUp" ? "older" : "newer");
       return;
     }
     if (paletteActive && onPaletteKeyDown?.(event)) return;

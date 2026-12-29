@@ -106,7 +106,12 @@ import {
   type TranslationParams,
 } from "@/lib/i18n";
 import { useDelayedFlag } from "@/lib/useDelayedFlag";
-import { cn, fileToDataUrl } from "@/lib/utils";
+import {
+  cn,
+  fileToDataUrl,
+  hasOpenShortcutOverlay,
+  isEditableTarget,
+} from "@/lib/utils";
 
 const Markdown = React.lazy(() =>
   import("@/components/Markdown").then((module) => ({
@@ -215,6 +220,8 @@ export default function App() {
   tabsRef.current = tabs;
   const activeTabRef = React.useRef(activeTab);
   activeTabRef.current = activeTab;
+  const tabsRef = React.useRef(tabs);
+  tabsRef.current = tabs;
   const switchingSessionRef = React.useRef(false);
   const userPromptRef = React.useRef(userPrompt);
   userPromptRef.current = userPrompt;
@@ -227,6 +234,9 @@ export default function App() {
   const cardNavigateRef = React.useRef<(direction: "older" | "newer") => void>(
     () => {},
   );
+  const tabNavigateRef = React.useRef<
+    (direction: "previous" | "next") => void
+  >(() => {});
   const settingsRef = React.useRef(settings);
   settingsRef.current = settings;
   const workspaceRef = React.useRef(workspace);
@@ -2071,19 +2081,21 @@ export default function App() {
       ) {
         return;
       }
-      const direction =
-        event.key === "ArrowUp" || event.key === "ArrowLeft"
-          ? "older"
-          : event.key === "ArrowDown" || event.key === "ArrowRight"
-            ? "newer"
-            : null;
-      if (!direction) return;
-      const overlay = document.querySelector(
-        '[data-slot="dialog-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="tooltip-content"]',
-      );
-      if (overlay) return;
+      const isCardKey = event.key === "ArrowUp" || event.key === "ArrowDown";
+      const isTabKey = event.key === "ArrowLeft" || event.key === "ArrowRight";
+      if (!isCardKey && !isTabKey) return;
+      if (hasOpenShortcutOverlay()) return;
+      if (isEditableTarget(event.target)) return;
+      if (isTabKey) {
+        if (event.repeat) return;
+        event.preventDefault();
+        tabNavigateRef.current(
+          event.key === "ArrowLeft" ? "previous" : "next",
+        );
+        return;
+      }
       event.preventDefault();
-      cardNavigateRef.current(direction);
+      cardNavigateRef.current(event.key === "ArrowUp" ? "older" : "newer");
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
@@ -2365,6 +2377,21 @@ export default function App() {
       stopLocalRunForSwitch,
     ],
   );
+
+  const navigateTab = React.useCallback(
+    (direction: "previous" | "next") => {
+      const list = tabsRef.current;
+      if (list.length < 2) return;
+      const index = list.findIndex((tab) => tab.id === activeTabRef.current);
+      if (index < 0) return;
+      const target =
+        direction === "previous" ? list[index - 1] : list[index + 1];
+      if (!target) return;
+      void selectTab(target);
+    },
+    [selectTab],
+  );
+  tabNavigateRef.current = navigateTab;
 
   const closeTab = React.useCallback(
     async (tab: SessionTab) => {
@@ -3059,6 +3086,7 @@ export default function App() {
                 onPaletteKeyDown={handlePaletteKeyDown}
                 onHistoryNavigate={handleHistoryNavigate}
                 onCardNavigate={(direction) => void navigateCards(direction)}
+                onTabNavigate={navigateTab}
                 cardPosition={cardPosition}
                 usage={usage}
                 usageLoading={usageLoading}
