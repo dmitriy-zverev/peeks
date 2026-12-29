@@ -112,6 +112,9 @@ const en = {
   "settings.fontSizeHint":
     "Size of response text, input field and UI elements ({min}–{max} px).",
   "settings.fontFamily": "Font family",
+  "settings.fontFamilySearch": "Search font…",
+  "settings.fontFamilyEmpty": "No fonts found",
+  "settings.fontFamilyLoading": "Loading fonts…",
   "settings.fontFamilyHint":
     "Defaults to JetBrainsMono Nerd Font (JetBrains Nerd Font). The font must be installed on your system.",
   "settings.language": "Language",
@@ -338,6 +341,9 @@ const ru: Record<TranslationKey, string> = {
   "settings.fontSizeHint":
     "Размер текста ответа, поля ввода и элементов интерфейса ({min}–{max} px).",
   "settings.fontFamily": "Шрифт",
+  "settings.fontFamilySearch": "Поиск шрифта…",
+  "settings.fontFamilyEmpty": "Шрифты не найдены",
+  "settings.fontFamilyLoading": "Загружаем шрифты…",
   "settings.fontFamilyHint":
     "По умолчанию JetBrainsMono Nerd Font (Nerd Font от JetBrains). Шрифт должен быть установлен в системе.",
   "settings.language": "Язык",

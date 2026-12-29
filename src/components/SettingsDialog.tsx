@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 
+import { FontSelect } from "@/components/FontSelect";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -784,14 +785,9 @@ export function SettingsDialog({
               />
             </span>
           </div>
-          <Input
-            id="settings-font-family"
-            aria-label={t("settings.fontFamily")}
+          <FontSelect
             value={draft.fontFamily}
-            onChange={(event) => update("fontFamily", event.target.value)}
-            placeholder={DEFAULT_FONT_FAMILY}
-            className="mt-1.5 h-8 fs-ui-md"
-            spellCheck={false}
+            onChange={(font) => update("fontFamily", font)}
           />
         </Field>
 

@@ -575,6 +575,9 @@ type OpenCodeEvent =
   `~/.local/share/opencode/opencode.db` через `sqlite3` read-only, без
   загрузки всей базы в память; сниппеты и число совпадений). Результаты
   объединяются, выбор пункта открывает сессию через `select_chat_session`.
+- `FontSelect.tsx` — combobox шрифтов в настройках (`Popover` + `Command`,
+  поиск по списку); список семейств отдаёт команда `list_font_families`
+  (`fonts.rs`, CoreText `CTFontManagerCopyAvailableFontFamilyNames`).
 - `PromptInput.tsx` — превью вложений, кнопки камеры/скрепки, textarea с
   автоувеличением (40–140 px), отправка `Enter` / `Shift+Enter`, вставка
   изображений из буфера, история промптов `↑/↓` в пустом поле

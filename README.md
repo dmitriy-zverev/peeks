@@ -149,8 +149,8 @@ automatically.
 - **Working directories**: folder picker, history of the last 5 directories,
   default directory, last folder remembered.
 - **Separate settings window**: directory, model, CLI flags, binary path,
-  hotkeys, theme (system / dark / light), font. The app version is shown at the
-  bottom.
+  hotkeys, theme (system / dark / light), font size and a searchable dropdown of
+  installed system font families. The app version is shown at the bottom.
 - **Stop a task** with the "Stop" button or from the tray menu (`SIGTERM`, then
   `SIGKILL`).
 - **Auto-cleanup** of temporary screenshots on attachment removal, chat clear

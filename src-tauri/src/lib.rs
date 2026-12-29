@@ -1,3 +1,4 @@
+mod fonts;
 mod opencode;
 mod opencode_api;
 mod tray;
@@ -132,6 +133,7 @@ pub fn run() {
             opencode::select_chat_session,
             opencode::get_session_cards,
             opencode::search_session_content,
+            fonts::list_font_families,
             opencode::save_temp_image,
             opencode::read_image_data_url,
             opencode::capture_screenshot,
