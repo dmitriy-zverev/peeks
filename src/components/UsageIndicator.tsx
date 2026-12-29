@@ -4,6 +4,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { useI18n } from "@/lib/i18n";
+import { useDelayedFlag } from "@/lib/useDelayedFlag";
 import type {
   GoUsage,
   SpendStats,
@@ -14,6 +15,7 @@ import { cn } from "@/lib/utils";
 
 interface UsageIndicatorProps {
   usage: UsageInfo | null;
+  loading?: boolean;
   cardPosition?: { current: number; total: number } | null;
   /** Provider of the effective model; empty when the model is unknown. */
   provider?: string;
@@ -112,7 +114,7 @@ function CardsCounter({
             current: cardPosition.current,
             total: cardPosition.total,
           })}
-          className="flex h-10 shrink-0 items-center px-1.5 fs-ui-sm tabular-nums text-muted-foreground"
+          className="flex h-10 w-[58px] shrink-0 items-center justify-center fs-ui-sm tabular-nums text-muted-foreground"
         >
           {cardPosition.current}/{cardPosition.total}
         </span>
@@ -317,6 +319,7 @@ function SpendTooltip({
 
 export function UsageIndicator({
   usage,
+  loading = false,
   cardPosition,
   provider = "",
 }: UsageIndicatorProps) {
@@ -326,6 +329,52 @@ export function UsageIndicator({
   const hasCounter = !!cardPosition && cardPosition.total > 1;
   const go = usage?.go ?? null;
   const showGo = !!go && (!provider || provider === "opencode-go");
+  const counterLabel = hasCounter
+    ? `${cardPosition.current}/${cardPosition.total}`
+    : "";
+  const counterTextClass =
+    counterLabel.length >= 7
+      ? "text-[9px]"
+      : counterLabel.length === 6
+        ? "text-[10px]"
+        : "text-[11px]";
+  const ringWidth = hasCounter ? 58 : 40;
+  const showSkeleton = useDelayedFlag(!usage && loading, 350);
+
+  if (!usage && loading) {
+    if (showSkeleton) {
+      return (
+        <span
+          role="img"
+          aria-label={t("usage.loadingAria")}
+          className="relative inline-flex h-10 shrink-0 items-center justify-center text-muted-foreground"
+          style={{ width: ringWidth }}
+        >
+          <span className="absolute inset-[3px] animate-pulse rounded-full bg-muted/70 motion-reduce:animate-none" />
+          {hasCounter && (
+            <span
+              className={cn(
+                "relative select-none tabular-nums leading-none",
+                counterTextClass,
+              )}
+            >
+              {counterLabel}
+            </span>
+          )}
+        </span>
+      );
+    }
+    if (hasCounter && cardPosition) {
+      return <CardsCounter cardPosition={cardPosition} />;
+    }
+    return (
+      <span
+        aria-hidden="true"
+        className="inline-flex h-10 shrink-0"
+        style={{ width: ringWidth }}
+      />
+    );
+  }
 
   if (!usage) {
     return hasCounter && cardPosition ? (
@@ -336,16 +385,6 @@ export function UsageIndicator({
   if (showGo && go) {
     const rollingPercent = Math.round(clampPercent(go.rolling.percent));
     const weeklyPercent = Math.round(clampPercent(go.weekly.percent));
-    const counterLabel = hasCounter
-      ? `${cardPosition.current}/${cardPosition.total}`
-      : "";
-    const counterTextClass =
-      counterLabel.length >= 7
-        ? "text-[9px]"
-        : counterLabel.length === 6
-          ? "text-[10px]"
-          : "text-[11px]";
-    const ringWidth = hasCounter ? 58 : 40;
     return (
       <Tooltip>
         <TooltipTrigger asChild>
@@ -361,7 +400,7 @@ export function UsageIndicator({
             <svg
               viewBox={`0 0 ${ringWidth} 40`}
               aria-hidden="true"
-              className="absolute inset-0 size-full"
+              className="absolute inset-0 size-full animate-in fade-in-0 duration-200 motion-reduce:animate-none"
             >
               <MeterArc top percent={go.rolling.percent} width={ringWidth} />
               <MeterArc

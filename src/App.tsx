@@ -152,6 +152,7 @@ export default function App() {
   const [modelsLoading, setModelsLoading] = React.useState(false);
   const [modelsError, setModelsError] = React.useState<string | null>(null);
   const [usage, setUsage] = React.useState<UsageInfo | null>(null);
+  const [usageLoading, setUsageLoading] = React.useState(true);
   const [paletteData, setPaletteData] = React.useState<Palette>(EMPTY_PALETTE);
   const [paletteLoading, setPaletteLoading] = React.useState(false);
   const [paletteError, setPaletteError] = React.useState<string | null>(null);
@@ -261,6 +262,9 @@ export default function App() {
   const modelsInFlightRef = React.useRef<string | null>(null);
   const usageSeqRef = React.useRef(0);
   const usageLoadRef = React.useRef<() => void>(() => {});
+  const usageRef = React.useRef<UsageInfo | null>(null);
+  usageRef.current = usage;
+  const usageWorkspaceRef = React.useRef("");
   const syncSeqRef = React.useRef(0);
   const syncChatStateRef = React.useRef<() => void>(() => {});
 
@@ -376,19 +380,28 @@ export default function App() {
   const loadUsage = React.useCallback(async (ws: string, binary: string) => {
     if (!ws) {
       usageSeqRef.current += 1;
+      usageRef.current = null;
       setUsage(null);
+      setUsageLoading(false);
       return;
     }
     const seq = ++usageSeqRef.current;
+    if (usageRef.current === null) setUsageLoading(true);
     try {
       const info = await invoke<UsageInfo | null>("get_usage_info", {
         binary: binary.trim() ? binary.trim() : null,
         workspace: ws,
       });
       if (seq !== usageSeqRef.current) return;
+      usageRef.current = info ?? null;
       setUsage(info ?? null);
+      setUsageLoading(false);
     } catch {
-      if (seq === usageSeqRef.current) setUsage(null);
+      if (seq === usageSeqRef.current) {
+        usageRef.current = null;
+        setUsage(null);
+        setUsageLoading(false);
+      }
     }
   }, []);
 
@@ -404,10 +417,20 @@ export default function App() {
   React.useEffect(() => {
     if (!hydrated || !workspace) {
       usageSeqRef.current += 1;
+      usageWorkspaceRef.current = "";
+      usageRef.current = null;
       setUsage(null);
+      setUsageLoading(false);
       return;
     }
     const ws = workspace;
+    if (usageWorkspaceRef.current !== ws) {
+      usageWorkspaceRef.current = ws;
+      usageSeqRef.current += 1;
+      usageRef.current = null;
+      setUsage(null);
+      setUsageLoading(true);
+    }
     const binary = settings.opencodePath;
     void loadUsage(ws, binary);
     const timer = window.setInterval(() => {
@@ -2899,6 +2922,7 @@ export default function App() {
                 onCardNavigate={(direction) => void navigateCards(direction)}
                 cardPosition={cardPosition}
                 usage={usage}
+                usageLoading={usageLoading}
                 modelProvider={modelProvider}
               />
             </div>

@@ -42,6 +42,7 @@ interface PromptInputProps {
   onCardNavigate?: (direction: "older" | "newer") => void;
   cardPosition?: { current: number; total: number } | null;
   usage: UsageInfo | null;
+  usageLoading?: boolean;
   modelProvider?: string;
 }
 
@@ -66,6 +67,7 @@ export function PromptInput({
   onCardNavigate,
   cardPosition,
   usage,
+  usageLoading,
   modelProvider,
 }: PromptInputProps) {
   const t = useT();
@@ -246,6 +248,7 @@ export function PromptInput({
 
         <UsageIndicator
           usage={usage}
+          loading={usageLoading}
           cardPosition={cardPosition}
           provider={modelProvider}
         />

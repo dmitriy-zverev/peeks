@@ -199,6 +199,7 @@ const en = {
   "usage.today": "today",
   "usage.ringAria":
     "OpenCode Go limits: 5-hour {rolling}%, 7-day {weekly}%",
+  "usage.loadingAria": "Loading usage…",
   "usage.tokensShort": "tok",
   "usage.spendTitle": "API usage",
   "usage.currentSession": "Current session",
@@ -450,6 +451,7 @@ const ru: Record<TranslationKey, string> = {
   "usage.today": "сегодня",
   "usage.ringAria":
     "Лимиты OpenCode Go: 5-часовой {rolling}%, 7-дневный {weekly}%",
+  "usage.loadingAria": "Загружаем лимиты…",
   "usage.tokensShort": "ток.",
   "usage.spendTitle": "Расходы API",
   "usage.currentSession": "Текущая сессия",
