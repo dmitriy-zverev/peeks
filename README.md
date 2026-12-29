@@ -482,6 +482,9 @@ At the very bottom of the settings window the app version is shown (e.g.,
 | Show / hide window | `⌘⇧Space` | Settings → Hotkeys |
 | Screenshot to chat | `⌘⇧S` | Settings → Hotkeys |
 
+In-app shortcuts while the Snapcode window is focused: `⌘F` opens session
+search, `⌘N` starts a new chat, `⌘H` opens chat history.
+
 You don't need to type a string in settings: click the shortcut block with the
 pencil icon, then press a key combo (e.g., `⌘⇧K`) — Snapcode records it in
 `CommandOrControl+Shift+K` format and displays it as `⌘⇧K`. Global shortcuts are

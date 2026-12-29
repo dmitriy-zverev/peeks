@@ -2084,6 +2084,57 @@ export default function App() {
     ],
   );
 
+  React.useEffect(() => {
+    const focusMenuInput = () => {
+      window.requestAnimationFrame(() => {
+        const input = document.querySelector<HTMLInputElement>(
+          '[data-slot="popover-content"] [data-slot="command-input"]',
+        );
+        input?.focus();
+        input?.select();
+      });
+    };
+    const handler = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.repeat) return;
+      if (
+        !event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.shiftKey
+      ) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key === "f") {
+        event.preventDefault();
+        closePromptPalette();
+        if (openMenuRef.current === "search") {
+          focusMenuInput();
+        } else {
+          void handleMenuOpenChange("search", true);
+        }
+        return;
+      }
+      if (key === "n") {
+        event.preventDefault();
+        closeOpenMenuRef.current();
+        clearChat();
+        return;
+      }
+      if (key === "h") {
+        event.preventDefault();
+        closePromptPalette();
+        if (openMenuRef.current === "history") {
+          focusMenuInput();
+        } else {
+          void handleMenuOpenChange("history", true);
+        }
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [clearChat, closePromptPalette, handleMenuOpenChange]);
+
   const handleSaveSettings = React.useCallback(
     async (next: Settings): Promise<string | null> => {
       let ws = workspaceRef.current;
