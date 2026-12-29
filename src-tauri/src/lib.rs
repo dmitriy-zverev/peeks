@@ -133,6 +133,7 @@ pub fn run() {
             opencode::select_chat_session,
             opencode::get_session_cards,
             opencode::search_session_content,
+            opencode::get_usage_info,
             fonts::list_font_families,
             opencode::save_temp_image,
             opencode::read_image_data_url,

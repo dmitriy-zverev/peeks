@@ -144,6 +144,11 @@ automatically.
   (previous prompt and its answer) like a feed; `↑/↓` in an empty input cycles
   through sent prompts for the folder, the history icon opens past OpenCode
   sessions, and the search icon finds them with typo-tolerant fuzzy search.
+- **Usage indicator in the prompt bar**: a two-part ring around the card counter
+  (top — 5-hour limit, bottom — weekly limit) drains from right to left as the
+  OpenCode Go allowance is used; hovering shows percentages and reset times.
+  Without a Go subscription or on third-party/paid models it shows tokens
+  spent and/or cost instead.
 - **Markdown** with GFM, monochrome syntax highlighting, "Copy code" and "Copy
   response" buttons; external links open in the browser.
 - **Attachments**: region screenshot, image picker, paste from clipboard
@@ -166,8 +171,9 @@ automatically.
 - **Two interface languages**: Russian and English — switchable in settings
   (including the tray, notifications and the settings window title).
 - **Minimal resource usage**: lazy loading of models, palette and markdown
-  stack, streaming throttling (≤ ~14 updates/s), no timers or polling while
-  idle, monochrome theme without color layers.
+  stack, streaming throttling (≤ ~14 updates/s), usage limits refresh only
+  while the window is visible and after each run, monochrome theme without
+  color layers.
 
 ---
 

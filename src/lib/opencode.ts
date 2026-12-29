@@ -100,6 +100,36 @@ export interface ChatCard {
   created: number;
 }
 
+export interface UsageMeter {
+  percent: number;
+  limited: boolean;
+  resets_at: number;
+}
+
+export interface GoUsage {
+  rolling: UsageMeter;
+  weekly: UsageMeter;
+  monthly: UsageMeter | null;
+  usage_url: string | null;
+}
+
+export interface SpendStats {
+  cost: number;
+  tokens_input: number;
+  tokens_output: number;
+  tokens_reasoning: number;
+  tokens_cache_read: number;
+  tokens_cache_write: number;
+  tokens_total: number;
+  sessions: number;
+}
+
+export interface UsageInfo {
+  go: GoUsage | null;
+  session: SpendStats;
+  total: SpendStats;
+}
+
 export interface Attachment {
   path: string;
   name: string;

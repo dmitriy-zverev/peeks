@@ -13,8 +13,9 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { UsageIndicator } from "@/components/UsageIndicator";
 import { useT } from "@/lib/i18n";
-import type { Attachment } from "@/lib/opencode";
+import type { Attachment, UsageInfo } from "@/lib/opencode";
 import { cn, prettyShortcut } from "@/lib/utils";
 
 const BASE_TEXTAREA_HEIGHT = 40;
@@ -40,6 +41,8 @@ interface PromptInputProps {
   onHistoryNavigate?: (direction: "older" | "newer") => boolean;
   onCardNavigate?: (direction: "older" | "newer") => void;
   cardPosition?: { current: number; total: number } | null;
+  usage: UsageInfo | null;
+  modelProvider?: string;
 }
 
 export function PromptInput({
@@ -62,6 +65,8 @@ export function PromptInput({
   onHistoryNavigate,
   onCardNavigate,
   cardPosition,
+  usage,
+  modelProvider,
 }: PromptInputProps) {
   const t = useT();
   const resize = React.useCallback(() => {
@@ -239,27 +244,11 @@ export function PromptInput({
           className="max-h-[140px] min-h-10 w-full flex-1 resize-none border-0 bg-transparent px-1.5 py-2 fs-app leading-[1.45] text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-0"
         />
 
-        {cardPosition && cardPosition.total > 1 && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span
-                aria-label={t("input.cardPositionAria", {
-                  current: cardPosition.current,
-                  total: cardPosition.total,
-                })}
-                className="prompt-tool-btn flex h-7 shrink-0 items-center px-1.5 fs-ui-sm tabular-nums text-muted-foreground"
-              >
-                {cardPosition.current}/{cardPosition.total}
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="bottom" className="whitespace-pre-line">
-              {t("input.cardPositionTooltip", {
-                current: cardPosition.current,
-                total: cardPosition.total,
-              })}
-            </TooltipContent>
-          </Tooltip>
-        )}
+        <UsageIndicator
+          usage={usage}
+          cardPosition={cardPosition}
+          provider={modelProvider}
+        />
 
         <Tooltip>
           <TooltipTrigger asChild>

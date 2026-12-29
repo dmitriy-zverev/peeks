@@ -99,6 +99,43 @@ pub struct SessionContentMatch {
     pub hits: u32,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct UsageMeter {
+    #[serde(default)]
+    pub percent: f64,
+    #[serde(default)]
+    pub limited: bool,
+    #[serde(default, rename(deserialize = "resetsAt", serialize = "resets_at"))]
+    pub resets_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GoUsage {
+    pub rolling: UsageMeter,
+    pub weekly: UsageMeter,
+    pub monthly: Option<UsageMeter>,
+    pub usage_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct SpendStats {
+    pub cost: f64,
+    pub tokens_input: i64,
+    pub tokens_output: i64,
+    pub tokens_reasoning: i64,
+    pub tokens_cache_read: i64,
+    pub tokens_cache_write: i64,
+    pub tokens_total: i64,
+    pub sessions: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct UsageInfo {
+    pub go: Option<GoUsage>,
+    pub session: SpendStats,
+    pub total: SpendStats,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct ChatStoreFile {
     #[serde(default)]
@@ -2342,6 +2379,149 @@ pub async fn search_session_content(query: String) -> Result<Vec<SessionContentM
         .map_err(|err| format!("Ошибка поиска по сессиям: {err}"))?
 }
 
+fn parse_go_usage(value: &Value) -> Option<GoUsage> {
+    let data = value.get("data")?;
+    let go = data.get("go")?.as_object()?;
+    let rolling = serde_json::from_value::<UsageMeter>(go.get("rolling")?.clone()).ok()?;
+    let weekly = serde_json::from_value::<UsageMeter>(go.get("weekly")?.clone()).ok()?;
+    let monthly = go
+        .get("monthly")
+        .and_then(|meter| serde_json::from_value::<UsageMeter>(meter.clone()).ok());
+    let usage_url = data
+        .pointer("/workspace/usageURL")
+        .and_then(Value::as_str)
+        .filter(|url| !url.is_empty())
+        .map(str::to_string);
+    Some(GoUsage {
+        rolling,
+        weekly,
+        monthly,
+        usage_url,
+    })
+}
+
+fn parse_spend_row(line: &str) -> Option<(&str, SpendStats)> {
+    let mut parts = line.split('\u{1f}');
+    let kind = parts.next()?.trim();
+    let cost = parts.next()?.trim().parse::<f64>().unwrap_or(0.0);
+    let tokens_input = parts.next()?.trim().parse::<i64>().unwrap_or(0);
+    let tokens_output = parts.next()?.trim().parse::<i64>().unwrap_or(0);
+    let tokens_reasoning = parts.next()?.trim().parse::<i64>().unwrap_or(0);
+    let tokens_cache_read = parts.next()?.trim().parse::<i64>().unwrap_or(0);
+    let tokens_cache_write = parts.next()?.trim().parse::<i64>().unwrap_or(0);
+    let sessions = parts.next()?.trim().parse::<i64>().unwrap_or(0);
+    let tokens_total = tokens_input
+        .saturating_add(tokens_output)
+        .saturating_add(tokens_reasoning)
+        .saturating_add(tokens_cache_read)
+        .saturating_add(tokens_cache_write);
+    Some((
+        kind,
+        SpendStats {
+            cost,
+            tokens_input,
+            tokens_output,
+            tokens_reasoning,
+            tokens_cache_read,
+            tokens_cache_write,
+            tokens_total,
+            sessions,
+        },
+    ))
+}
+
+fn parse_local_spend(output: &str) -> (SpendStats, SpendStats) {
+    let mut session = SpendStats::default();
+    let mut total = SpendStats::default();
+    for line in output.lines() {
+        if let Some((kind, stats)) = parse_spend_row(line) {
+            if kind == "session" {
+                session = stats;
+            } else if kind == "total" {
+                total = stats;
+            }
+        }
+    }
+    (session, total)
+}
+
+fn local_spend_stats(session_id: &str) -> (SpendStats, SpendStats) {
+    let empty = (SpendStats::default(), SpendStats::default());
+    let Some(db_path) = opencode_storage_path() else {
+        return empty;
+    };
+    let sqlite = if Path::new("/usr/bin/sqlite3").is_file() {
+        "/usr/bin/sqlite3"
+    } else {
+        "sqlite3"
+    };
+    let uri = format!("file:{}?mode=ro", db_path.to_string_lossy());
+    let escaped = session_id.replace('\'', "''");
+    let columns = "coalesce(sum(cost),0)||char(31)||coalesce(sum(tokens_input),0)||char(31)||coalesce(sum(tokens_output),0)||char(31)||coalesce(sum(tokens_reasoning),0)||char(31)||coalesce(sum(tokens_cache_read),0)||char(31)||coalesce(sum(tokens_cache_write),0)||char(31)||count(*)";
+    let sql = format!(
+        "SELECT 'session'||char(31)||{columns} FROM session_v2 WHERE id='{escaped}' UNION ALL SELECT 'total'||char(31)||{columns} FROM session_v2 WHERE coalesce(json_extract(model,'$.providerID'),'') != 'opencode-go'"
+    );
+    let output = match Command::new(sqlite)
+        .args(["-batch", "-noheader", &uri, &sql])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    {
+        Ok(output) if output.status.success() => output,
+        _ => return empty,
+    };
+    parse_local_spend(&String::from_utf8_lossy(&output.stdout))
+}
+
+async fn fetch_go_usage(binary: &str, path_env: &str, cwd: &str) -> Option<GoUsage> {
+    let binary = binary.to_string();
+    let path_env = path_env.to_string();
+    let service = tauri::async_runtime::spawn_blocking(move || {
+        opencode_api::ensure_service(&binary, &path_env)
+    })
+    .await
+    .ok()?
+    .ok()?;
+    let client = opencode_api::http_client().ok()?;
+    let value = opencode_api::fetch_json(&client, &service, "/api/experimental/usage/limits", cwd)
+        .await
+        .ok()?;
+    parse_go_usage(&value)
+}
+
+/// OpenCode Go allowance (5-hour / weekly limits) plus local token and cost
+/// totals used as a fallback when no Go subscription is active.
+#[tauri::command]
+pub async fn get_usage_info(
+    app: AppHandle,
+    binary: Option<String>,
+    workspace: Option<String>,
+) -> Result<UsageInfo, String> {
+    let state = app.state::<TaskState>().inner().clone();
+    let path_env = state.path_env();
+    let cwd = resolve_directory(workspace.as_deref().unwrap_or("")).unwrap_or_else(|_| home_dir());
+    let session_id = state.chat_session(&cwd).unwrap_or_default();
+    let binary_arg = binary.unwrap_or_default();
+    let (go, spend) = futures_util::join!(
+        async {
+            match resolve_binary(&binary_arg, &path_env) {
+                Ok(binary_path) => fetch_go_usage(&binary_path, &path_env, &cwd).await,
+                Err(_) => None,
+            }
+        },
+        async {
+            tauri::async_runtime::spawn_blocking(move || local_spend_stats(&session_id))
+                .await
+                .unwrap_or_default()
+        }
+    );
+    Ok(UsageInfo {
+        go,
+        session: spend.0,
+        total: spend.1,
+    })
+}
+
 #[tauri::command]
 pub async fn select_chat_session(
     app: AppHandle,
@@ -2877,6 +3057,44 @@ mod tests {
             "Command not found"
         );
         assert_eq!(extract_api_error("", 500), "HTTP 500");
+    }
+
+    #[test]
+    fn parses_usage_limits_and_spend_rows() {
+        let go = parse_go_usage(&json!({
+            "data": {
+                "workspace": { "usageURL": "https://opencode.ai/console/wrk/test/activity" },
+                "go": {
+                    "rolling": { "percent": 8, "limited": false, "resetsAt": 1798571420000i64 },
+                    "weekly": { "percent": 7, "limited": true, "resetsAt": 1799020800000i64 }
+                }
+            }
+        }))
+        .expect("go usage");
+        assert_eq!(go.rolling.percent, 8.0);
+        assert!(!go.rolling.limited);
+        assert_eq!(go.weekly.resets_at, 1799020800000);
+        assert!(go.weekly.limited);
+        let serialized = serde_json::to_value(&go.rolling).expect("serialize meter");
+        assert_eq!(
+            serialized.get("resets_at").and_then(Value::as_i64),
+            Some(1798571420000i64)
+        );
+        assert!(serialized.get("resetsAt").is_none());
+        assert_eq!(
+            go.usage_url.as_deref(),
+            Some("https://opencode.ai/console/wrk/test/activity")
+        );
+        assert!(parse_go_usage(&json!({ "data": { "go": null } })).is_none());
+
+        let rows = "session\u{1f}0.42\u{1f}100\u{1f}20\u{1f}5\u{1f}300\u{1f}1\u{1f}2\ntotal\u{1f}17.45\u{1f}1000\u{1f}200\u{1f}50\u{1f}3000\u{1f}1\u{1f}9\n";
+        let (session, total) = parse_local_spend(rows);
+        assert!((session.cost - 0.42).abs() < 1e-9);
+        assert_eq!(session.tokens_total, 426);
+        assert_eq!(session.sessions, 2);
+        assert!((total.cost - 17.45).abs() < 1e-9);
+        assert_eq!(total.tokens_total, 4251);
+        assert_eq!(total.sessions, 9);
     }
 
     #[test]

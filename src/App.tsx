@@ -81,6 +81,7 @@ import {
   type RunPhase,
   type SessionSummary,
   type UpdateInfo,
+  type UsageInfo,
 } from "@/lib/opencode";
 import {
   addRecentWorkspace,
@@ -149,6 +150,7 @@ export default function App() {
   const [models, setModels] = React.useState<ModelOption[]>([]);
   const [modelsLoading, setModelsLoading] = React.useState(false);
   const [modelsError, setModelsError] = React.useState<string | null>(null);
+  const [usage, setUsage] = React.useState<UsageInfo | null>(null);
   const [paletteData, setPaletteData] = React.useState<Palette>(EMPTY_PALETTE);
   const [paletteLoading, setPaletteLoading] = React.useState(false);
   const [paletteError, setPaletteError] = React.useState<string | null>(null);
@@ -255,6 +257,8 @@ export default function App() {
   const modelsRef = React.useRef<ModelOption[]>([]);
   const modelsKeyRef = React.useRef<string | null>(null);
   const modelsInFlightRef = React.useRef<string | null>(null);
+  const usageSeqRef = React.useRef(0);
+  const usageLoadRef = React.useRef<() => void>(() => {});
 
   const workspaceOpen = openMenu === "workspace";
   const modelOpen = openMenu === "model";
@@ -364,6 +368,57 @@ export default function App() {
     },
     [],
   );
+
+  const loadUsage = React.useCallback(async (ws: string, binary: string) => {
+    if (!ws) {
+      usageSeqRef.current += 1;
+      setUsage(null);
+      return;
+    }
+    const seq = ++usageSeqRef.current;
+    try {
+      const info = await invoke<UsageInfo | null>("get_usage_info", {
+        binary: binary.trim() ? binary.trim() : null,
+        workspace: ws,
+      });
+      if (seq !== usageSeqRef.current) return;
+      setUsage(info ?? null);
+    } catch {
+      if (seq === usageSeqRef.current) setUsage(null);
+    }
+  }, []);
+
+  usageLoadRef.current = () => {
+    if (workspaceRef.current) {
+      void loadUsage(workspaceRef.current, settingsRef.current.opencodePath);
+    }
+  };
+
+  // OpenCode Go limits / local token+cost totals for the prompt bar.
+  // Refresh on workspace/settings change, after each run and once a minute
+  // while the window is visible.
+  React.useEffect(() => {
+    if (!hydrated || !workspace) {
+      usageSeqRef.current += 1;
+      setUsage(null);
+      return;
+    }
+    const ws = workspace;
+    const binary = settings.opencodePath;
+    void loadUsage(ws, binary);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadUsage(ws, binary);
+      }
+    }, 60000);
+    return () => window.clearInterval(timer);
+  }, [
+    hydrated,
+    workspace,
+    settings.opencodePath,
+    running,
+    loadUsage,
+  ]);
 
   // Restore the current OpenCode session view for this workspace. The session
   // id itself is stored and reused by the Rust backend; only the last
@@ -1355,6 +1410,7 @@ export default function App() {
 
     add(
       listen("window-shown", () => {
+        usageLoadRef.current();
         window.requestAnimationFrame(() => {
           textareaRef.current?.focus();
         });
@@ -2258,6 +2314,14 @@ export default function App() {
   const phaseLabel =
     phase === "tools" ? t("app.phaseTools") : t("app.phaseThinking");
 
+  const effectiveModelId = (settings.model.trim() || currentModel || "").trim();
+  const effectiveModelOption = models.find(
+    (item) => item.id === effectiveModelId,
+  );
+  const modelProvider =
+    effectiveModelOption?.provider ??
+    (effectiveModelId.includes("/") ? effectiveModelId.split("/")[0] : "");
+
   return (
     <I18nProvider lang={settings.language}>
     <div
@@ -2755,6 +2819,8 @@ export default function App() {
                 onHistoryNavigate={handleHistoryNavigate}
                 onCardNavigate={(direction) => void navigateCards(direction)}
                 cardPosition={cardPosition}
+                usage={usage}
+                modelProvider={modelProvider}
               />
             </div>
           </PopoverAnchor>
