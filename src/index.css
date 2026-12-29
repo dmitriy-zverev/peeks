@@ -252,6 +252,16 @@ body {
     transparent;
 }
 
+/* Radix ScrollArea wraps its children in a `display: table` element, which
+   grows to the widest child (e.g. a long code line) and pushes the whole chat
+   past the right edge. Force it back to a block so code blocks scroll
+   horizontally on their own. */
+[data-slot="scroll-area-viewport"] > div {
+  display: block !important;
+  min-width: 0 !important;
+  width: 100%;
+}
+
 /* -------------------------------------------------------------------------- */
 /* Markdown rendering                                                         */
 /* -------------------------------------------------------------------------- */
