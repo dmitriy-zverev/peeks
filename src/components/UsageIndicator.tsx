@@ -338,7 +338,7 @@ export function UsageIndicator({
       : counterLabel.length === 6
         ? "text-[10px]"
         : "text-[11px]";
-  const ringWidth = hasCounter ? 58 : 40;
+  const ringWidth = 58;
   const showSkeleton = useDelayedFlag(!usage && loading, 350);
 
   if (!usage && loading) {
