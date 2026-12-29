@@ -103,12 +103,12 @@ export function ModelPicker({
           title={title}
           aria-label={`Модель: ${effective || "по умолчанию"}`}
           className={cn(
-            "h-6 min-w-0 max-w-[190px] gap-1 rounded-md px-1.5 text-[12.5px] font-medium text-foreground/85 hover:bg-muted/60",
+            "h-6 min-w-0 max-w-[210px] shrink gap-1 rounded-md px-1.5 fs-ui font-medium text-foreground/85 hover:bg-muted/60",
             !selectedId && "text-foreground/70",
           )}
         >
           <Cpu className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="truncate">{triggerLabel}</span>
+          <span className="min-w-0 truncate">{triggerLabel}</span>
           <ChevronDown className="size-3 shrink-0 text-muted-foreground" />
         </Button>
       </PopoverTrigger>
@@ -127,8 +127,8 @@ export function ModelPicker({
               >
                 <Sparkles className="size-3.5 shrink-0 text-primary" />
                 <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="text-[12.5px]">Как в OpenCode</span>
-                  <span className="truncate text-[10.5px] text-muted-foreground">
+                  <span className="fs-ui">Как в OpenCode</span>
+                  <span className="truncate fs-ui-xs text-muted-foreground">
                     {currentModel
                       ? `Сейчас: ${currentModel}`
                       : "Текущие настройки OpenCode"}
@@ -141,12 +141,12 @@ export function ModelPicker({
             </CommandGroup>
 
             {loading && models.length === 0 ? (
-              <div className="flex items-center gap-2 px-2.5 py-5 text-[12px] text-muted-foreground">
+              <div className="flex items-center gap-2 px-2.5 py-5 fs-ui text-muted-foreground">
                 <Loader2 className="size-3.5 animate-spin text-primary" />
                 Загружаем модели…
               </div>
             ) : error && models.length === 0 ? (
-              <div className="space-y-2 px-2.5 py-4 text-[11.5px] leading-relaxed text-destructive">
+              <div className="space-y-2 px-2.5 py-4 fs-ui-sm leading-relaxed text-destructive">
                 <div className="break-words">{error}</div>
                 <Button
                   type="button"
@@ -168,7 +168,7 @@ export function ModelPicker({
                         onSelect={() => onSelect(item.id)}
                       >
                         <Cpu className="size-3.5 shrink-0 text-muted-foreground" />
-                        <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">
+                        <span className="min-w-0 flex-1 truncate font-mono fs-ui-sm">
                           {item.model}
                         </span>
                         {selectedId === item.id && (
@@ -180,7 +180,7 @@ export function ModelPicker({
                 ))}
                 <CommandEmpty>Модель не найдена</CommandEmpty>
                 {loading && (
-                  <div className="flex items-center gap-2 px-2.5 py-2 text-[11px] text-muted-foreground">
+                  <div className="flex items-center gap-2 px-2.5 py-2 fs-ui-sm text-muted-foreground">
                     <Loader2 className="size-3 animate-spin text-primary" />
                     Обновляем список…
                   </div>

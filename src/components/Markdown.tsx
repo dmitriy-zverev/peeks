@@ -58,7 +58,7 @@ export function CopyButton({
       aria-label={label}
       title={label}
       className={cn(
-        "h-6 gap-1 px-1.5 text-[11px] text-muted-foreground hover:text-foreground",
+        "h-6 gap-1 px-1.5 fs-ui-sm text-muted-foreground hover:text-foreground",
         className,
       )}
     >
@@ -96,17 +96,17 @@ const components: Components = {
     return (
       <div className="code-block my-2 overflow-hidden rounded-lg border border-border/70 bg-code-background text-code-foreground">
         <div className="flex h-7 items-center justify-between border-b border-border/60 bg-code-header pl-3 pr-1">
-          <span className="font-mono text-[10.5px] font-medium uppercase tracking-wider text-muted-foreground">
+          <span className="font-mono fs-ui-xs font-medium uppercase tracking-wider text-muted-foreground">
             {language ?? "код"}
           </span>
           <CopyButton
             text={code}
             label="Копировать код"
             copiedLabel="Код скопирован"
-            className="h-5 text-[10.5px]"
+            className="h-5 fs-ui-xs"
           />
         </div>
-        <pre className="m-0 overflow-x-auto p-3 font-mono text-[12px] leading-[1.55]">
+        <pre className="m-0 overflow-x-auto p-3 font-mono fs-code leading-[1.55]">
           <code className={className}>{child.props.children}</code>
         </pre>
       </div>
@@ -131,7 +131,7 @@ const components: Components = {
   table({ children }) {
     return (
       <div className="my-2 overflow-x-auto rounded-md border border-border/70">
-        <table className="w-full border-collapse text-[12px]">{children}</table>
+        <table className="w-full border-collapse fs-ui">{children}</table>
       </div>
     );
   },

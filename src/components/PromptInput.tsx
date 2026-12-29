@@ -114,7 +114,7 @@ export function PromptInput({
                   draggable={false}
                 />
               ) : (
-                <div className="grid size-full place-items-center text-[10px] text-muted-foreground">
+                <div className="grid size-full place-items-center fs-ui-xs text-muted-foreground">
                   {attachment.name.split(".").pop()?.toUpperCase() ?? "IMG"}
                 </div>
               )}
@@ -182,7 +182,7 @@ export function PromptInput({
           autoCapitalize="off"
           autoCorrect="off"
           autoComplete="off"
-          className="max-h-[140px] min-h-10 w-full flex-1 resize-none border-0 bg-transparent px-1.5 py-2 text-[14px] leading-5 text-foreground outline-none placeholder:text-muted-foreground/70 focus-visible:ring-0"
+          className="max-h-[140px] min-h-10 w-full flex-1 resize-none border-0 bg-transparent px-1.5 py-2 fs-app leading-[1.45] text-foreground outline-none placeholder:text-muted-foreground/70 focus-visible:ring-0"
         />
 
         <Tooltip>
@@ -214,7 +214,7 @@ export function PromptInput({
         </Tooltip>
       </div>
       {stopping && (
-        <p className="mt-1 px-1 text-[11px] text-muted-foreground">
+        <p className="mt-1 px-1 fs-ui-sm text-muted-foreground">
           Останавливаем задачу…
         </p>
       )}

@@ -79,6 +79,8 @@ import {
 import {
   addRecentWorkspace,
   basename,
+  clampFontSize,
+  DEFAULT_FONT_FAMILY,
   DEFAULT_SETTINGS,
   loadSettings,
   saveSettings,
@@ -559,6 +561,24 @@ export default function App() {
     return () => media.removeEventListener("change", apply);
   }, [settings.theme]);
 
+  // Apply typography settings as CSS variables so the whole app (including
+  // portaled popovers/dialogs) scales together.
+  React.useEffect(() => {
+    const root = document.documentElement;
+    root.style.setProperty(
+      "--app-font-size",
+      `${clampFontSize(settings.fontSize)}px`,
+    );
+    const family =
+      (settings.fontFamily || DEFAULT_FONT_FAMILY).trim() ||
+      DEFAULT_FONT_FAMILY;
+    const safeFamily = family.replace(/["\\]/g, "");
+    root.style.setProperty(
+      "--app-font-family",
+      `"${safeFamily}", "JetBrainsMono Nerd Font", "JetBrainsMono NF", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`,
+    );
+  }, [settings.fontSize, settings.fontFamily]);
+
   React.useEffect(() => {
     if (!hydrated) return;
     void registerShortcuts(
@@ -1009,11 +1029,11 @@ export default function App() {
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="-ml-1.5 h-6 max-w-[150px] gap-1.5 rounded-md px-1.5 text-[12.5px] font-medium text-foreground/90 hover:bg-muted/60"
+                className="-ml-1.5 h-6 min-w-0 max-w-[140px] shrink gap-1.5 rounded-md px-1.5 fs-ui font-medium text-foreground/90 hover:bg-muted/60"
                 aria-label="Выбрать рабочую директорию"
               >
                 <Folder className="size-3.5 shrink-0 text-primary" />
-                <span className="truncate">{workspaceLabel}</span>
+                <span className="min-w-0 truncate">{workspaceLabel}</span>
                 <ChevronsUpDown className="size-3 shrink-0 text-muted-foreground" />
               </Button>
             </PopoverTrigger>
@@ -1039,10 +1059,10 @@ export default function App() {
                         >
                           <Folder className="size-3.5 shrink-0 text-muted-foreground" />
                           <div className="flex min-w-0 flex-1 flex-col">
-                            <span className="truncate text-[12.5px]">
+                            <span className="truncate fs-ui">
                               {basename(path)}
                             </span>
-                            <span className="truncate text-[10.5px] text-muted-foreground">
+                            <span className="truncate fs-ui-xs text-muted-foreground">
                               {path}
                             </span>
                           </div>
@@ -1112,7 +1132,7 @@ export default function App() {
                     type="button"
                     variant="ghost"
                     size="xs"
-                    className="h-6 gap-1 rounded-md px-1.5 text-[11px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    className="h-6 gap-1 rounded-md px-1.5 fs-ui-sm text-destructive hover:bg-destructive/10 hover:text-destructive"
                     onClick={() => setSettingsOpen(true)}
                   >
                     <AlertTriangle className="size-3.5" />
@@ -1150,7 +1170,7 @@ export default function App() {
               <>
                 <Badge
                   variant="secondary"
-                  className="h-6 gap-1.5 rounded-md px-2 text-[11.5px] font-medium"
+                  className="h-6 gap-1.5 rounded-md px-2 fs-ui-sm font-medium"
                 >
                   <Loader2 className="size-3 animate-spin" />
                   {phaseLabel}
@@ -1159,7 +1179,7 @@ export default function App() {
                   type="button"
                   variant="outline"
                   size="xs"
-                  className="h-6 gap-1 rounded-md border-destructive/30 px-2 text-[11.5px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  className="h-6 gap-1 rounded-md border-destructive/30 px-2 fs-ui-sm text-destructive hover:bg-destructive/10 hover:text-destructive"
                   onClick={() => void stopTask()}
                   disabled={stopping}
                 >
@@ -1187,7 +1207,7 @@ export default function App() {
                 <TooltipContent side="bottom">Тема</TooltipContent>
               </Tooltip>
               <DropdownMenuContent align="end" className="w-40">
-                <DropdownMenuLabel className="text-[11px] text-muted-foreground">
+                <DropdownMenuLabel className="fs-ui-sm text-muted-foreground">
                   Тема
                 </DropdownMenuLabel>
                 <DropdownMenuRadioGroup
@@ -1202,7 +1222,7 @@ export default function App() {
                       <DropdownMenuRadioItem
                         key={option.value}
                         value={option.value}
-                        className="gap-2 text-[12.5px]"
+                        className="gap-2 fs-ui"
                       >
                         <Icon className="size-3.5 text-muted-foreground" />
                         {option.label}
@@ -1250,16 +1270,16 @@ export default function App() {
         {/* Last user prompt (collapsed to at most two lines) */}
         {expanded && hasResponse && (
           <div className="mt-1.5 flex shrink-0 items-start gap-1.5 rounded-lg bg-muted/45 px-2.5 py-1.5">
-            <span className="mt-0.5 shrink-0 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <span className="mt-0.5 shrink-0 fs-ui-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Вы
             </span>
-            <span className="line-clamp-2 min-w-0 flex-1 break-words text-[12px] leading-[1.45] text-foreground/85">
+            <span className="line-clamp-2 min-w-0 flex-1 break-words fs-ui leading-[1.45] text-foreground/85">
               {userPrompt}
             </span>
             {sentAttachmentCount > 0 && (
               <Badge
                 variant="outline"
-                className="h-4 shrink-0 px-1 text-[10px] text-muted-foreground"
+                className="h-4 shrink-0 px-1 fs-ui-xs text-muted-foreground"
               >
                 +{sentAttachmentCount} фото
               </Badge>
@@ -1271,7 +1291,7 @@ export default function App() {
         {hasResponse && (
           <div className="mt-1.5 flex min-h-0 flex-1 flex-col">
             <div className="mb-1 flex h-5 shrink-0 items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+              <span className="flex items-center gap-1.5 fs-ui-sm font-medium text-muted-foreground">
                 <Sparkles className="size-3 text-primary" />
                 Ответ OpenCode
               </span>
@@ -1288,7 +1308,7 @@ export default function App() {
               <ScrollArea className="h-full pr-1">
                 <div className="space-y-2 pr-3 pb-1 pt-0.5">
                   {error && (
-                    <div className="flex select-text items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/10 px-2.5 py-2 text-[12px] leading-relaxed text-destructive">
+                    <div className="flex select-text items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/10 px-2.5 py-2 fs-ui leading-relaxed text-destructive">
                       <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
                       <span className="break-words whitespace-pre-wrap">
                         {error}
@@ -1301,17 +1321,17 @@ export default function App() {
                   )}
 
                   {running && responseText.length === 0 && (
-                    <div className="flex items-center gap-2 py-2 text-[13px] text-muted-foreground">
+                    <div className="flex items-center gap-2 py-2 fs-ui-md text-muted-foreground">
                       <Loader2 className="size-3.5 animate-spin text-primary" />
                       <span>{phaseLabel}</span>
                     </div>
                   )}
 
                   {running && phase === "tools" && activeTool && (
-                    <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/35 px-2.5 py-1.5 text-[11.5px] text-muted-foreground">
+                    <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/35 px-2.5 py-1.5 fs-ui-sm text-muted-foreground">
                       <Wrench className="size-3 shrink-0 text-primary" />
                       <span className="shrink-0">Выполняет команды:</span>
-                      <span className="truncate font-mono text-[11px] text-foreground/75">
+                      <span className="truncate font-mono fs-ui-sm text-foreground/75">
                         {activeTool}
                       </span>
                     </div>
@@ -1322,7 +1342,7 @@ export default function App() {
                     !error &&
                     !cancelled &&
                     userPrompt.length > 0 && (
-                      <p className="py-2 text-[13px] text-muted-foreground">
+                      <p className="py-2 fs-ui-md text-muted-foreground">
                         OpenCode завершил задачу без текстового ответа.
                       </p>
                     )}
@@ -1331,13 +1351,13 @@ export default function App() {
                     !responseText &&
                     !error &&
                     cancelled && (
-                      <p className="py-2 text-[13px] text-muted-foreground">
+                      <p className="py-2 fs-ui-md text-muted-foreground">
                         Задача остановлена.
                       </p>
                     )}
 
                   {!running && cancelled && responseText.length > 0 && (
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="fs-ui-sm text-muted-foreground">
                       Генерация остановлена пользователем.
                     </p>
                   )}
@@ -1369,7 +1389,7 @@ export default function App() {
         {/* Drag & drop overlay */}
         {dragging && (
           <div className="pointer-events-none absolute inset-0 z-40 grid place-items-center rounded-2xl bg-background/80 backdrop-blur-sm">
-            <div className="flex items-center gap-2 rounded-xl border border-dashed border-primary/60 bg-background/90 px-4 py-2.5 text-[13px] font-medium text-foreground shadow-lg">
+            <div className="flex items-center gap-2 rounded-xl border border-dashed border-primary/60 bg-background/90 px-4 py-2.5 fs-ui-md font-medium text-foreground shadow-lg">
               <FolderOpen className="size-4 text-primary" />
               Отпустите изображение, чтобы прикрепить
             </div>
@@ -1378,7 +1398,7 @@ export default function App() {
 
         {/* Transient toast */}
         {toast && (
-          <div className="pointer-events-none absolute bottom-14 left-1/2 z-50 max-w-[90%] -translate-x-1/2 rounded-lg bg-foreground px-3 py-1.5 text-[11.5px] font-medium text-background shadow-lg">
+          <div className="pointer-events-none absolute bottom-14 left-1/2 z-50 max-w-[90%] -translate-x-1/2 rounded-lg bg-foreground px-3 py-1.5 fs-ui-sm font-medium text-background shadow-lg">
             {toast}
           </div>
         )}

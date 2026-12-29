@@ -2,6 +2,11 @@ import { Store } from "@tauri-apps/plugin-store";
 
 export type ThemeMode = "system" | "dark" | "light";
 
+export const MIN_FONT_SIZE = 11;
+export const MAX_FONT_SIZE = 20;
+export const DEFAULT_FONT_SIZE = 14;
+export const DEFAULT_FONT_FAMILY = "JetBrainsMono Nerd Font";
+
 export interface Settings {
   defaultWorkspace: string;
   model: string;
@@ -11,6 +16,8 @@ export interface Settings {
   theme: ThemeMode;
   opencodePath: string;
   recentWorkspaces: string[];
+  fontSize: number;
+  fontFamily: string;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -22,7 +29,15 @@ export const DEFAULT_SETTINGS: Settings = {
   theme: "system",
   opencodePath: "",
   recentWorkspaces: [],
+  fontSize: DEFAULT_FONT_SIZE,
+  fontFamily: DEFAULT_FONT_FAMILY,
 };
+
+export function clampFontSize(value: unknown): number {
+  const parsed = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(parsed)) return DEFAULT_FONT_SIZE;
+  return Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(parsed)));
+}
 
 const STORE_FILE = "settings.json";
 const STORE_KEY = "settings";
@@ -74,6 +89,10 @@ export function sanitizeSettings(raw: unknown): Settings {
       DEFAULT_SETTINGS.opencodePath,
     ),
     recentWorkspaces: Array.from(new Set(recent)),
+    fontSize: clampFontSize(source.fontSize ?? DEFAULT_FONT_SIZE),
+    fontFamily:
+      asString(source.fontFamily, DEFAULT_FONT_FAMILY).trim() ||
+      DEFAULT_FONT_FAMILY,
   };
 }
 

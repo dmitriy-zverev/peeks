@@ -4,8 +4,10 @@ import {
   CheckCircle2,
   FolderOpen,
   Loader2,
+  Minus,
   Monitor,
   Moon,
+  Plus,
   Sun,
 } from "lucide-react";
 
@@ -21,7 +23,15 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import type { BinaryStatus } from "@/lib/opencode";
-import type { Settings, ThemeMode } from "@/lib/settings";
+import {
+  clampFontSize,
+  DEFAULT_FONT_FAMILY,
+  DEFAULT_FONT_SIZE,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
+  type Settings,
+  type ThemeMode,
+} from "@/lib/settings";
 import { cn } from "@/lib/utils";
 
 interface SettingsDialogProps {
@@ -113,6 +123,8 @@ export function SettingsDialog({
         hotkeyToggle: draft.hotkeyToggle.trim(),
         hotkeyScreenshot: draft.hotkeyScreenshot.trim(),
         opencodePath: draft.opencodePath.trim(),
+        fontSize: clampFontSize(draft.fontSize),
+        fontFamily: draft.fontFamily.trim() || DEFAULT_FONT_FAMILY,
       });
       if (error) {
         setSaveError(error);
@@ -136,10 +148,10 @@ export function SettingsDialog({
         onOpenAutoFocus={(event) => event.preventDefault()}
       >
         <DialogHeader className="shrink-0 border-b border-border/60 px-5 py-4">
-          <DialogTitle className="text-[15px] font-semibold">
+          <DialogTitle className="fs-ui-lg font-semibold">
             Настройки Snapcode
           </DialogTitle>
-          <DialogDescription className="text-[12px] text-muted-foreground">
+          <DialogDescription className="fs-ui text-muted-foreground">
             Рабочая директория, модель, хоткеи и внешний вид. Настройки
             сохраняются на диск.
           </DialogDescription>
@@ -149,7 +161,7 @@ export function SettingsDialog({
           <section className="space-y-1.5">
             <label
               htmlFor="settings-workspace"
-              className="text-[12.5px] font-medium"
+              className="fs-ui font-medium"
             >
               Рабочая директория по умолчанию
             </label>
@@ -161,7 +173,7 @@ export function SettingsDialog({
                   update("defaultWorkspace", event.target.value)
                 }
                 placeholder="~/Projects"
-                className="h-8 text-[13px]"
+                className="h-8 fs-ui-md"
                 spellCheck={false}
               />
               <Button
@@ -175,7 +187,7 @@ export function SettingsDialog({
                 Выбрать…
               </Button>
             </div>
-            <p className="text-[11px] leading-relaxed text-muted-foreground">
+            <p className="fs-ui-sm leading-relaxed text-muted-foreground">
               Используется при запуске, пока вы не выбрали другую папку в
               текущей сессии. Пусто — домашняя директория.
             </p>
@@ -184,7 +196,7 @@ export function SettingsDialog({
           <section className="space-y-1.5">
             <label
               htmlFor="settings-model"
-              className="text-[12.5px] font-medium"
+              className="fs-ui font-medium"
             >
               Модель по умолчанию
             </label>
@@ -193,10 +205,10 @@ export function SettingsDialog({
               value={draft.model}
               onChange={(event) => update("model", event.target.value)}
               placeholder="provider/model#variant"
-              className="h-8 font-mono text-[12.5px]"
+              className="h-8 font-mono fs-ui"
               spellCheck={false}
             />
-            <p className="text-[11px] leading-relaxed text-muted-foreground">
+            <p className="fs-ui-sm leading-relaxed text-muted-foreground">
               Модель также выбирается в шапке окна. Пусто — используется
               текущая модель из настроек OpenCode
               {currentModel ? ` (сейчас: ${currentModel})` : ""}.
@@ -206,7 +218,7 @@ export function SettingsDialog({
           <section className="space-y-1.5">
             <label
               htmlFor="settings-flags"
-              className="text-[12.5px] font-medium"
+              className="fs-ui font-medium"
             >
               Дополнительные флаги CLI
             </label>
@@ -215,10 +227,10 @@ export function SettingsDialog({
               value={draft.extraArgs}
               onChange={(event) => update("extraArgs", event.target.value)}
               placeholder="--auto --agent build"
-              className="h-8 font-mono text-[12.5px]"
+              className="h-8 font-mono fs-ui"
               spellCheck={false}
             />
-            <p className="text-[11px] leading-relaxed text-muted-foreground">
+            <p className="fs-ui-sm leading-relaxed text-muted-foreground">
               Например, <code>--auto</code> для автоодобрения инструментов или{" "}
               <code>--agent build</code>.
             </p>
@@ -229,7 +241,7 @@ export function SettingsDialog({
           <section className="space-y-1.5">
             <label
               htmlFor="settings-binary"
-              className="text-[12.5px] font-medium"
+              className="fs-ui font-medium"
             >
               Путь к бинарнику opencode
             </label>
@@ -239,7 +251,7 @@ export function SettingsDialog({
                 value={draft.opencodePath}
                 onChange={(event) => update("opencodePath", event.target.value)}
                 placeholder="Автоопределение"
-                className="h-8 font-mono text-[12.5px]"
+                className="h-8 font-mono fs-ui"
                 spellCheck={false}
               />
               <Button
@@ -261,7 +273,7 @@ export function SettingsDialog({
             {binaryStatus && (
               <div
                 className={cn(
-                  "flex items-start gap-1.5 rounded-md px-2 py-1.5 text-[11px] leading-relaxed",
+                  "flex items-start gap-1.5 rounded-md px-2 py-1.5 fs-ui-sm leading-relaxed",
                   binaryStatus.ok
                     ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
                     : "bg-destructive/10 text-destructive",
@@ -279,7 +291,7 @@ export function SettingsDialog({
                 </span>
               </div>
             )}
-            <p className="text-[11px] leading-relaxed text-muted-foreground">
+            <p className="fs-ui-sm leading-relaxed text-muted-foreground">
               GUI-приложения не читают <code>.zshrc</code>, поэтому Snapcode
               подгружает PATH через login-shell. Можно указать путь вручную.
             </p>
@@ -288,12 +300,12 @@ export function SettingsDialog({
           <Separator />
 
           <section className="space-y-2.5">
-            <h3 className="text-[12.5px] font-medium">Горячие клавиши</h3>
+            <h3 className="fs-ui font-medium">Горячие клавиши</h3>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <label
                   htmlFor="settings-hotkey-toggle"
-                  className="text-[11.5px] text-muted-foreground"
+                  className="fs-ui-sm text-muted-foreground"
                 >
                   Быстрый вызов окна
                 </label>
@@ -304,14 +316,14 @@ export function SettingsDialog({
                     update("hotkeyToggle", event.target.value)
                   }
                   placeholder="CommandOrControl+Shift+Space"
-                  className="h-8 font-mono text-[12px]"
+                  className="h-8 font-mono fs-ui"
                   spellCheck={false}
                 />
               </div>
               <div className="space-y-1">
                 <label
                   htmlFor="settings-hotkey-shot"
-                  className="text-[11.5px] text-muted-foreground"
+                  className="fs-ui-sm text-muted-foreground"
                 >
                   Скриншот в чат
                 </label>
@@ -322,12 +334,12 @@ export function SettingsDialog({
                     update("hotkeyScreenshot", event.target.value)
                   }
                   placeholder="CommandOrControl+Shift+S"
-                  className="h-8 font-mono text-[12px]"
+                  className="h-8 font-mono fs-ui"
                   spellCheck={false}
                 />
               </div>
             </div>
-            <p className="text-[11px] leading-relaxed text-muted-foreground">
+            <p className="fs-ui-sm leading-relaxed text-muted-foreground">
               Формат: <code>CommandOrControl+Shift+Space</code>.{" "}
               <code>CommandOrControl</code> — это ⌘ на macOS.
             </p>
@@ -336,7 +348,7 @@ export function SettingsDialog({
           <Separator />
 
           <section className="space-y-2">
-            <h3 className="text-[12.5px] font-medium">Тема</h3>
+            <h3 className="fs-ui font-medium">Тема</h3>
             <div className="flex gap-1.5" role="group" aria-label="Тема">
               {THEMES.map((theme) => {
                 const Icon = theme.icon;
@@ -359,8 +371,94 @@ export function SettingsDialog({
             </div>
           </section>
 
+          <Separator />
+
+          <section className="space-y-2.5">
+            <h3 className="fs-ui font-medium">Шрифт</h3>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="settings-font-size"
+                className="fs-ui-sm text-muted-foreground"
+              >
+                Размер шрифта
+              </label>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-sm"
+                  className="size-8"
+                  aria-label="Уменьшить размер шрифта"
+                  onClick={() =>
+                    update("fontSize", clampFontSize(draft.fontSize - 1))
+                  }
+                >
+                  <Minus className="size-3.5" />
+                </Button>
+                <div className="relative">
+                  <Input
+                    id="settings-font-size"
+                    type="number"
+                    min={MIN_FONT_SIZE}
+                    max={MAX_FONT_SIZE}
+                    step={1}
+                    value={draft.fontSize}
+                    onChange={(event) => {
+                      const value = event.target.valueAsNumber;
+                      if (Number.isNaN(value)) return;
+                      update("fontSize", clampFontSize(value));
+                    }}
+                    className="h-8 w-[78px] pr-7 text-center fs-ui-md"
+                  />
+                  <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 fs-ui-sm text-muted-foreground">
+                    px
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon-sm"
+                  className="size-8"
+                  aria-label="Увеличить размер шрифта"
+                  onClick={() =>
+                    update("fontSize", clampFontSize(draft.fontSize + 1))
+                  }
+                >
+                  <Plus className="size-3.5" />
+                </Button>
+                <span className="fs-ui-sm text-muted-foreground">
+                  по умолчанию {DEFAULT_FONT_SIZE} px
+                </span>
+              </div>
+              <p className="fs-ui-sm leading-relaxed text-muted-foreground">
+                Размер текста ответа, поля ввода и элементов интерфейса (
+                {MIN_FONT_SIZE}–{MAX_FONT_SIZE} px).
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <label
+                htmlFor="settings-font-family"
+                className="fs-ui-sm text-muted-foreground"
+              >
+                Шрифт
+              </label>
+              <Input
+                id="settings-font-family"
+                value={draft.fontFamily}
+                onChange={(event) => update("fontFamily", event.target.value)}
+                placeholder={DEFAULT_FONT_FAMILY}
+                className="h-8 fs-ui-md"
+                spellCheck={false}
+              />
+              <p className="fs-ui-sm leading-relaxed text-muted-foreground">
+                По умолчанию <code>JetBrainsMono Nerd Font</code> (Nerd Font от
+                JetBrains). Шрифт должен быть установлен в системе.
+              </p>
+            </div>
+          </section>
+
           {visibleError && (
-            <div className="flex items-start gap-1.5 rounded-md bg-destructive/10 px-2.5 py-2 text-[11.5px] leading-relaxed text-destructive">
+            <div className="flex items-start gap-1.5 rounded-md bg-destructive/10 px-2.5 py-2 fs-ui-sm leading-relaxed text-destructive">
               <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
               <span className="break-words">{visibleError}</span>
             </div>

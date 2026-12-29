@@ -1,13 +1,13 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@fontsource-variable/geist";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
   --font-heading: var(--font-sans);
-  --font-sans: "Geist Variable", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: var(--app-font-family);
+  --font-mono: var(--app-font-family);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -52,6 +52,9 @@
 }
 
 :root {
+  --app-font-family: "JetBrainsMono Nerd Font", "JetBrainsMono NF",
+    "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --app-font-size: 14px;
   --background: oklch(1 0 0);
   --foreground: oklch(0.17 0.01 280);
   --card: oklch(1 0 0);
@@ -155,6 +158,60 @@ body {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Scalable typography (driven by the "Font size" setting)                    */
+/* -------------------------------------------------------------------------- */
+
+/* shadcn primitives keep their own fixed text-* utilities; scale them too.
+   Button base class is `group/button` (data-slot is overwritten by
+   TooltipTrigger/PopoverTrigger when they wrap a button). */
+.group\/button {
+  font-size: calc(var(--app-font-size) - 1.5px);
+}
+
+[data-slot="command-input"] {
+  font-size: calc(var(--app-font-size) - 1px);
+}
+
+[data-slot="command-empty"] {
+  font-size: calc(var(--app-font-size) - 1.5px);
+}
+
+[data-slot="tooltip-content"] {
+  font-size: calc(var(--app-font-size) - 2.5px);
+}
+
+/* Explicit sizes override the generic button rule above. The `fs-*` prefix is
+   intentionally not `text-*`, otherwise tailwind-merge treats it as a color
+   utility and drops it from shadcn components. */
+.fs-app {
+  font-size: var(--app-font-size);
+}
+
+.fs-ui-lg {
+  font-size: calc(var(--app-font-size) + 1px);
+}
+
+.fs-ui-md {
+  font-size: calc(var(--app-font-size) - 1px);
+}
+
+.fs-ui {
+  font-size: calc(var(--app-font-size) - 1.5px);
+}
+
+.fs-ui-sm {
+  font-size: calc(var(--app-font-size) - 2.5px);
+}
+
+.fs-ui-xs {
+  font-size: calc(var(--app-font-size) - 3.5px);
+}
+
+.fs-code {
+  font-size: calc(var(--app-font-size) - 2px);
+}
+
+/* -------------------------------------------------------------------------- */
 /* Spotlight-style glass surface                                              */
 /* -------------------------------------------------------------------------- */
 
@@ -194,7 +251,7 @@ body {
 /* -------------------------------------------------------------------------- */
 
 .markdown {
-  font-size: 13px;
+  font-size: var(--app-font-size);
   line-height: 1.62;
   color: var(--foreground);
   overflow-wrap: anywhere;
@@ -284,7 +341,7 @@ body {
 }
 
 .markdown code:not(pre code) {
-  font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 0.88em;
   background: color-mix(in oklch, var(--muted) 78%, transparent);
   border: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
@@ -297,7 +354,7 @@ body {
 }
 
 .markdown pre code {
-  font-family: "SF Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   background: transparent;
   padding: 0;
   border: 0;
@@ -307,7 +364,7 @@ body {
 .markdown table {
   border-collapse: collapse;
   width: 100%;
-  font-size: 12px;
+  font-size: calc(var(--app-font-size) - 2px);
 }
 
 .markdown th,
