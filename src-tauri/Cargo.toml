@@ -1,6 +1,6 @@
 [package]
 name = "snapcode"
-version = "0.2.2"
+version = "0.2.3"
 description = "Spotlight-style macOS client for OpenCode"
 authors = ["dmitriy-zverev"]
 edition = "2021"
