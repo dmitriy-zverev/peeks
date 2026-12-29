@@ -506,8 +506,16 @@ pnpm install
 pnpm tauri dev      # dev mode (Vite + Rust)
 # local signed universal build (needs the updater private key):
 TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/snapcode.key" pnpm tauri build --target universal-apple-darwin
+# stable local code signature (keeps macOS Screen Recording permission across rebuilds):
+bash scripts/sign-local.sh src-tauri/target/universal-apple-darwin/release/bundle/macos/Snapcode.app
 # production: .app, .dmg, Snapcode.app.tar.gz and .sig in src-tauri/target/universal-apple-darwin/release/bundle
 ```
+
+> Snapcode screenshots need macOS Screen Recording permission. Grant it once
+> (System Settings → Privacy & Security → Screen Recording → Snapcode). The
+> `sign-local.sh` script signs local builds with a stable local certificate, so
+> rebuilds no longer invalidate the granted permission. CI uses the same
+> certificate from `APPLE_CERTIFICATE` / `APPLE_CERTIFICATE_PASSWORD` secrets.
 
 Checks before committing:
 
