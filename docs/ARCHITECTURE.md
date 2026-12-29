@@ -433,9 +433,16 @@ type OpenCodeEvent =
   - close: сбрасывает `openMenu`, `menuLift=0`, вызывает `close_menu_space`;
   - `closeOpenMenuRef` используется из blur/`open-settings`/Escape-путей.
 - **Модели**: эффект на `hydrated / workspace / opencodePath / binaryStatus`
-  вызывает `get_current_model` и префетчит `list_opencode_models`; ошибки
-  показываются в поповере с кнопкой «Повторить».
-- **Команды и скиллы**: тот же эффект вызывает `get_opencode_palette`.
+  вызывает только `get_current_model`. Список `list_opencode_models`
+  загружается лениво при открытии меню модели и кешируется по
+  `binary|workspace` (`modelsKeyRef`); ошибки показываются в поповере с
+  кнопкой «Повторить». Это убирает лишний `opencode`-подпроцесс на старте и
+  при смене папки.
+- **Команды и скиллы**: `get_opencode_palette` также вызывается лениво —
+  при открытии палитры (`openPromptPalette`) или при отправке запроса,
+  начинающегося с `/` (`submit` дожидается загрузки). Результат кешируется по
+  `binary|workspace` в `paletteDataRef`/`paletteKeyRef` и сбрасывается при
+  смене папки или бинарника (без запуска подпроцесса).
   `detectPalette(value, caret)` в `PromptPalette.tsx` распознаёт `/query`
   в начале ввода (команды) и `@query` после пробела/в начале (скиллы);
   `handlePromptChange` открывает popover с ожиданием layout-пространства
@@ -446,6 +453,13 @@ type OpenCodeEvent =
   `command`/`skills`); обычные запросы со ссылкой `@id` уходят в CLI без
   изменений. При открытой палитре `Escape` закрывает её (и возвращает окно),
   не скрывая окно.
+- **Стриминг без лишних ререндеров**: события `text` приходят на каждый
+  токен; они пишутся в `partsRef` и сбрасываются в React-state не чаще раза
+  в 70 мс (`schedulePartsFlush`), при `document.hidden` обновления не
+  планируются вовсе (flush по `visibilitychange` / `done`), а по `done` буфер
+  сбрасывается немедленно. `replaceParts` (restore/новый запрос/очистка)
+  отменяет отложенный таймер. Итог: Markdown перепарсивается ~14 раз/с вместо
+  сотен раз в секунду, а скрытое окно не тратит CPU на стриминг.
 - **Вложения**: `addAttachment(path, temp)` читает превью через
   `read_image_data_url`; временные файлы регистрируются в `createdTempRef`
   и удаляются при удалении чипа, очистке чата и выходе.
@@ -477,7 +491,12 @@ type OpenCodeEvent =
 - `Markdown.tsx` — `react-markdown` + `remark-gfm` + `rehype-highlight`;
   кастомный `pre` с шапкой языка и кнопкой «Копировать код»; ссылки
   открываются через `@tauri-apps/plugin-shell` (`open`), таблицы в
-  горизонтальном скролле.
+  горизонтальном скролле. Компонент грузится лениво (`React.lazy`) отдельным
+  чанком ~330 КБ: тяжёлый стек markdown/highlight.js не парсится на старте
+  компактного окна и в окне настроек. Пока чанк грузится, показывается
+  plain-text fallback (`whitespace-pre-wrap`).
+- `CopyButton.tsx` — вынесенная кнопка копирования (используется и в `App`,
+  и в `Markdown`), чтобы `App` не тянул markdown-стек ради кнопки.
 - `SettingsDialog.tsx` — форма с локальным черновиком; при открытии
   синхронизирует `settings` и проверяет бинарник. Поля: директория, модель,
   флаги, путь к бинарнику (+ «Проверить»), хоткеи, тема, размер шрифта
@@ -528,6 +547,19 @@ interface Settings {
   fontFamily: string;            // "JetBrainsMono Nerd Font"
 }
 ```
+
+### Загрузка чанков и производительность
+
+- `src/main.tsx` лениво импортирует `App` и `SettingsWindow`: окно настроек не
+  парсит код основного окна, а основное окно — код настроек; общий вендор
+  (~335 КБ) и CSS общие. Главный чанк приложения — ~116 КБ, markdown — ~331 КБ
+  (лениво), окно настроек — ~16 КБ.
+- В `index.css` убрано `text-rendering: optimizeLegibility` и уменьшен
+  `backdrop-filter` карточки (`blur(20px) saturate(1.3)`) — меньше работы GPU
+  при каждом кадре.
+- В простое нет таймеров, polling и rAF-циклов; все таймеры (`toastTimerRef`,
+  `partsFlushTimerRef`, таймер копирования, сохранения настроек) очищаются
+  при размонтировании/закрытии.
 
 Хранилище — `tauri-plugin-store`, файл `settings.json` в app data dir
 (`~/Library/Application Support/com.dmitriy-zverev.snapcode/`), значение

@@ -27,7 +27,7 @@ import {
   Wrench,
 } from "lucide-react";
 
-import { Markdown, CopyButton } from "@/components/Markdown";
+import { CopyButton } from "@/components/CopyButton";
 import { ModelPicker } from "@/components/ModelPicker";
 import { PromptInput } from "@/components/PromptInput";
 import {
@@ -85,6 +85,14 @@ import {
 } from "@/lib/settings";
 import { cn, fileToDataUrl } from "@/lib/utils";
 
+const Markdown = React.lazy(() =>
+  import("@/components/Markdown").then((module) => ({
+    default: module.Markdown,
+  })),
+);
+
+const EMPTY_PALETTE: Palette = { commands: [], skills: [] };
+
 const COMPACT_HEIGHT = 126;
 const EXPANDED_HEIGHT = 600;
 const ATTACHMENTS_EXTRA = 62;
@@ -121,10 +129,7 @@ export default function App() {
   const [models, setModels] = React.useState<ModelOption[]>([]);
   const [modelsLoading, setModelsLoading] = React.useState(false);
   const [modelsError, setModelsError] = React.useState<string | null>(null);
-  const [paletteData, setPaletteData] = React.useState<Palette>({
-    commands: [],
-    skills: [],
-  });
+  const [paletteData, setPaletteData] = React.useState<Palette>(EMPTY_PALETTE);
   const [paletteLoading, setPaletteLoading] = React.useState(false);
   const [paletteError, setPaletteError] = React.useState<string | null>(null);
   const [promptPalette, setPromptPalette] =
@@ -160,6 +165,16 @@ export default function App() {
   const suppressBlurUntilRef = React.useRef(0);
   const capturingRef = React.useRef(false);
   const activeRunIdRef = React.useRef<number | null>(null);
+  const partsRef = React.useRef<{ id: string; text: string }[]>([]);
+  const partsFlushTimerRef = React.useRef<number | null>(null);
+  const partsDirtyRef = React.useRef(false);
+  const paletteDataRef = React.useRef<Palette>(EMPTY_PALETTE);
+  const paletteKeyRef = React.useRef<string | null>(null);
+  const palettePromiseRef = React.useRef<{
+    key: string;
+    promise: Promise<Palette>;
+  } | null>(null);
+  const submittingRef = React.useRef(false);
   const skipRestoreRef = React.useRef<string | null>(null);
   const ignoredRunIdRef = React.useRef<number | null>(null);
   const lastRunIdRef = React.useRef<number | null>(null);
@@ -197,6 +212,21 @@ export default function App() {
       Date.now() + ms,
     );
   }, []);
+
+  // Replace the response parts (restore / new prompt / clear): keep the
+  // streaming buffer in sync and drop any pending throttled flush.
+  const replaceParts = React.useCallback(
+    (next: { id: string; text: string }[]) => {
+      if (partsFlushTimerRef.current !== null) {
+        window.clearTimeout(partsFlushTimerRef.current);
+        partsFlushTimerRef.current = null;
+      }
+      partsDirtyRef.current = false;
+      partsRef.current = next;
+      setParts(next);
+    },
+    [],
+  );
 
   const showToast = React.useCallback((message: string) => {
     setToast(message);
@@ -291,7 +321,7 @@ export default function App() {
         if (state) {
           setUserPrompt(state.user_prompt ?? "");
           setSentAttachmentCount(state.attachments ?? 0);
-          setParts(
+          replaceParts(
             state.response
               ? [{ id: "restored", text: state.response }]
               : [],
@@ -301,7 +331,7 @@ export default function App() {
         } else {
           setUserPrompt("");
           setSentAttachmentCount(0);
-          setParts([]);
+          replaceParts([]);
           setError(null);
           setCancelled(false);
         }
@@ -315,27 +345,52 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [hydrated, workspace]);
+  }, [hydrated, workspace, replaceParts]);
 
+  // Commands/skills are fetched lazily: only when the palette opens or the
+  // user submits something that looks like `/command` or `@skill`. This keeps
+  // the idle path free of an extra `opencode` subprocess at startup.
   const loadPaletteData = React.useCallback(
-    async (ws: string, binary: string) => {
-      if (!ws) return;
+    async (ws: string, binary: string, force = false): Promise<Palette> => {
+      const key = `${binary.trim()}|${ws}`;
+      if (!ws) return EMPTY_PALETTE;
+      if (!force && paletteKeyRef.current === key) {
+        return paletteDataRef.current;
+      }
+      if (!force && palettePromiseRef.current?.key === key) {
+        return palettePromiseRef.current.promise;
+      }
       setPaletteLoading(true);
       setPaletteError(null);
-      try {
-        const data = await invoke<Palette>("get_opencode_palette", {
-          binary: binary.trim() ? binary.trim() : null,
-          workspace: ws,
+      const promise = invoke<Palette>("get_opencode_palette", {
+        binary: binary.trim() ? binary.trim() : null,
+        workspace: ws,
+      })
+        .then((data) => {
+          const normalized: Palette = {
+            commands: data.commands ?? [],
+            skills: data.skills ?? [],
+          };
+          paletteDataRef.current = normalized;
+          paletteKeyRef.current = key;
+          setPaletteData(normalized);
+          return normalized;
+        })
+        .catch((err) => {
+          paletteDataRef.current = EMPTY_PALETTE;
+          paletteKeyRef.current = null;
+          setPaletteData(EMPTY_PALETTE);
+          setPaletteError(describeError(err));
+          return EMPTY_PALETTE;
+        })
+        .finally(() => {
+          if (palettePromiseRef.current?.key === key) {
+            palettePromiseRef.current = null;
+          }
+          setPaletteLoading(false);
         });
-        setPaletteData({
-          commands: data.commands ?? [],
-          skills: data.skills ?? [],
-        });
-      } catch (err) {
-        setPaletteError(describeError(err));
-      } finally {
-        setPaletteLoading(false);
-      }
+      palettePromiseRef.current = { key, promise };
+      return promise;
     },
     [],
   );
@@ -468,6 +523,12 @@ export default function App() {
   const openPromptPalette = React.useCallback(
     (trigger: PaletteTrigger) => {
       promptPaletteRef.current = trigger;
+      if (workspaceRef.current) {
+        void loadPaletteData(
+          workspaceRef.current,
+          settingsRef.current.opencodePath,
+        );
+      }
       if (paletteLayoutReadyRef.current || chatExpandedRef.current) {
         setPromptPalette(trigger);
         return;
@@ -480,7 +541,7 @@ export default function App() {
         setPromptPalette(promptPaletteRef.current);
       });
     },
-    [ensurePaletteLayout],
+    [ensurePaletteLayout, loadPaletteData],
   );
 
   closeOpenMenuRef.current = () => {
@@ -823,6 +884,16 @@ export default function App() {
     );
   }, [settings.fontSize, settings.fontFamily]);
 
+  // Drop the cached command/skill palette when the folder or binary changes;
+  // it will be refetched lazily the next time it is actually needed.
+  React.useEffect(() => {
+    paletteKeyRef.current = null;
+    palettePromiseRef.current = null;
+    paletteDataRef.current = EMPTY_PALETTE;
+    setPaletteData(EMPTY_PALETTE);
+    setPaletteError(null);
+  }, [workspace, settings.opencodePath]);
+
   React.useEffect(() => {
     if (!hydrated) return;
     const current = settingsRef.current;
@@ -837,23 +908,15 @@ export default function App() {
     });
   }, [hydrated, registerShortcuts]);
 
-  // Resolve the user's current OpenCode model and prefetch available models
-  // whenever the workspace or the opencode binary changes.
+  // Resolve the user's current OpenCode model when the workspace or binary
+  // changes. The model list and command palette are loaded lazily on demand
+  // (opening the model menu / palette or submitting `/…` / `@…`), so startup
+  // and folder switches stay free of extra `opencode` subprocesses.
   React.useEffect(() => {
     if (!hydrated || !workspace) return;
     if (binaryStatus && !binaryStatus.ok) return;
     void refreshCurrentModel(workspace, settings.opencodePath);
-    void loadModels(workspace, settings.opencodePath);
-    void loadPaletteData(workspace, settings.opencodePath);
-  }, [
-    hydrated,
-    workspace,
-    settings.opencodePath,
-    binaryStatus,
-    refreshCurrentModel,
-    loadModels,
-    loadPaletteData,
-  ]);
+  }, [hydrated, workspace, settings.opencodePath, binaryStatus, refreshCurrentModel]);
 
   React.useEffect(() => {
     if (!hydrated) return;
@@ -886,6 +949,23 @@ export default function App() {
   // OpenCode events + window/tray/webview listeners
   // ---------------------------------------------------------------------------
 
+  // Streaming events arrive for every token. Updating React state (and thus
+  // re-parsing Markdown) on each one burns CPU, so text deltas are buffered in
+  // a ref and flushed at most every 70 ms (and not at all while the window is
+  // hidden). The final flush happens immediately on `done`.
+  const schedulePartsFlush = React.useCallback(() => {
+    partsDirtyRef.current = true;
+    if (partsFlushTimerRef.current !== null) return;
+    if (document.hidden) return;
+    partsFlushTimerRef.current = window.setTimeout(() => {
+      partsFlushTimerRef.current = null;
+      if (!partsDirtyRef.current) return;
+      if (document.hidden) return;
+      partsDirtyRef.current = false;
+      setParts(partsRef.current.slice());
+    }, 70);
+  }, []);
+
   const handleOpencodeEvent = React.useCallback((ev: OpenCodeEvent) => {
     if (ev.run_id === ignoredRunIdRef.current) return;
     if (activeRunIdRef.current !== null && ev.run_id !== activeRunIdRef.current) {
@@ -905,24 +985,32 @@ export default function App() {
         setPhase("tools");
         setActiveTool(ev.title || toolLabel(ev.tool));
         break;
-      case "text":
-        setParts((prev) => {
-          const index = prev.findIndex((p) => p.id === ev.part_id);
-          if (index >= 0) {
-            const next = [...prev];
-            next[index] = { ...next[index], text: ev.text };
-            return next;
-          }
-          return [
-            ...prev,
-            { id: ev.part_id || `part-${Date.now()}-${prev.length}`, text: ev.text },
-          ];
-        });
+      case "text": {
+        const list = partsRef.current;
+        const index = list.findIndex((p) => p.id === ev.part_id);
+        if (index >= 0) {
+          list[index] = { ...list[index], text: ev.text };
+        } else {
+          list.push({
+            id: ev.part_id || `part-${Date.now()}-${list.length}`,
+            text: ev.text,
+          });
+        }
+        schedulePartsFlush();
         break;
+      }
       case "error":
         setError(ev.message);
         break;
       case "done":
+        if (partsFlushTimerRef.current !== null) {
+          window.clearTimeout(partsFlushTimerRef.current);
+          partsFlushTimerRef.current = null;
+        }
+        if (partsDirtyRef.current) {
+          partsDirtyRef.current = false;
+          setParts(partsRef.current.slice());
+        }
         setRunning(false);
         setStopping(false);
         setPhase("idle");
@@ -933,6 +1021,28 @@ export default function App() {
       default:
         break;
     }
+  }, [schedulePartsFlush]);
+
+  // Flush buffered text when the window becomes visible again and clean up
+  // the pending timer on unmount.
+  React.useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.hidden || !partsDirtyRef.current) return;
+      partsDirtyRef.current = false;
+      setParts(partsRef.current.slice());
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      if (partsFlushTimerRef.current !== null) {
+        window.clearTimeout(partsFlushTimerRef.current);
+        partsFlushTimerRef.current = null;
+      }
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
   }, []);
 
   React.useEffect(() => {
@@ -1230,16 +1340,33 @@ export default function App() {
   const submit = React.useCallback(async () => {
     const prompt = input.trim();
     if (!prompt || running || !workspace) return;
+    if (submittingRef.current) return;
     if (binaryStatus && !binaryStatus.ok) {
       openSettings();
       return;
     }
     closePromptPalette();
 
+    // Commands and `@skill` mentions need the palette data. Load it on demand
+    // (it is normally already cached after the palette opened).
+    let palette = paletteDataRef.current;
+    if (prompt.startsWith("/")) {
+      const binary = settings.opencodePath;
+      const key = `${binary.trim()}|${workspace}`;
+      if (paletteKeyRef.current !== key) {
+        submittingRef.current = true;
+        try {
+          palette = await loadPaletteData(workspace, binary);
+        } finally {
+          submittingRef.current = false;
+        }
+      }
+    }
+
     let commandName: string | null = null;
     let argsText = prompt;
     if (prompt.startsWith("/")) {
-      const matched = [...paletteData.commands]
+      const matched = [...palette.commands]
         .sort((a, b) => b.name.length - a.name.length)
         .find(
           (command) =>
@@ -1257,7 +1384,7 @@ export default function App() {
             Array.from(argsText.matchAll(/@([A-Za-z0-9_:./-]+)/g))
               .map((match) => match[1])
               .filter((id) =>
-                paletteData.skills.some((skill) => skill.id === id),
+                palette.skills.some((skill) => skill.id === id),
               ),
           ),
         )
@@ -1276,7 +1403,7 @@ export default function App() {
     setInputExtra(0);
     attachmentsRef.current = [];
     setAttachments([]);
-    setParts([]);
+    replaceParts([]);
     setError(null);
     setCancelled(false);
     setStopping(false);
@@ -1326,8 +1453,8 @@ export default function App() {
     scrollResponseToTop,
     closePromptPalette,
     openSettings,
-    paletteData.commands,
-    paletteData.skills,
+    loadPaletteData,
+    replaceParts,
   ]);
 
   const stopTask = React.useCallback(async () => {
@@ -1396,7 +1523,7 @@ export default function App() {
     setInputExtra(0);
     setUserPrompt("");
     setSentAttachmentCount(0);
-    setParts([]);
+    replaceParts([]);
     setError(null);
     setCancelled(false);
     setStopping(false);
@@ -1410,6 +1537,7 @@ export default function App() {
     scrollResponseToTop,
     closePromptPalette,
     mutateSettings,
+    replaceParts,
   ]);
 
   const handleSaveSettings = React.useCallback(
@@ -1761,7 +1889,15 @@ export default function App() {
                   )}
 
                   {responseText.length > 0 && (
-                    <Markdown>{responseText}</Markdown>
+                    <React.Suspense
+                      fallback={
+                        <div className="markdown select-text whitespace-pre-wrap">
+                          {responseText}
+                        </div>
+                      }
+                    >
+                      <Markdown>{responseText}</Markdown>
+                    </React.Suspense>
                   )}
 
                   {running && responseText.length === 0 && (
