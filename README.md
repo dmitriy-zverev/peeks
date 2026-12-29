@@ -140,6 +140,9 @@ automatically.
   prompts, commands and app restarts. Snapcode remembers the last working folder,
   the last prompt, response and session id. A new chat starts only via the
   **`+`** button in the header.
+- **External session sync**: if the current session is continued in another
+  OpenCode client, Snapcode refreshes the prompt, working indicator and response
+  from OpenCode storage — even runs started elsewhere show their result here.
 - **Session cards and history**: `Shift+arrows` flip through the session cards
   (previous prompt and its answer) like a feed; `↑/↓` in an empty input cycles
   through sent prompts for the folder, the history icon opens past OpenCode

@@ -127,6 +127,7 @@ pub fn run() {
             opencode::run_opencode,
             opencode::stop_opencode,
             opencode::get_chat_state,
+            opencode::sync_chat_state,
             opencode::clear_chat_state,
             opencode::get_prompt_history,
             opencode::list_opencode_sessions,

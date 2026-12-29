@@ -74,6 +74,7 @@ import {
   type Attachment,
   type BinaryStatus,
   type ChatStateView,
+  type ChatSyncView,
   type ModelOption,
   type OpenCodeEvent,
   type ChatCard,
@@ -165,6 +166,7 @@ export default function App() {
   const [sentAttachmentCount, setSentAttachmentCount] = React.useState(0);
   const [parts, setParts] = React.useState<{ id: string; text: string }[]>([]);
   const [running, setRunning] = React.useState(false);
+  const [externalRunning, setExternalRunning] = React.useState(false);
   const [stopping, setStopping] = React.useState(false);
   const [phase, setPhase] = React.useState<RunPhase>("idle");
   const [activeTool, setActiveTool] = React.useState<string | null>(null);
@@ -259,6 +261,8 @@ export default function App() {
   const modelsInFlightRef = React.useRef<string | null>(null);
   const usageSeqRef = React.useRef(0);
   const usageLoadRef = React.useRef<() => void>(() => {});
+  const syncSeqRef = React.useRef(0);
+  const syncChatStateRef = React.useRef<() => void>(() => {});
 
   const workspaceOpen = openMenu === "workspace";
   const modelOpen = openMenu === "model";
@@ -467,6 +471,80 @@ export default function App() {
       cancelled = true;
     };
   }, [hydrated, workspace, replaceParts]);
+
+  // Sessions may be driven by another OpenCode client (TUI, Desktop, another
+  // runner). OpenCode keeps them in its local storage, so refresh the last
+  // exchange from there while the window is visible: this fills in missing
+  // responses, shows a new externally sent prompt and tracks external runs.
+  const applySyncedState = React.useCallback(
+    (state: ChatStateView) => {
+      const nextPrompt = state.user_prompt ?? "";
+      const promptChanged =
+        userPromptRef.current.length > 0 &&
+        userPromptRef.current !== nextPrompt;
+      if (promptChanged && viewedCardIndexRef.current === null) {
+        resetCardNavigation();
+      }
+      if (userPromptRef.current !== nextPrompt) {
+        setUserPrompt(nextPrompt);
+      }
+      const nextResponse = state.response ?? "";
+      if (joinParts(partsRef.current) !== nextResponse) {
+        replaceParts(
+          nextResponse ? [{ id: "synced", text: nextResponse }] : [],
+        );
+      }
+      setSentAttachmentCount(state.attachments ?? 0);
+      setError(state.error ?? null);
+      setCancelled(Boolean(state.cancelled));
+    },
+    [replaceParts, resetCardNavigation],
+  );
+
+  const syncChatState = React.useCallback(
+    async (ws: string) => {
+      if (!ws || runningRef.current) return;
+      const seq = ++syncSeqRef.current;
+      try {
+        const result = await invoke<ChatSyncView>("sync_chat_state", {
+          workspace: ws,
+        });
+        if (
+          seq !== syncSeqRef.current ||
+          workspaceRef.current !== ws ||
+          runningRef.current
+        ) {
+          return;
+        }
+        setExternalRunning(Boolean(result.running));
+        if (result.state) applySyncedState(result.state);
+      } catch {
+        // Best-effort sync: keep the local state if storage is unavailable.
+      }
+    },
+    [applySyncedState],
+  );
+
+  syncChatStateRef.current = () => {
+    if (workspaceRef.current) {
+      void syncChatState(workspaceRef.current);
+    }
+  };
+
+  React.useEffect(() => {
+    if (!hydrated || !workspace || running) {
+      if (running || !workspace) setExternalRunning(false);
+      return;
+    }
+    const ws = workspace;
+    void syncChatState(ws);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible" && !runningRef.current) {
+        void syncChatState(ws);
+      }
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [hydrated, workspace, running, syncChatState]);
 
   // Sent prompts for the current workspace, recalled in the input with
   // Shift+ArrowUp / Shift+ArrowDown (persisted by the Rust chat store).
@@ -1411,6 +1489,7 @@ export default function App() {
     add(
       listen("window-shown", () => {
         usageLoadRef.current();
+        syncChatStateRef.current();
         window.requestAnimationFrame(() => {
           textareaRef.current?.focus();
         });
@@ -1511,7 +1590,7 @@ export default function App() {
     : sentAttachmentCount;
   const displayError = viewedCard ? null : error;
   const displayCancelled = viewedCard ? false : cancelled;
-  const displayRunning = viewedCard ? false : running;
+  const displayRunning = viewedCard ? false : running || externalRunning;
   // Skeleton appears only when the first response takes noticeably long, then
   // hands off to the streamed Markdown as soon as the first text arrives.
   const showResponseSkeleton = useDelayedFlag(
@@ -2803,7 +2882,7 @@ export default function App() {
                 value={input}
                 onChange={handlePromptChange}
                 onSend={() => void submit()}
-                running={running}
+                running={running || externalRunning}
                 stopping={stopping}
                 attachments={attachments}
                 onRemoveAttachment={removeAttachment}

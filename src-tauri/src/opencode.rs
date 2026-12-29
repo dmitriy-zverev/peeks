@@ -75,6 +75,12 @@ pub struct ChatStateView {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct ChatSyncView {
+    pub state: Option<ChatStateView>,
+    pub running: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct SessionSummary {
     pub id: String,
     pub title: String,
@@ -1959,6 +1965,141 @@ pub fn get_chat_state(
     Ok(state.chat_view(&cwd))
 }
 
+struct StoredExchange {
+    user_prompt: String,
+    response: String,
+    attachments: u32,
+    running: bool,
+}
+
+fn parse_stored_exchange(value: &Value) -> Option<StoredExchange> {
+    let user_prompt = value
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let attachments = value.get("files").and_then(Value::as_u64).unwrap_or(0) as u32;
+    let response = value
+        .get("parts")
+        .and_then(Value::as_array)
+        .map(|parts| {
+            parts
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|text| !text.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        })
+        .unwrap_or_default();
+    let running = value.get("running").and_then(Value::as_u64).unwrap_or(0) != 0;
+    Some(StoredExchange {
+        user_prompt,
+        response,
+        attachments,
+        running,
+    })
+}
+
+fn read_stored_exchange(session_id: &str) -> Option<StoredExchange> {
+    let db_path = opencode_storage_path()?;
+    let sqlite = if Path::new("/usr/bin/sqlite3").is_file() {
+        "/usr/bin/sqlite3"
+    } else {
+        "sqlite3"
+    };
+    let uri = format!("file:{}?mode=ro", db_path.to_string_lossy());
+    let escaped = session_id.replace('\'', "''");
+    let sql = format!(
+        "SELECT json_object('running', CASE WHEN coalesce(s.time_busy,0) > coalesce(s.time_idle,0) THEN 1 ELSE 0 END, 'text', coalesce((SELECT json_extract(data,'$.text') FROM session_message WHERE session_id='{escaped}' AND type='user' ORDER BY seq DESC LIMIT 1), ''), 'files', coalesce((SELECT json_array_length(data,'$.files') FROM session_message WHERE session_id='{escaped}' AND type='user' ORDER BY seq DESC LIMIT 1), 0), 'parts', coalesce((SELECT json_group_array(text) FROM (SELECT json_extract(sp.data,'$.text') AS text FROM session_part sp JOIN session_message sm ON sm.id = sp.message_id WHERE sp.session_id='{escaped}' AND sp.type='text' AND json_extract(sp.data,'$.type')='text' AND sm.type='assistant' AND sm.seq > coalesce((SELECT max(seq) FROM session_message WHERE session_id='{escaped}' AND type='user'), 0) ORDER BY sm.seq, sp.ordinal)), json('[]'))) FROM session_v2 s WHERE s.id='{escaped}' LIMIT 1"
+    );
+    let output = Command::new(sqlite)
+        .args(["-batch", "-noheader", &uri, &sql])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let line = stdout.lines().next()?.trim();
+    let value: Value = serde_json::from_str(line).ok()?;
+    parse_stored_exchange(&value)
+}
+
+/// Pull the latest exchange of the stored session from OpenCode's own storage
+/// so responses produced by another client (TUI, Desktop, another session
+/// runner) appear in Snapcode without resending the prompt.
+#[tauri::command]
+pub async fn sync_chat_state(
+    state: State<'_, TaskState>,
+    workspace: String,
+) -> Result<ChatSyncView, String> {
+    let cwd = resolve_directory(&workspace)?;
+    if state.is_running() {
+        return Ok(ChatSyncView {
+            state: state.chat_view(&cwd),
+            running: true,
+        });
+    }
+    let Some(session_id) = state.chat_session(&cwd) else {
+        return Ok(ChatSyncView {
+            state: state.chat_view(&cwd),
+            running: false,
+        });
+    };
+    let session_for_read = session_id.clone();
+    let stored =
+        tauri::async_runtime::spawn_blocking(move || read_stored_exchange(&session_for_read))
+            .await
+            .ok()
+            .flatten();
+    let Some(stored) = stored else {
+        return Ok(ChatSyncView {
+            state: state.chat_view(&cwd),
+            running: false,
+        });
+    };
+    let current = state.chat_view(&cwd);
+    let running = stored.running;
+    let has_prompt = !stored.user_prompt.trim().is_empty() || stored.attachments > 0;
+    if has_prompt {
+        let mut response = stored.response.clone();
+        if let Some(view) = &current {
+            let same_prompt = view.user_prompt.trim() == stored.user_prompt.trim();
+            if same_prompt
+                && !running
+                && response.trim().is_empty()
+                && !view.response.trim().is_empty()
+            {
+                response = view.response.clone();
+            }
+        }
+        let needs_update = match &current {
+            Some(view) => {
+                view.user_prompt != stored.user_prompt
+                    || view.response != response
+                    || view.attachments != stored.attachments
+            }
+            None => true,
+        };
+        if needs_update {
+            state.chat_set_exchange(
+                &cwd,
+                &session_id,
+                &stored.user_prompt,
+                &response,
+                stored.attachments,
+            );
+        }
+    }
+    Ok(ChatSyncView {
+        state: state.chat_view(&cwd),
+        running,
+    })
+}
+
 #[tauri::command]
 pub fn clear_chat_state(state: State<'_, TaskState>, workspace: String) -> Result<(), String> {
     let cwd = resolve_directory(&workspace)?;
@@ -3057,6 +3198,30 @@ mod tests {
             "Command not found"
         );
         assert_eq!(extract_api_error("", 500), "HTTP 500");
+    }
+
+    #[test]
+    fn parses_stored_exchange_and_running_flag() {
+        let exchange = parse_stored_exchange(&json!({
+            "running": 1,
+            "text": "External prompt",
+            "files": 2,
+            "parts": ["First part", "  ", "Second part"]
+        }))
+        .expect("stored exchange");
+        assert_eq!(exchange.user_prompt, "External prompt");
+        assert_eq!(exchange.attachments, 2);
+        assert_eq!(exchange.response, "First part\n\nSecond part");
+        assert!(exchange.running);
+
+        let done = parse_stored_exchange(&json!({
+            "running": 0,
+            "text": "Done prompt",
+            "parts": []
+        }))
+        .expect("done exchange");
+        assert_eq!(done.response, "");
+        assert!(!done.running);
     }
 
     #[test]

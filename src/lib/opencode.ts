@@ -78,6 +78,11 @@ export interface ChatStateView {
   error: string | null;
 }
 
+export interface ChatSyncView {
+  state: ChatStateView | null;
+  running: boolean;
+}
+
 export interface SessionSummary {
   id: string;
   title: string;
