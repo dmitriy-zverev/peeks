@@ -580,7 +580,7 @@ export function SettingsDialog({
           >
             <span
               className={cn(
-                "absolute top-0.5 size-3.5 rounded-full bg-background transition-transform",
+                "absolute left-0 top-0.5 size-3.5 rounded-full bg-background transition-transform",
                 draft.launchAtLogin
                   ? "translate-x-[18px]"
                   : "translate-x-0.5",
