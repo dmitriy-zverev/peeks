@@ -29,6 +29,7 @@ import {
   Wrench,
 } from "lucide-react";
 
+import { ChatHistoryMenu } from "@/components/ChatHistoryMenu";
 import { CopyButton } from "@/components/CopyButton";
 import { ModelPicker } from "@/components/ModelPicker";
 import { PromptInput } from "@/components/PromptInput";
@@ -76,6 +77,7 @@ import {
   type OpenCodeEvent,
   type Palette,
   type RunPhase,
+  type SessionSummary,
   type UpdateInfo,
 } from "@/lib/opencode";
 import {
@@ -109,11 +111,13 @@ const EMPTY_PALETTE: Palette = { commands: [], skills: [] };
 const COMPACT_HEIGHT = 126;
 const EXPANDED_HEIGHT = 600;
 const ATTACHMENTS_EXTRA = 62;
+const MAX_PROMPT_HISTORY = 100;
 
-type MenuKind = "workspace" | "model";
+type MenuKind = "workspace" | "model" | "history";
 const MENU_HEIGHTS: Record<MenuKind, number> = {
   workspace: 430,
   model: 540,
+  history: 430,
 };
 
 function describeError(error: unknown): string {
@@ -169,7 +173,20 @@ export default function App() {
   );
   const [setupChecking, setSetupChecking] = React.useState(false);
   const [authOk, setAuthOk] = React.useState<boolean | null>(null);
+  const [sessions, setSessions] = React.useState<SessionSummary[]>([]);
+  const [sessionsLoading, setSessionsLoading] = React.useState(false);
+  const [sessionsError, setSessionsError] = React.useState<string | null>(null);
+  const [switchingSessionId, setSwitchingSessionId] = React.useState<
+    string | null
+  >(null);
 
+  const inputRef = React.useRef(input);
+  inputRef.current = input;
+  const promptHistoryRef = React.useRef<string[]>([]);
+  const historyIndexRef = React.useRef<number | null>(null);
+  const historyDraftRef = React.useRef("");
+  const sessionsSeqRef = React.useRef(0);
+  const switchingSessionRef = React.useRef(false);
   const settingsRef = React.useRef(settings);
   settingsRef.current = settings;
   const workspaceRef = React.useRef(workspace);
@@ -218,6 +235,7 @@ export default function App() {
 
   const workspaceOpen = openMenu === "workspace";
   const modelOpen = openMenu === "model";
+  const historyOpen = openMenu === "history";
   const openMenuRef = React.useRef<MenuKind | null>(openMenu);
   openMenuRef.current = openMenu;
   const menuLayoutRef = React.useRef<{ active: boolean; lift: number }>({
@@ -362,6 +380,27 @@ export default function App() {
     };
   }, [hydrated, workspace, replaceParts]);
 
+  // Sent prompts for the current workspace, recalled in the input with
+  // Shift+ArrowUp / Shift+ArrowDown (persisted by the Rust chat store).
+  React.useEffect(() => {
+    historyIndexRef.current = null;
+    historyDraftRef.current = "";
+    promptHistoryRef.current = [];
+    if (!hydrated || !workspace) return;
+    let cancelled = false;
+    invoke<string[]>("get_prompt_history", { workspace })
+      .then((list) => {
+        if (cancelled) return;
+        promptHistoryRef.current = Array.isArray(list) ? list : [];
+      })
+      .catch(() => {
+        if (!cancelled) promptHistoryRef.current = [];
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, workspace]);
+
   // Commands/skills are fetched lazily: only when the palette opens or the
   // user submits something that looks like `/command` or `@skill`. This keeps
   // the idle path free of an extra `opencode` subprocess at startup.
@@ -417,12 +456,41 @@ export default function App() {
    * space goes below the card by default, or above it when there is not enough
    * room below (the popover then opens upward).
    */
+  const loadSessions = React.useCallback(
+    async (ws: string, binary: string) => {
+      if (!ws) return;
+      const seq = ++sessionsSeqRef.current;
+      setSessionsLoading(true);
+      setSessionsError(null);
+      try {
+        const list = await invoke<SessionSummary[]>("list_opencode_sessions", {
+          binary: binary.trim() ? binary.trim() : null,
+          workspace: ws,
+        });
+        if (seq !== sessionsSeqRef.current) return;
+        setSessions(Array.isArray(list) ? list : []);
+      } catch (err) {
+        if (seq !== sessionsSeqRef.current) return;
+        setSessionsError(describeError(err));
+      } finally {
+        if (seq === sessionsSeqRef.current) setSessionsLoading(false);
+      }
+    },
+    [],
+  );
+
   const handleMenuOpenChange = React.useCallback(
     async (kind: MenuKind, open: boolean) => {
       const seq = ++menuSeqRef.current;
       if (open) {
         if (kind === "model" && workspaceRef.current) {
           void loadModels(
+            workspaceRef.current,
+            settingsRef.current.opencodePath,
+          );
+        }
+        if (kind === "history" && workspaceRef.current) {
+          void loadSessions(
             workspaceRef.current,
             settingsRef.current.opencodePath,
           );
@@ -469,7 +537,7 @@ export default function App() {
         }
       }
     },
-    [loadModels],
+    [loadModels, loadSessions],
   );
 
   const selectModel = React.useCallback(
@@ -1407,6 +1475,8 @@ export default function App() {
   };
 
   const handlePromptChange = (value: string) => {
+    historyIndexRef.current = null;
+    historyDraftRef.current = value;
     setInput(value);
     const caret = textareaRef.current?.selectionStart ?? value.length;
     const trigger = detectPalette(value, caret);
@@ -1425,7 +1495,7 @@ export default function App() {
     event: React.KeyboardEvent<HTMLTextAreaElement>,
   ): boolean => {
     if (!promptPaletteRef.current) return false;
-    if (event.key === "ArrowDown") {
+    if (event.key === "ArrowDown" && !event.shiftKey) {
       event.preventDefault();
       setPaletteIndex((index) =>
         paletteItems.length > 0
@@ -1437,7 +1507,7 @@ export default function App() {
       );
       return true;
     }
-    if (event.key === "ArrowUp") {
+    if (event.key === "ArrowUp" && !event.shiftKey) {
       event.preventDefault();
       setPaletteIndex((index) =>
         Math.max(0, Math.min(index, paletteItems.length - 1) - 1),
@@ -1469,6 +1539,48 @@ export default function App() {
     }
     return false;
   };
+
+  const placeCaretAtEnd = React.useCallback(() => {
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      const end = el.value.length;
+      el.setSelectionRange(end, end);
+    });
+  }, []);
+
+  const handleHistoryNavigate = React.useCallback(
+    (direction: "older" | "newer"): boolean => {
+      const list = promptHistoryRef.current;
+      if (list.length === 0) return false;
+      closePromptPalette();
+      const cursor = historyIndexRef.current;
+      if (direction === "older") {
+        if (cursor === null) {
+          historyDraftRef.current = inputRef.current;
+          historyIndexRef.current = list.length - 1;
+          setInput(list[list.length - 1]);
+        } else if (cursor > 0) {
+          historyIndexRef.current = cursor - 1;
+          setInput(list[cursor - 1]);
+        }
+        placeCaretAtEnd();
+        return true;
+      }
+      if (cursor === null) return false;
+      if (cursor < list.length - 1) {
+        historyIndexRef.current = cursor + 1;
+        setInput(list[cursor + 1]);
+      } else {
+        historyIndexRef.current = null;
+        setInput(historyDraftRef.current);
+      }
+      placeCaretAtEnd();
+      return true;
+    },
+    [closePromptPalette, placeCaretAtEnd],
+  );
 
   const scrollResponseToTop = React.useCallback(() => {
     window.requestAnimationFrame(() => {
@@ -1547,6 +1659,8 @@ export default function App() {
     setSentAttachmentCount(attachmentCount);
     setInput("");
     setInputExtra(0);
+    historyIndexRef.current = null;
+    historyDraftRef.current = "";
     attachmentsRef.current = [];
     setAttachments([]);
     replaceParts([]);
@@ -1577,6 +1691,14 @@ export default function App() {
         activeRunIdRef.current = id;
         lastRunIdRef.current = id;
       }
+      const history = promptHistoryRef.current;
+      if (history[history.length - 1] !== prompt) {
+        const next = [...history, prompt];
+        if (next.length > MAX_PROMPT_HISTORY) {
+          next.splice(0, next.length - MAX_PROMPT_HISTORY);
+        }
+        promptHistoryRef.current = next;
+      }
     } catch (err) {
       activeRunIdRef.current = null;
       setRunning(false);
@@ -1584,6 +1706,7 @@ export default function App() {
       setPhase("idle");
       setUserPrompt("");
       setInput(prompt);
+      historyDraftRef.current = prompt;
       attachmentsRef.current = sentAttachments;
       setAttachments(sentAttachments);
       setError(describeError(err));
@@ -1664,6 +1787,8 @@ export default function App() {
     }
 
     attachmentsRef.current = [];
+    historyIndexRef.current = null;
+    historyDraftRef.current = "";
     setAttachments([]);
     setInput("");
     setInputExtra(0);
@@ -1685,6 +1810,61 @@ export default function App() {
     mutateSettings,
     replaceParts,
   ]);
+
+  const selectSession = React.useCallback(
+    async (session: SessionSummary) => {
+      void handleMenuOpenChange("history", false);
+      if (switchingSessionRef.current) return;
+      switchingSessionRef.current = true;
+      setSwitchingSessionId(session.id);
+      closePromptPalette();
+      if (runningRef.current) {
+        ignoredRunIdRef.current =
+          activeRunIdRef.current ?? lastRunIdRef.current;
+        activeRunIdRef.current = null;
+        try {
+          await invoke("stop_opencode");
+        } catch {
+          // Keep switching even if stopping failed.
+        }
+        setRunning(false);
+        setStopping(false);
+        setPhase("idle");
+        setActiveTool(null);
+      }
+      try {
+        const binary = settingsRef.current.opencodePath.trim();
+        const view = await invoke<ChatStateView>("select_chat_session", {
+          binary: binary ? binary : null,
+          workspace: workspaceRef.current,
+          sessionId: session.id,
+        });
+        setUserPrompt(view.user_prompt ?? "");
+        setSentAttachmentCount(view.attachments ?? 0);
+        replaceParts(
+          view.response ? [{ id: "restored", text: view.response }] : [],
+        );
+        setError(view.error ?? null);
+        setCancelled(Boolean(view.cancelled));
+        historyIndexRef.current = null;
+        historyDraftRef.current = "";
+        scrollResponseToTop();
+        textareaRef.current?.focus();
+      } catch (err) {
+        showToast(describeError(err));
+      } finally {
+        switchingSessionRef.current = false;
+        setSwitchingSessionId(null);
+      }
+    },
+    [
+      closePromptPalette,
+      handleMenuOpenChange,
+      replaceParts,
+      scrollResponseToTop,
+      showToast,
+    ],
+  );
 
   const handleSaveSettings = React.useCallback(
     async (next: Settings): Promise<string | null> => {
@@ -2024,6 +2204,25 @@ export default function App() {
               </TooltipContent>
             </Tooltip>
 
+            <ChatHistoryMenu
+              open={historyOpen}
+              onOpenChange={(open) =>
+                void handleMenuOpenChange("history", open)
+              }
+              side={menuFlipUp ? "top" : "bottom"}
+              sessions={sessions}
+              loading={sessionsLoading}
+              error={sessionsError}
+              switchingId={switchingSessionId}
+              onSelect={(session) => void selectSession(session)}
+              onRetry={() =>
+                void loadSessions(
+                  workspaceRef.current,
+                  settingsRef.current.opencodePath,
+                )
+              }
+            />
+
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -2199,6 +2398,7 @@ export default function App() {
                 screenshotShortcut={settings.hotkeyScreenshot}
                 paletteActive={promptPalette !== null}
                 onPaletteKeyDown={handlePaletteKeyDown}
+                onHistoryNavigate={handleHistoryNavigate}
               />
             </div>
           </PopoverAnchor>

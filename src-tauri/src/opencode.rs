@@ -41,6 +41,8 @@ struct TaskInner {
     run_id: u64,
 }
 
+const MAX_PROMPT_HISTORY: usize = 100;
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 struct ChatEntry {
     #[serde(default)]
@@ -55,17 +57,30 @@ struct ChatEntry {
     cancelled: bool,
     #[serde(default)]
     error: Option<String>,
+    /// Sent prompts for this workspace in chronological order (oldest first).
+    #[serde(default)]
+    history: Vec<String>,
     #[serde(skip)]
     active_run: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatStateView {
+    pub session_id: String,
     pub user_prompt: String,
     pub response: String,
     pub attachments: u32,
     pub cancelled: bool,
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SessionSummary {
+    pub id: String,
+    pub title: String,
+    pub updated: i64,
+    pub directory: String,
+    pub active: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -100,11 +115,18 @@ fn save_chat_store(store: &ChatStore) {
 impl TaskState {
     pub fn new(path_env: String, data_dir: PathBuf) -> Self {
         let chat_path = data_dir.join("chat-state.json");
-        let entries = fs::read_to_string(&chat_path)
+        let mut entries = fs::read_to_string(&chat_path)
             .ok()
             .and_then(|text| serde_json::from_str::<ChatStoreFile>(&text).ok())
             .map(|file| file.entries)
             .unwrap_or_default();
+        // Migrate chat-state files written before prompt history was stored.
+        for entry in entries.values_mut() {
+            let prompt = entry.user_prompt.trim();
+            if entry.history.is_empty() && !prompt.is_empty() {
+                entry.history.push(prompt.to_string());
+            }
+        }
         Self {
             inner: Arc::new(Mutex::new(TaskInner {
                 pid: None,
@@ -173,6 +195,45 @@ impl TaskState {
         entry.cancelled = false;
         entry.error = None;
         entry.active_run = Some(run_id);
+        let prompt = user_prompt.trim();
+        if !prompt.is_empty() && entry.history.last().map(String::as_str) != Some(prompt) {
+            entry.history.push(prompt.to_string());
+            if entry.history.len() > MAX_PROMPT_HISTORY {
+                let overflow = entry.history.len() - MAX_PROMPT_HISTORY;
+                entry.history.drain(..overflow);
+            }
+        }
+        save_chat_store(&store);
+    }
+
+    fn chat_history(&self, workspace: &str) -> Vec<String> {
+        let store = self.chat.lock().unwrap();
+        store
+            .entries
+            .get(workspace)
+            .map(|entry| entry.history.clone())
+            .unwrap_or_default()
+    }
+
+    /// Store a previously selected OpenCode session as the current exchange
+    /// for `workspace`, keeping the workspace prompt history intact.
+    fn chat_set_exchange(
+        &self,
+        workspace: &str,
+        session_id: &str,
+        user_prompt: &str,
+        response: &str,
+        attachments: u32,
+    ) {
+        let mut store = self.chat.lock().unwrap();
+        let entry = store.entries.entry(workspace.to_string()).or_default();
+        entry.session_id = session_id.to_string();
+        entry.user_prompt = user_prompt.to_string();
+        entry.response = response.to_string();
+        entry.attachments = attachments;
+        entry.cancelled = false;
+        entry.error = None;
+        entry.active_run = None;
         save_chat_store(&store);
     }
 
@@ -200,9 +261,17 @@ impl TaskState {
 
     fn chat_clear(&self, workspace: &str) {
         let mut store = self.chat.lock().unwrap();
-        if store.entries.remove(workspace).is_some() {
-            save_chat_store(&store);
-        }
+        let Some(entry) = store.entries.get_mut(workspace) else {
+            return;
+        };
+        entry.session_id.clear();
+        entry.user_prompt.clear();
+        entry.response.clear();
+        entry.attachments = 0;
+        entry.cancelled = false;
+        entry.error = None;
+        entry.active_run = None;
+        save_chat_store(&store);
     }
 
     fn chat_view(&self, workspace: &str) -> Option<ChatStateView> {
@@ -217,6 +286,7 @@ impl TaskState {
             return None;
         }
         Some(ChatStateView {
+            session_id: entry.session_id.clone(),
             user_prompt: entry.user_prompt.clone(),
             response: entry.response.clone(),
             attachments: entry.attachments,
@@ -1843,6 +1913,192 @@ pub fn clear_chat_state(state: State<'_, TaskState>, workspace: String) -> Resul
     Ok(())
 }
 
+#[tauri::command]
+pub fn get_prompt_history(
+    state: State<'_, TaskState>,
+    workspace: String,
+) -> Result<Vec<String>, String> {
+    let cwd = resolve_directory(&workspace)?;
+    Ok(state.chat_history(&cwd))
+}
+
+fn parse_sessions(value: &Value) -> Vec<SessionSummary> {
+    let mut sessions: Vec<SessionSummary> = value
+        .get("data")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let id = item
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    if id.is_empty() {
+                        return None;
+                    }
+                    if item
+                        .get("parentID")
+                        .and_then(Value::as_str)
+                        .map(|parent| !parent.trim().is_empty())
+                        .unwrap_or(false)
+                    {
+                        return None;
+                    }
+                    let title = item
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let updated = item
+                        .pointer("/time/updated")
+                        .and_then(Value::as_i64)
+                        .or_else(|| item.pointer("/time/created").and_then(Value::as_i64))
+                        .unwrap_or(0);
+                    let directory = item
+                        .pointer("/location/directory")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    Some(SessionSummary {
+                        id,
+                        title,
+                        updated,
+                        directory,
+                        active: false,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    sessions.sort_by(|a, b| b.updated.cmp(&a.updated));
+    sessions
+}
+
+/// Extract the last user prompt + assistant text from the OpenCode message
+/// list (fetched newest-first with `order=desc`).
+fn parse_last_exchange(value: &Value) -> (String, String, u32) {
+    let Some(items) = value.get("data").and_then(Value::as_array) else {
+        return (String::new(), String::new(), 0);
+    };
+    let ordered: Vec<&Value> = items.iter().rev().collect();
+    let collect_assistant = |messages: &[&Value]| -> String {
+        let mut texts: Vec<String> = Vec::new();
+        for message in messages {
+            if message.get("type").and_then(Value::as_str) != Some("assistant") {
+                continue;
+            }
+            let Some(content) = message.get("content").and_then(Value::as_array) else {
+                continue;
+            };
+            for item in content {
+                if item.get("type").and_then(Value::as_str) != Some("text") {
+                    continue;
+                }
+                let text = item.get("text").and_then(Value::as_str).unwrap_or("");
+                if !text.trim().is_empty() {
+                    texts.push(text.trim().to_string());
+                }
+            }
+        }
+        texts.join("\n\n")
+    };
+    let Some(user_index) = ordered
+        .iter()
+        .rposition(|message| message.get("type").and_then(Value::as_str) == Some("user"))
+    else {
+        let response = collect_assistant(&ordered);
+        return (String::new(), response, 0);
+    };
+    let user = ordered[user_index];
+    let user_prompt = user
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let attachments = user
+        .get("files")
+        .and_then(Value::as_array)
+        .map(|files| files.len() as u32)
+        .unwrap_or(0);
+    let response = collect_assistant(&ordered[user_index + 1..]);
+    (user_prompt, response, attachments)
+}
+
+#[tauri::command]
+pub async fn list_opencode_sessions(
+    app: AppHandle,
+    binary: Option<String>,
+    workspace: Option<String>,
+) -> Result<Vec<SessionSummary>, String> {
+    let state = app.state::<TaskState>().inner().clone();
+    let path_env = state.path_env();
+    let binary_path = resolve_binary(binary.as_deref().unwrap_or(""), &path_env)?;
+    let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
+    let service = tauri::async_runtime::spawn_blocking(move || {
+        opencode_api::ensure_service(&binary_path, &path_env)
+    })
+    .await
+    .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
+    let client = opencode_api::http_client()?;
+    let value = opencode_api::fetch_json(
+        &client,
+        &service,
+        "/api/session?parentID=null&archived=false&order=desc&limit=50",
+        &cwd,
+    )
+    .await?;
+    let active = state.chat_session(&cwd);
+    let mut sessions = parse_sessions(&value);
+    for session in &mut sessions {
+        session.active = active.as_deref() == Some(session.id.as_str());
+    }
+    Ok(sessions)
+}
+
+#[tauri::command]
+pub async fn select_chat_session(
+    app: AppHandle,
+    binary: Option<String>,
+    workspace: Option<String>,
+    session_id: String,
+) -> Result<ChatStateView, String> {
+    let session_id = session_id.trim().to_string();
+    if session_id.is_empty() {
+        return Err("Не указан идентификатор сессии".to_string());
+    }
+    let state = app.state::<TaskState>().inner().clone();
+    let path_env = state.path_env();
+    let binary_path = resolve_binary(binary.as_deref().unwrap_or(""), &path_env)?;
+    let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
+    let service = tauri::async_runtime::spawn_blocking(move || {
+        opencode_api::ensure_service(&binary_path, &path_env)
+    })
+    .await
+    .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
+    let client = opencode_api::http_client()?;
+    let value = opencode_api::fetch_json(
+        &client,
+        &service,
+        &format!("/api/session/{session_id}/message?order=desc&limit=50"),
+        &cwd,
+    )
+    .await?;
+    let (user_prompt, response, attachments) = parse_last_exchange(&value);
+    state.chat_set_exchange(&cwd, &session_id, &user_prompt, &response, attachments);
+    Ok(state.chat_view(&cwd).unwrap_or(ChatStateView {
+        session_id,
+        user_prompt,
+        response,
+        attachments,
+        cancelled: false,
+        error: None,
+    }))
+}
+
 /// Save a pasted image (data URL or raw base64) to `/tmp/opencode_shot_*`.
 #[tauri::command]
 pub fn save_temp_image(data: String, extension: Option<String>) -> Result<String, String> {
@@ -2052,23 +2308,77 @@ mod tests {
         state.chat_update_outcome("/tmp/ws-a", 7, "answer".into(), false, None);
         // Stale run must not overwrite the entry.
         state.chat_update_outcome("/tmp/ws-a", 6, "stale".into(), true, None);
+        state.chat_start_exchange("/tmp/ws-a", 8, "second", 0);
+        state.chat_update_outcome("/tmp/ws-a", 8, "answer 2".into(), false, None);
+        // Consecutive duplicates are not stored twice.
+        state.chat_start_exchange("/tmp/ws-a", 9, "second", 0);
+        state.chat_update_outcome("/tmp/ws-a", 9, "answer 2".into(), false, None);
         assert_eq!(state.chat_session("/tmp/ws-b"), None);
         let view = state.chat_view("/tmp/ws-a").unwrap();
-        assert_eq!(view.user_prompt, "first");
-        assert_eq!(view.response, "answer");
-        assert_eq!(view.attachments, 1);
+        assert_eq!(view.session_id, "ses_a");
+        assert_eq!(view.user_prompt, "second");
+        assert_eq!(view.response, "answer 2");
+        assert_eq!(view.attachments, 0);
         assert!(!view.cancelled);
+        assert_eq!(state.chat_history("/tmp/ws-a"), vec!["first", "second"]);
 
-        // Reload from disk: the session survives an app restart.
+        // Reload from disk: the session and prompt history survive a restart.
         drop(state);
         let reloaded = TaskState::new(String::new(), dir.clone());
         assert_eq!(reloaded.chat_session("/tmp/ws-a").as_deref(), Some("ses_a"));
-        assert_eq!(reloaded.chat_view("/tmp/ws-a").unwrap().response, "answer");
+        assert_eq!(
+            reloaded.chat_view("/tmp/ws-a").unwrap().response,
+            "answer 2"
+        );
+        assert_eq!(reloaded.chat_history("/tmp/ws-a"), vec!["first", "second"]);
+
+        reloaded.chat_set_exchange("/tmp/ws-a", "ses_b", "old prompt", "old response", 2);
+        assert_eq!(reloaded.chat_session("/tmp/ws-a").as_deref(), Some("ses_b"));
+        assert_eq!(
+            reloaded.chat_view("/tmp/ws-a").unwrap().response,
+            "old response"
+        );
+        assert_eq!(reloaded.chat_history("/tmp/ws-a"), vec!["first", "second"]);
 
         reloaded.chat_clear("/tmp/ws-a");
         assert_eq!(reloaded.chat_session("/tmp/ws-a"), None);
         assert!(reloaded.chat_view("/tmp/ws-a").is_none());
+        // «Новый чат» resets the session but keeps the prompt history.
+        assert_eq!(reloaded.chat_history("/tmp/ws-a"), vec!["first", "second"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_sessions_and_last_exchange() {
+        let sessions = parse_sessions(&json!({
+            "data": [
+                { "id": "ses_a", "title": "First", "time": { "updated": 100 }, "location": { "directory": "/ws" } },
+                { "id": "ses_child", "parentID": "ses_a", "title": "Child", "time": { "updated": 300 } },
+                { "id": "", "title": "Broken" },
+                { "id": "ses_b", "title": "Second", "time": { "created": 50, "updated": 200 } }
+            ]
+        }));
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(sessions[0].id, "ses_b");
+        assert_eq!(sessions[1].id, "ses_a");
+        assert_eq!(sessions[1].directory, "/ws");
+
+        // Newest-first API payload, as returned with order=desc.
+        let exchange = parse_last_exchange(&json!({
+            "data": [
+                { "type": "idle" },
+                { "type": "assistant", "content": [
+                    { "type": "reasoning", "text": "hidden" },
+                    { "type": "text", "text": "8371" }
+                ] },
+                { "type": "user", "text": "What number?", "files": [{ "uri": "file:///a.png" }] },
+                { "type": "assistant", "content": [{ "type": "text", "text": "Earlier" }] },
+                { "type": "user", "text": "First prompt" }
+            ]
+        }));
+        assert_eq!(exchange.0, "What number?");
+        assert_eq!(exchange.1, "8371");
+        assert_eq!(exchange.2, 1);
     }
 
     #[test]

@@ -70,11 +70,20 @@ export interface UpdateProgress {
 }
 
 export interface ChatStateView {
+  session_id: string;
   user_prompt: string;
   response: string;
   attachments: number;
   cancelled: boolean;
   error: string | null;
+}
+
+export interface SessionSummary {
+  id: string;
+  title: string;
+  updated: number;
+  directory: string;
+  active: boolean;
 }
 
 export interface Attachment {

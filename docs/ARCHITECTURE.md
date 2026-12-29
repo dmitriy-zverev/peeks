@@ -135,8 +135,10 @@ AppKit создавал основное окно уже в режиме accesso
 
 - `TaskState::new(path_env, data_dir)` загружает `data_dir/chat-state.json`:
   `ChatEntry` на каждый canonical workspace (`session_id`, `user_prompt`,
-  `response`, `attachments`, `cancelled`, `error`; служебный `active_run`
-  не сериализуется). Запись атомарная (tmp + rename).
+  `response`, `attachments`, `cancelled`, `error`, `history` — последние
+  100 отправленных запросов; служебный `active_run` не сериализуется).
+  У старых файлов без `history` последний `user_prompt` мигрирует в историю.
+  Запись атомарная (tmp + rename).
 - `run_opencode` для обычного запроса читает `session_id` для `cwd` и
   передаёт его в `opencode run --session <id>` (`build_args`); если сессии
   ещё нет, OpenCode создаёт новую, а stdout-ридер сохраняет `sessionID` из
@@ -153,10 +155,20 @@ AppKit создавал основное окно уже в режиме accesso
   накопленных текстовых частей и сохраняется `chat_update_outcome`.
 - `chat_update_outcome` применяется только если `entry.active_run == run_id`:
   это защищает от гонки «остановить/очистить → сразу новый запрос».
-- `clear_chat_state(workspace)` удаляет запись workspace (и файл сессии для
-  следующего запуска): следующий запрос создаёт новую сессию OpenCode.
-  `get_chat_state(workspace)` отдаёт `ChatStateView` для восстановления
-  последнего запроса/ответа на фронте.
+- `clear_chat_state(workspace)` сбрасывает `session_id` и последний обмен
+  (следующий запрос создаёт новую сессию OpenCode), но сохраняет `history`.
+  `get_chat_state(workspace)` отдаёт `ChatStateView` (включая `session_id`)
+  для восстановления последнего запроса/ответа на фронте;
+  `get_prompt_history(workspace)` — историю отправленных сообщений.
+- `list_opencode_sessions(binary?, workspace?)` запрашивает
+  `GET /api/session?parentID=null&archived=false&order=desc&limit=50` с
+  `location[directory] = workspace`, сортирует по `time.updated` и помечает
+  `active` сессию, совпадающую с сохранённой для workspace.
+- `select_chat_session(binary?, workspace?, sessionId)` читает
+  `GET /api/session/{id}/message?order=desc&limit=50`, вытаскивает последний
+  запрос пользователя (и число файлов) и текст ответов ассистента после него
+  (`parse_last_exchange`), сохраняет сессию как текущую для workspace
+  (`chat_set_exchange`) и возвращает `ChatStateView`.
 - При выходе из приложения активная задача останавливается; уже
   зафиксированные `session_id` и последний завершённый обмен остаются на
   диске.
@@ -328,6 +340,9 @@ AppKit создавал основное окно уже в режиме accesso
 | `stop_opencode` | — | — |
 | `get_chat_state` | `workspace` | `ChatStateView \| null` |
 | `clear_chat_state` | `workspace` | — |
+| `get_prompt_history` | `workspace` | `string[]` |
+| `list_opencode_sessions` | `binary?, workspace?` | `SessionSummary[]` |
+| `select_chat_session` | `binary?, workspace?, sessionId` | `ChatStateView` |
 | `save_temp_image` | `data, extension?` | путь в `/tmp` |
 | `read_image_data_url` | `path` | data URL |
 | `capture_screenshot` | — | путь или `null` |
@@ -425,6 +440,18 @@ type OpenCodeEvent =
   Смена workspace подхватывает сохранённый чат этой директории. В `submit` в
   `run_opencode` передаётся `displayPrompt` (исходная строка пользователя,
   например `/quick …`).
+- **История сообщений**: эффект на `hydrated / workspace` вызывает
+  `get_prompt_history(workspace)` в `promptHistoryRef`; успешный `submit`
+  дописывает запрос в ref (до 100, без подряд идущих дублей). В `PromptInput`
+  `Shift+↑/↓` вызывает `handleHistoryNavigate`: `↑` листает историю назад,
+  `↓` — вперёд до сохранённого черновика; обычные стрелки и `Shift+стрелки`
+  без истории не перехватываются. При активной палитре `/`/`@` shift-стрелки
+  не перехватываются самой палитрой.
+- **Прошлые чаты**: `ChatHistoryMenu` в шапке справа от `+` открывается как
+  ещё один anchored-menu (`MenuKind = "history"`), при открытии вызывает
+  `list_opencode_sessions`; выбор сессии закрывает меню, останавливает
+  активную задачу (если была), вызывает `select_chat_session` и
+  восстанавливает полученный `ChatStateView` (запрос, ответ, вложения).
 - **Blur-hide**: `getCurrentWindow().onFocusChanged` — при потере фокуса
   (если не активен `suppressBlurUntil`) закрывает открытое меню и вызывает
   `hide_main_window`. Флаг `suppressBlurUntilRef` подавляет скрытие на время
@@ -528,12 +555,17 @@ type OpenCodeEvent =
   - `side` (`top`/`bottom`) приходит из `App` (layout меню); при `top`
     `sideOffset = 16`, чтобы не перекрывать карточку;
   - состояния загрузки/ошибки.
+- `ChatHistoryMenu.tsx` — иконка истории справа от `+` (`Popover` +
+  `Command`): поиск по прошлым чатам, название, локальное время последнего
+  обновления, галочка текущей сессии, spinner при переключении, skeleton
+  загрузки и ошибка с «Повторить».
 - `PromptInput.tsx` — превью вложений, кнопки камеры/скрепки, textarea с
   автоувеличением (40–140 px), отправка `Enter` / `Shift+Enter`, вставка
-  изображений из буфера. Иконки и textarea выровнены по первой строке
+  изображений из буфера, навигация по истории сообщений `Shift+↑/↓`
+  (`onHistoryNavigate`). Иконки и textarea выровнены по первой строке
   (`items-start` + `.prompt-tool-btn` с отступом
-  `calc(font-size * 0.725 - 6px)`). При `paletteActive` первым получает
-  клавиши палитры команд/скиллов. Placeholder подсказывает `/` и `@`.
+  `calc(font-size * 0.725 - 6px)`). При `paletteActive` получает клавиши
+  палитры команд/скиллов. Placeholder подсказывает `/` и `@`.
 - `PromptPalette.tsx` — поиск и список команд (`Terminal`) / скиллов
   (`Sparkles`) с описаниями, состояниями загрузки/ошибки/пустого результата и
   подсказкой клавиш; до 60 скиллов без запроса и до 100 с фильтром.

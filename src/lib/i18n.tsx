@@ -48,6 +48,13 @@ const en = {
   "app.updateTooltip": "Update {version} available — open Settings",
   "app.newChatAria": "New chat",
   "app.newChatTooltip": "New chat — clears history and resets folder",
+  "app.chatHistoryAria": "Chat history",
+  "app.chatHistoryTooltip": "Past chats",
+  "app.searchChats": "Search chats…",
+  "app.groupChats": "Chats",
+  "app.noChats": "No past chats yet",
+  "app.chatsLoading": "Loading chats…",
+  "app.chatUntitled": "Untitled",
   "app.settingsAria": "Settings",
   "app.photoBadge": "+{count} photos",
   "app.toolCommands": "Running commands:",
@@ -168,7 +175,8 @@ const en = {
   "input.sendAria": "Send",
   "input.sendBusyTooltip":
     "OpenCode is working — wait for the response or press Stop",
-  "input.sendTooltip": "Send · Enter\nNew line — Shift+Enter",
+  "input.sendTooltip":
+    "Send · Enter\nNew line — Shift+Enter\nMessage history — Shift+↑/↓",
   "input.stopping": "Stopping task…",
 
   "palette.commandsTitle": "OpenCode commands",
@@ -259,6 +267,13 @@ const ru: Record<TranslationKey, string> = {
   "app.updateTooltip": "Доступно обновление {version} — откройте настройки",
   "app.newChatAria": "Новый чат",
   "app.newChatTooltip": "Новый чат — очистит историю и сбросит папку",
+  "app.chatHistoryAria": "История чатов",
+  "app.chatHistoryTooltip": "Прошлые чаты",
+  "app.searchChats": "Поиск по чатам…",
+  "app.groupChats": "Чаты",
+  "app.noChats": "Прошлых чатов пока нет",
+  "app.chatsLoading": "Загружаем чаты…",
+  "app.chatUntitled": "Без названия",
   "app.settingsAria": "Настройки",
   "app.photoBadge": "+{count} фото",
   "app.toolCommands": "Выполняет команды:",
@@ -381,7 +396,8 @@ const ru: Record<TranslationKey, string> = {
   "input.sendAria": "Отправить",
   "input.sendBusyTooltip":
     "OpenCode работает — дождитесь ответа или нажмите «Стоп»",
-  "input.sendTooltip": "Отправить · Enter\nПеренос строки — Shift+Enter",
+  "input.sendTooltip":
+    "Отправить · Enter\nПеренос строки — Shift+Enter\nИстория сообщений — Shift+↑/↓",
   "input.stopping": "Останавливаем задачу…",
 
   "palette.commandsTitle": "Команды OpenCode",

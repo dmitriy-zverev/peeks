@@ -37,6 +37,7 @@ interface PromptInputProps {
   screenshotShortcut: string;
   paletteActive: boolean;
   onPaletteKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => boolean;
+  onHistoryNavigate?: (direction: "older" | "newer") => boolean;
 }
 
 export function PromptInput({
@@ -56,6 +57,7 @@ export function PromptInput({
   screenshotShortcut,
   paletteActive,
   onPaletteKeyDown,
+  onHistoryNavigate,
 }: PromptInputProps) {
   const t = useT();
   const resize = React.useCallback(() => {
@@ -76,6 +78,22 @@ export function PromptInput({
   }, [value, resize]);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const historyKey =
+      event.shiftKey &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.nativeEvent.isComposing &&
+      (event.key === "ArrowUp" || event.key === "ArrowDown");
+    if (historyKey) {
+      const handled = onHistoryNavigate?.(
+        event.key === "ArrowUp" ? "older" : "newer",
+      );
+      if (handled) {
+        event.preventDefault();
+        return;
+      }
+    }
     if (paletteActive && onPaletteKeyDown?.(event)) return;
     if (
       event.key === "Enter" &&

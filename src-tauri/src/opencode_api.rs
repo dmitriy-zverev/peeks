@@ -115,7 +115,7 @@ pub async fn interrupt_session(service: &ServiceInfo, session_id: &str) {
         .await;
 }
 
-async fn fetch_json(
+pub(crate) async fn fetch_json(
     client: &reqwest::Client,
     service: &ServiceInfo,
     path: &str,
