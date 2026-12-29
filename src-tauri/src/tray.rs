@@ -79,13 +79,16 @@ pub fn set_tray_working(app: &AppHandle, working: bool) {
         return;
     };
 
+    // `set_icon` resets the macOS template flag (the icon would render as solid
+    // black pixels, invisible on a dark menu bar). Always use the templated
+    // setter so macOS tints the icon like the system status items.
     if !working {
-        let _ = tray.set_icon(Some(tauri::include_image!("./icons/tray-idle.png")));
+        let _ = tray.set_icon_templated(Some(tauri::include_image!("./icons/tray-idle.png")));
         let _ = tray.set_tooltip(Some(IDLE_TOOLTIP));
         return;
     }
 
-    let _ = tray.set_icon(Some(tauri::include_image!("./icons/tray-working.png")));
+    let _ = tray.set_icon_templated(Some(tauri::include_image!("./icons/tray-working.png")));
     let _ = tray.set_tooltip(Some(WORKING_TOOLTIP));
 
     if PULSE_RUNNING.swap(true, Ordering::SeqCst) {
@@ -102,13 +105,13 @@ pub fn set_tray_working(app: &AppHandle, working: bool) {
                 } else {
                     tauri::include_image!("./icons/tray-working.png")
                 };
-                let _ = tray.set_icon(Some(image));
+                let _ = tray.set_icon_templated(Some(image));
             }
             alt = !alt;
             thread::sleep(Duration::from_millis(550));
         }
         if let Some(tray) = app.tray_by_id(TRAY_ID) {
-            let _ = tray.set_icon(Some(tauri::include_image!("./icons/tray-idle.png")));
+            let _ = tray.set_icon_templated(Some(tauri::include_image!("./icons/tray-idle.png")));
             let _ = tray.set_tooltip(Some(IDLE_TOOLTIP));
         }
         PULSE_RUNNING.store(false, Ordering::SeqCst);
