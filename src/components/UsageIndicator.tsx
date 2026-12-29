@@ -112,7 +112,7 @@ function CardsCounter({
             current: cardPosition.current,
             total: cardPosition.total,
           })}
-          className="prompt-tool-btn flex h-7 shrink-0 items-center px-1.5 fs-ui-sm tabular-nums text-muted-foreground"
+          className="flex h-10 shrink-0 items-center px-1.5 fs-ui-sm tabular-nums text-muted-foreground"
         >
           {cardPosition.current}/{cardPosition.total}
         </span>
@@ -406,7 +406,7 @@ export function UsageIndicator({
         <TooltipTrigger asChild>
           <span
             aria-label={t("usage.spendAria", { value: primaryValue })}
-            className="prompt-tool-btn flex h-7 max-w-[170px] shrink-0 items-center rounded-md border border-border/70 px-1.5 fs-ui-sm tabular-nums text-muted-foreground"
+            className="flex h-10 max-w-[190px] shrink-0 items-center rounded-xl border border-border/70 px-2.5 fs-ui-sm tabular-nums text-muted-foreground"
           >
             <span className="truncate">{primaryValue}</span>
           </span>

@@ -257,7 +257,7 @@ export function PromptInput({
               variant={canSend ? "default" : "ghost"}
               size="icon-sm"
               className={cn(
-                "prompt-tool-btn icon-hit shrink-0 rounded-lg",
+                "icon-hit size-10 shrink-0 rounded-xl",
                 !canSend && "text-muted-foreground/50",
               )}
               disabled={!canSend}
@@ -265,9 +265,9 @@ export function PromptInput({
               aria-label={t("input.sendAria")}
             >
               {running ? (
-                <Loader2 className="size-4 animate-spin" />
+                <Loader2 className="size-5 animate-spin" />
               ) : (
-                <ArrowUp className="size-4" />
+                <ArrowUp className="size-5" />
               )}
             </Button>
           </TooltipTrigger>
