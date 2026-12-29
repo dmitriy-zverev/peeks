@@ -68,6 +68,7 @@ pub fn run() {
             opencode::capture_screenshot,
             opencode::cleanup_temp_screenshots,
             tray::update_tray_shortcuts,
+            tray::set_app_language,
             window::open_settings_window,
             window::close_settings_window,
             window::set_window_height,

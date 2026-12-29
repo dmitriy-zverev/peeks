@@ -2,12 +2,13 @@ import * as React from "react";
 import { Check, Copy } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { useT } from "@/lib/i18n";
 import { cn, copyText } from "@/lib/utils";
 
 export function CopyButton({
   text,
-  label = "Копировать",
-  copiedLabel = "Скопировано",
+  label,
+  copiedLabel,
   className,
   iconOnly = false,
 }: {
@@ -17,6 +18,9 @@ export function CopyButton({
   className?: string;
   iconOnly?: boolean;
 }) {
+  const t = useT();
+  const labelText = label ?? t("common.copy");
+  const copiedText = copiedLabel ?? t("common.copied");
   const [copied, setCopied] = React.useState(false);
   const timer = React.useRef<number | null>(null);
 
@@ -41,8 +45,8 @@ export function CopyButton({
       variant="ghost"
       size="xs"
       onClick={handleCopy}
-      aria-label={label}
-      title={label}
+      aria-label={labelText}
+      title={labelText}
       className={cn(
         "h-6 gap-1 px-1.5 fs-ui-sm text-muted-foreground hover:text-foreground",
         className,
@@ -53,7 +57,7 @@ export function CopyButton({
       ) : (
         <Copy className="size-3" />
       )}
-      {!iconOnly && <span>{copied ? copiedLabel : label}</span>}
+      {!iconOnly && <span>{copied ? copiedText : labelText}</span>}
     </Button>
   );
 }

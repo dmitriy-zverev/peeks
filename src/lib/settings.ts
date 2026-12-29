@@ -1,5 +1,7 @@
 import { Store } from "@tauri-apps/plugin-store";
 
+import type { Language } from "@/lib/i18n";
+
 export type ThemeMode = "system" | "dark" | "light";
 
 export const MIN_FONT_SIZE = 11;
@@ -20,6 +22,7 @@ export interface Settings {
   recentWorkspaces: string[];
   fontSize: number;
   fontFamily: string;
+  language: Language;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -34,6 +37,7 @@ export const DEFAULT_SETTINGS: Settings = {
   recentWorkspaces: [],
   fontSize: DEFAULT_FONT_SIZE,
   fontFamily: DEFAULT_FONT_FAMILY,
+  language: "ru",
 };
 
 export function clampFontSize(value: unknown): number {
@@ -100,6 +104,7 @@ export function sanitizeSettings(raw: unknown): Settings {
     fontFamily:
       asString(source.fontFamily, DEFAULT_FONT_FAMILY).trim() ||
       DEFAULT_FONT_FAMILY,
+    language: source.language === "en" ? "en" : "ru",
   };
 }
 

@@ -350,6 +350,19 @@ AppKit создавал основное окно уже в режиме accesso
 | `open-settings` | `()` — из трея; фронт открывает окно настроек |
 | `open-setup-guide` | `()` — из окна настроек; `main` открывает гайд настройки OpenCode |
 | `update-progress` | `{ downloaded, total, finished }` — прогресс загрузки обновления |
+
+### Локализация
+
+- `src/lib/i18n.tsx` — словари `ru`/`en` с типизированными ключами,
+  `translate(lang, key, params)`, `I18nProvider` и хук `useT()`. `App`
+  использует локальный `t`/`tr` и оборачивает дерево в `I18nProvider`;
+  `SettingsWindow` — свой провайдер по `settings.language`.
+- `Settings.language: "ru" | "en"` (по умолчанию `"ru"`), переключатель —
+  секция «Язык» в `SettingsDialog`; после сохранения main обновляет
+  `settings` и вызывает `set_app_language(language)`.
+- `set_app_language` (Rust) обновляет подписи трея (`TrayMenuItems`), tooltip
+  и заголовок окна `settings`, а также флаг `LANG_EN`, который используют
+  уведомления `opencode.rs` и ошибки `updater.rs`.
 | `settings-closed` | `()` — окно настроек закрыто; `main` возвращает фокус в textarea |
 | `settings-shown` | `()` — окно `settings` показано повторно; перечитывает настройки |
 | `take-screenshot` | `()` — из пункта трея «Скриншот в чат»; фронт запускает `capture_screenshot` |

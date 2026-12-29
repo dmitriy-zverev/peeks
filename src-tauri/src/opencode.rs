@@ -1099,10 +1099,11 @@ pub fn run_opencode(
                 .and_then(|w| w.is_visible().ok())
                 .unwrap_or(false);
             if !window_visible {
-                let body = if success {
-                    "OpenCode завершил задачу"
-                } else {
-                    "OpenCode завершил задачу с ошибкой"
+                let body = match (success, crate::tray::is_english()) {
+                    (true, false) => "OpenCode завершил задачу",
+                    (false, false) => "OpenCode завершил задачу с ошибкой",
+                    (true, true) => "OpenCode finished the task",
+                    (false, true) => "OpenCode finished with an error",
                 };
                 let _ = app_wait
                     .notification()
@@ -1305,10 +1306,11 @@ fn start_command_run(
                 .and_then(|w| w.is_visible().ok())
                 .unwrap_or(false);
             if !window_visible {
-                let body = if success {
-                    "OpenCode завершил задачу"
-                } else {
-                    "OpenCode завершил задачу с ошибкой"
+                let body = match (success, crate::tray::is_english()) {
+                    (true, false) => "OpenCode завершил задачу",
+                    (false, false) => "OpenCode завершил задачу с ошибкой",
+                    (true, true) => "OpenCode finished the task",
+                    (false, true) => "OpenCode finished with an error",
                 };
                 let _ = app_for_task
                     .notification()

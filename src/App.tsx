@@ -87,6 +87,13 @@ import {
   saveSettings,
   type Settings,
 } from "@/lib/settings";
+import {
+  I18nProvider,
+  translate,
+  type Translate,
+  type TranslationKey,
+  type TranslationParams,
+} from "@/lib/i18n";
 import { cn, fileToDataUrl } from "@/lib/utils";
 
 const Markdown = React.lazy(() =>
@@ -165,6 +172,17 @@ export default function App() {
   settingsRef.current = settings;
   const workspaceRef = React.useRef(workspace);
   workspaceRef.current = workspace;
+  const languageRef = React.useRef(settings.language);
+  languageRef.current = settings.language;
+  const tr = React.useCallback(
+    (key: TranslationKey, params?: TranslationParams) =>
+      translate(languageRef.current, key, params),
+    [],
+  );
+  const t: Translate = React.useMemo(
+    () => (key, params) => translate(settings.language, key, params),
+    [settings.language],
+  );
 
   const runningRef = React.useRef(running);
   runningRef.current = running;
@@ -253,10 +271,10 @@ export default function App() {
       settingsRef.current = next;
       setSettings(next);
       void saveSettings(next).catch((err) => {
-        showToast(`Не удалось сохранить настройки: ${describeError(err)}`);
+        showToast(tr("app.saveSettingsError", { error: describeError(err) }));
       });
     },
-    [showToast],
+    [showToast, tr],
   );
 
   const loadModels = React.useCallback(
@@ -639,13 +657,13 @@ export default function App() {
       const ready = await checkSetup(false);
       if (ready) {
         setSetupGuideOpen(false);
-        showToast("OpenCode готов к работе");
+        showToast(tr("app.ready"));
         textareaRef.current?.focus();
       }
     } finally {
       setSetupChecking(false);
     }
-  }, [checkSetup, showToast]);
+  }, [checkSetup, showToast, tr]);
 
   // ---------------------------------------------------------------------------
   // Attachments
@@ -709,8 +727,10 @@ export default function App() {
       const selected = await open({
         multiple: true,
         directory: false,
-        title: "Выберите изображения",
-        filters: [{ name: "Изображения", extensions: IMAGE_EXTENSIONS }],
+        title: tr("app.pickImagesTitle"),
+        filters: [
+          { name: tr("app.pickImagesFilter"), extensions: IMAGE_EXTENSIONS },
+        ],
       });
       const paths = Array.isArray(selected)
         ? selected
@@ -741,11 +761,13 @@ export default function App() {
           });
           await addAttachment(path, true);
         } catch (err) {
-          showToast(`Не удалось вставить изображение: ${describeError(err)}`);
+          showToast(
+            tr("app.pasteImageError", { error: describeError(err) }),
+          );
         }
       }
     },
-    [addAttachment, showToast],
+    [addAttachment, showToast, tr],
   );
 
   // ---------------------------------------------------------------------------
@@ -773,7 +795,7 @@ export default function App() {
         const selected = await open({
           directory: true,
           multiple: false,
-          title: "Выберите рабочую директорию",
+          title: tr("app.pickWorkspaceTitle"),
           defaultPath: startPath || workspaceRef.current || homeDir || undefined,
         });
         if (typeof selected !== "string" || !selected) return null;
@@ -785,7 +807,7 @@ export default function App() {
         suppressBlur(400);
       }
     },
-    [homeDir, showToast, suppressBlur],
+    [homeDir, showToast, suppressBlur, tr],
   );
 
   const chooseWorkspace = React.useCallback(async () => {
@@ -844,11 +866,11 @@ export default function App() {
         (event) => {
           if (event.state === "Pressed") void invoke("toggle_main_window");
         },
-        "Хоткей вызова окна",
+        tr("app.hotkeyToggleLabel"),
       );
 
       if (shotCombo === toggleCombo) {
-        errors.push("Хоткеи вызова окна и скриншота не должны совпадать");
+        errors.push(tr("app.hotkeyDuplicate"));
       } else {
         await attempt(
           shotCombo,
@@ -857,7 +879,7 @@ export default function App() {
               void screenshotFlowRef.current();
             }
           },
-          "Хоткей скриншота",
+          tr("app.hotkeyScreenshotLabel"),
         );
       }
 
@@ -865,7 +887,7 @@ export default function App() {
       setShortcutError(message);
       return message;
     },
-    [],
+    [tr],
   );
 
   // ---------------------------------------------------------------------------
@@ -1034,6 +1056,13 @@ export default function App() {
     };
   }, [hydrated, suppressBlur]);
 
+  React.useEffect(() => {
+    if (!hydrated) return;
+    void invoke("set_app_language", { language: settings.language }).catch(
+      () => {},
+    );
+  }, [hydrated, settings.language]);
+
   // Silent update check once per launch (after the window has settled): if a
   // newer signed release is published on GitHub Releases, show a small badge
   // in the header that opens Settings, where the update can be installed.
@@ -1092,7 +1121,7 @@ export default function App() {
         break;
       case "tool":
         setPhase("tools");
-        setActiveTool(ev.title || toolLabel(ev.tool));
+        setActiveTool(ev.title || toolLabel(ev.tool, languageRef.current));
         break;
       case "text": {
         const list = partsRef.current;
@@ -1658,7 +1687,9 @@ export default function App() {
             path: next.defaultWorkspace || "",
           });
         } catch (err) {
-          return `Директория по умолчанию недоступна: ${describeError(err)}`;
+          return tr("app.defaultWorkspaceError", {
+          error: describeError(err),
+        });
         }
       }
       const merged: Settings = {
@@ -1669,7 +1700,9 @@ export default function App() {
       try {
         await saveSettings(merged);
       } catch (err) {
-        return `Не удалось сохранить настройки: ${describeError(err)}`;
+        return tr("app.saveSettingsError", {
+          error: describeError(err),
+        });
       }
       settingsRef.current = merged;
       setSettings(merged);
@@ -1690,7 +1723,7 @@ export default function App() {
       }).catch(() => {});
       return shortcutResult;
     },
-    [registerShortcuts],
+    [registerShortcuts, tr],
   );
 
   React.useEffect(() => {
@@ -1732,12 +1765,14 @@ export default function App() {
     ? "…"
     : workspace === homeDir
       ? "~"
-      : basename(workspace) || "Папка";
+      : basename(workspace) || t("app.folderFallback");
 
   const binaryMissing = binaryStatus !== null && !binaryStatus.ok;
-  const phaseLabel = phase === "tools" ? "Выполняет команды…" : "Думает…";
+  const phaseLabel =
+    phase === "tools" ? t("app.phaseTools") : t("app.phaseThinking");
 
   return (
+    <I18nProvider lang={settings.language}>
     <div
       className="relative h-screen w-screen overflow-hidden p-3"
       style={{ paddingTop: 12 + menuLift }}
@@ -1763,7 +1798,7 @@ export default function App() {
                 variant="ghost"
                 size="sm"
                 className="-ml-1.5 h-6 min-w-0 max-w-[140px] shrink gap-1.5 rounded-md px-1.5 fs-ui font-medium text-foreground/90 hover:bg-muted/60"
-                aria-label="Выбрать рабочую директорию"
+                aria-label={t("app.workspaceAria")}
               >
                 <Folder className="size-3.5 shrink-0 text-primary" />
                 <span className="min-w-0 truncate">{workspaceLabel}</span>
@@ -1777,11 +1812,11 @@ export default function App() {
               className="w-[340px] gap-0 overflow-hidden p-0"
             >
               <Command>
-                <CommandInput placeholder="Поиск по недавним директориям…" />
+                <CommandInput placeholder={t("app.searchWorkspaces")} />
                 <CommandList>
-                  <CommandEmpty>Нет подходящих директорий</CommandEmpty>
+                  <CommandEmpty>{t("app.noWorkspaces")}</CommandEmpty>
                   {settings.recentWorkspaces.length > 0 && (
-                    <CommandGroup heading="Недавние">
+                    <CommandGroup heading={t("app.groupRecent")}>
                       {settings.recentWorkspaces.map((path) => (
                         <CommandItem
                           key={path}
@@ -1808,7 +1843,7 @@ export default function App() {
                     </CommandGroup>
                   )}
                   <CommandSeparator />
-                  <CommandGroup heading="Действия">
+                  <CommandGroup heading={t("app.groupActions")}>
                     <CommandItem
                       value="выбрать папку directory open"
                       onSelect={() => {
@@ -1817,7 +1852,7 @@ export default function App() {
                       }}
                     >
                       <FolderOpen className="size-3.5" />
-                      <span>Выбрать папку…</span>
+                      <span>{t("app.chooseFolder")}</span>
                     </CommandItem>
                     <CommandItem
                       value="как настроить opencode гайд setup guide помощь"
@@ -1827,7 +1862,7 @@ export default function App() {
                       }}
                     >
                       <BookOpen className="size-3.5" />
-                      <span>Как настроить OpenCode</span>
+                      <span>{t("app.setupGuideItem")}</span>
                     </CommandItem>
                     <CommandItem
                       value="директория по умолчанию reset default"
@@ -1837,7 +1872,7 @@ export default function App() {
                       }}
                     >
                       <RotateCcw className="size-3.5" />
-                      <span>Директория по умолчанию</span>
+                      <span>{t("app.defaultWorkspaceItem")}</span>
                     </CommandItem>
                   </CommandGroup>
                 </CommandList>
@@ -1883,12 +1918,11 @@ export default function App() {
                     onClick={openSettings}
                   >
                     <AlertTriangle className="size-3.5" />
-                    opencode не найден
+                    {t("app.opencodeNotFound")}
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom" className="max-w-[320px]">
-                  {binaryStatus?.message ??
-                    "Укажите путь к бинарнику opencode в настройках."}
+                  {t("app.opencodeNotFoundHint")}
                 </TooltipContent>
               </Tooltip>
             )}
@@ -1901,7 +1935,7 @@ export default function App() {
                     variant="ghost"
                     size="icon-sm"
                     className="size-6 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                    aria-label="Ошибка горячих клавиш"
+                    aria-label={t("app.hotkeyErrorAria")}
                     onClick={openSettings}
                   >
                     <AlertTriangle className="size-3.5" />
@@ -1931,7 +1965,7 @@ export default function App() {
                   disabled={stopping}
                 >
                   <Square className="size-2.5 fill-current" />
-                  {stopping ? "Стоп…" : "Стоп"}
+                  {stopping ? t("app.stopping") : t("app.stop")}
                 </Button>
               </>
             )}
@@ -1944,7 +1978,9 @@ export default function App() {
                     variant="ghost"
                     size="icon-sm"
                     className="relative size-6 rounded-md text-foreground hover:bg-muted/60"
-                    aria-label={`Доступно обновление ${updateAvailable}`}
+                    aria-label={t("app.updateAvailableAria", {
+                      version: updateAvailable,
+                    })}
                     onClick={openSettings}
                   >
                     <Download className="size-3.5" />
@@ -1952,7 +1988,7 @@ export default function App() {
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">
-                  Доступно обновление {updateAvailable} — откройте настройки
+                  {t("app.updateTooltip", { version: updateAvailable })}
                 </TooltipContent>
               </Tooltip>
             )}
@@ -1964,14 +2000,14 @@ export default function App() {
                   variant="ghost"
                   size="icon-sm"
                   className="size-6 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                  aria-label="Новый чат"
+                  aria-label={t("app.newChatAria")}
                   onClick={clearChat}
                 >
                   <Plus className="size-3.5" />
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="bottom">
-                Новый чат — очистит историю и сбросит папку
+                {t("app.newChatTooltip")}
               </TooltipContent>
             </Tooltip>
 
@@ -1982,13 +2018,13 @@ export default function App() {
                   variant="ghost"
                   size="icon-sm"
                   className="size-6 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                  aria-label="Настройки"
+                  aria-label={t("app.settingsAria")}
                   onClick={openSettings}
                 >
                   <SettingsIcon className="size-3.5" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="bottom">Настройки</TooltipContent>
+              <TooltipContent side="bottom">{t("common.settings")}</TooltipContent>
             </Tooltip>
           </div>
         </header>
@@ -1996,7 +2032,6 @@ export default function App() {
         {setupGuideOpen ? (
           <SetupGuide
             binaryOk={binaryStatus ? binaryStatus.ok : null}
-            binaryMessage={binaryStatus?.message ?? null}
             binaryPath={binaryStatus?.path ?? null}
             authOk={authOk}
             currentModel={currentModel}
@@ -2020,7 +2055,7 @@ export default function App() {
                   variant="outline"
                   className="h-4 shrink-0 px-1 fs-ui-xs text-muted-foreground"
                 >
-                  +{sentAttachmentCount} фото
+                  {t("app.photoBadge", { count: sentAttachmentCount })}
                 </Badge>
               )}
             </div>
@@ -2064,7 +2099,7 @@ export default function App() {
                   {running && phase === "tools" && activeTool && (
                     <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/35 px-2.5 py-1.5 fs-ui-sm text-muted-foreground">
                       <Wrench className="size-3 shrink-0 text-primary" />
-                      <span className="shrink-0">Выполняет команды:</span>
+                      <span className="shrink-0">{t("app.toolCommands")}</span>
                       <span className="truncate font-mono fs-ui-sm text-foreground/75">
                         {activeTool}
                       </span>
@@ -2077,7 +2112,7 @@ export default function App() {
                     !cancelled &&
                     userPrompt.length > 0 && (
                       <p className="py-2 fs-ui-md text-muted-foreground">
-                        OpenCode завершил задачу без текстового ответа.
+                        {t("app.noTextResponse")}
                       </p>
                     )}
 
@@ -2086,13 +2121,13 @@ export default function App() {
                     !error &&
                     cancelled && (
                       <p className="py-2 fs-ui-md text-muted-foreground">
-                        Задача остановлена.
+                        {t("app.stopped")}
                       </p>
                     )}
 
                   {!running && cancelled && responseText.length > 0 && (
                     <p className="fs-ui-sm text-muted-foreground">
-                      Генерация остановлена пользователем.
+                      {t("app.stoppedByUser")}
                     </p>
                   )}
                 </div>
@@ -2102,8 +2137,8 @@ export default function App() {
               <div className="mt-1 flex shrink-0 justify-end px-2.5">
                 <CopyButton
                   text={responseText}
-                  label="Скопировать ответ"
-                  copiedLabel="Ответ скопирован"
+                  label={t("common.copyAnswer")}
+                  copiedLabel={t("common.answerCopied")}
                   className="-mr-1.5 h-5 px-1.5"
                 />
               </div>
@@ -2181,7 +2216,7 @@ export default function App() {
           <div className="pointer-events-none absolute inset-0 z-40 grid place-items-center rounded-2xl bg-background/80 backdrop-blur-sm">
             <div className="flex items-center gap-2 rounded-xl border border-dashed border-primary/60 bg-background/90 px-4 py-2.5 fs-ui-md font-medium text-foreground shadow-lg">
               <FolderOpen className="size-4 text-primary" />
-              Отпустите изображение, чтобы прикрепить
+              {t("app.dropOverlay")}
             </div>
           </div>
         )}
@@ -2195,5 +2230,6 @@ export default function App() {
       </div>
 
     </div>
+    </I18nProvider>
   );
 }

@@ -1,6 +1,7 @@
 import { AlertCircle, Loader2, Sparkles, Terminal } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { useT } from "@/lib/i18n";
 import type { CommandOption, SkillOption } from "@/lib/opencode";
 import { cn } from "@/lib/utils";
 
@@ -118,6 +119,7 @@ export function PromptPalette({
   onSelect,
   onRetry,
 }: PromptPaletteProps) {
+  const t = useT();
   const truncated = items.length < total;
   return (
     <div className="flex flex-col">
@@ -128,17 +130,19 @@ export function PromptPalette({
           ) : (
             <Sparkles className="size-3.5 text-primary" />
           )}
-          {kind === "command" ? "Команды OpenCode" : "Скиллы OpenCode"}
+          {kind === "command"
+            ? t("palette.commandsTitle")
+            : t("palette.skillsTitle")}
         </span>
         <span className="fs-ui-xs text-muted-foreground">
-          / — команды · @ — скиллы
+          {t("palette.hint")}
         </span>
       </div>
 
       {loading && items.length === 0 ? (
         <div className="flex items-center gap-2 px-3 py-5 fs-ui text-muted-foreground">
           <Loader2 className="size-3.5 animate-spin text-primary" />
-          Загружаем список…
+          {t("palette.loading")}
         </div>
       ) : error && items.length === 0 ? (
         <div className="space-y-2 px-3 py-4 fs-ui-sm text-destructive">
@@ -147,12 +151,14 @@ export function PromptPalette({
             <span className="break-words">{error}</span>
           </div>
           <Button type="button" variant="outline" size="xs" onClick={onRetry}>
-            Повторить
+            {t("common.retry")}
           </Button>
         </div>
       ) : items.length === 0 ? (
         <div className="px-3 py-5 text-center fs-ui text-muted-foreground">
-          {kind === "command" ? "Команда не найдена" : "Скилл не найден"}
+          {kind === "command"
+            ? t("palette.noCommand")
+            : t("palette.noSkill")}
         </div>
       ) : (
         <div className="max-h-[280px] overflow-y-auto py-1" role="listbox">
@@ -192,11 +198,11 @@ export function PromptPalette({
 
       <div className="flex items-center justify-between gap-3 border-t border-border/60 px-3 py-1.5 fs-ui-xs text-muted-foreground">
         <span className="shrink-0">
-          ↑↓ — выбор · Enter — вставить · Esc — закрыть
+          {t("palette.footer")}
         </span>
         {truncated && (
           <span className="truncate">
-            Показаны {items.length} из {total} — уточните запрос
+            {t("palette.more", { shown: items.length, total })}
           </span>
         )}
       </div>

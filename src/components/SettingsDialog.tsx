@@ -19,6 +19,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
+import { useT, type Language } from "@/lib/i18n";
 import type {
   BinaryStatus,
   UpdateInfo,
@@ -152,10 +153,19 @@ interface SettingsDialogProps {
   currentModel?: string | null;
 }
 
-const THEMES: { value: ThemeMode; label: string; icon: React.ElementType }[] = [
-  { value: "system", label: "Системная", icon: Monitor },
-  { value: "dark", label: "Тёмная", icon: Moon },
-  { value: "light", label: "Светлая", icon: Sun },
+const THEMES: {
+  value: ThemeMode;
+  labelKey: "settings.themeSystem" | "settings.themeDark" | "settings.themeLight";
+  icon: React.ElementType;
+}[] = [
+  { value: "system", labelKey: "settings.themeSystem", icon: Monitor },
+  { value: "dark", labelKey: "settings.themeDark", icon: Moon },
+  { value: "light", labelKey: "settings.themeLight", icon: Sun },
+];
+
+const LANGUAGES: { value: Language; label: string }[] = [
+  { value: "ru", label: "Русский" },
+  { value: "en", label: "English" },
 ];
 
 export function SettingsDialog({
@@ -169,6 +179,7 @@ export function SettingsDialog({
   shortcutError,
   currentModel,
 }: SettingsDialogProps) {
+  const t = useT();
   const [draft, setDraft] = React.useState<Settings>(settings);
   const [saving, setSaving] = React.useState(false);
   const [saveError, setSaveError] = React.useState<string | null>(null);
@@ -318,7 +329,7 @@ export function SettingsDialog({
 
   const handleSave = async () => {
     if (!draft.hotkeyToggle.trim() || !draft.hotkeyScreenshot.trim()) {
-      setSaveError("Укажите обе горячие клавиши");
+      setSaveError(t("settings.hotkeyRequired"));
       return;
     }
     setSaving(true);
@@ -353,10 +364,9 @@ export function SettingsDialog({
     <div className="spotlight-card flex h-full w-full flex-col overflow-hidden rounded-2xl">
       <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border/60 px-5 py-4">
         <div className="flex flex-col gap-1.5">
-          <h2 className="fs-ui-lg font-semibold">Настройки Snapcode</h2>
+          <h2 className="fs-ui-lg font-semibold">{t("settings.title")}</h2>
           <p className="fs-ui text-muted-foreground">
-            Рабочая директория, модель, хоткеи и внешний вид. Настройки
-            сохраняются на диск.
+            {t("settings.subtitle")}
           </p>
         </div>
         <Button
@@ -364,7 +374,7 @@ export function SettingsDialog({
           variant="ghost"
           size="icon-sm"
           className="-mr-1 -mt-1 size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-          aria-label="Закрыть настройки"
+          aria-label={t("settings.closeAria")}
           onClick={() => onOpenChange(false)}
           disabled={saving}
         >
@@ -378,7 +388,7 @@ export function SettingsDialog({
               htmlFor="settings-workspace"
               className="fs-ui font-medium"
             >
-              Рабочая директория по умолчанию
+              {t("settings.defaultWorkspace")}
             </label>
             <div className="flex gap-1.5">
               <Input
@@ -399,12 +409,11 @@ export function SettingsDialog({
                 onClick={handlePickDefault}
               >
                 <FolderOpen className="size-3.5" />
-                Выбрать…
+                {t("settings.choose")}
               </Button>
             </div>
             <p className="fs-ui-sm leading-relaxed text-muted-foreground">
-              Используется при запуске, пока вы не выбрали другую папку в
-              текущей сессии. Пусто — домашняя директория.
+              {t("settings.defaultWorkspaceHint")}
             </p>
           </section>
 
@@ -413,7 +422,7 @@ export function SettingsDialog({
               htmlFor="settings-model"
               className="fs-ui font-medium"
             >
-              Модель по умолчанию
+              {t("settings.model")}
             </label>
             <Input
               id="settings-model"
@@ -424,9 +433,11 @@ export function SettingsDialog({
               spellCheck={false}
             />
             <p className="fs-ui-sm leading-relaxed text-muted-foreground">
-              Модель также выбирается в шапке окна. Пусто — используется
-              текущая модель из настроек OpenCode
-              {currentModel ? ` (сейчас: ${currentModel})` : ""}.
+              {t("settings.modelHint")}
+              {currentModel
+                ? t("settings.modelNow", { model: currentModel })
+                : ""}
+              .
             </p>
           </section>
 
@@ -435,7 +446,7 @@ export function SettingsDialog({
               htmlFor="settings-flags"
               className="fs-ui font-medium"
             >
-              Дополнительные флаги CLI
+              {t("settings.flags")}
             </label>
             <Input
               id="settings-flags"
@@ -446,8 +457,7 @@ export function SettingsDialog({
               spellCheck={false}
             />
             <p className="fs-ui-sm leading-relaxed text-muted-foreground">
-              Например, <code>--auto</code> для автоодобрения инструментов или{" "}
-              <code>--agent build</code>.
+              {t("settings.flagsHint")}
             </p>
           </section>
 
@@ -458,14 +468,14 @@ export function SettingsDialog({
               htmlFor="settings-binary"
               className="fs-ui font-medium"
             >
-              Путь к бинарнику opencode
+              {t("settings.binary")}
             </label>
             <div className="flex gap-1.5">
               <Input
                 id="settings-binary"
                 value={draft.opencodePath}
                 onChange={(event) => update("opencodePath", event.target.value)}
-                placeholder="Автоопределение"
+                placeholder={t("settings.binaryPlaceholder")}
                 className="h-8 font-mono fs-ui"
                 spellCheck={false}
               />
@@ -482,7 +492,7 @@ export function SettingsDialog({
                 ) : (
                   <CheckCircle2 className="size-3.5" />
                 )}
-                Проверить
+                {t("settings.check")}
               </Button>
             </div>
             {binaryStatus && (
@@ -501,14 +511,13 @@ export function SettingsDialog({
                 )}
                 <span className="break-all">
                   {binaryStatus.ok
-                    ? `Найден: ${binaryStatus.path}`
+                    ? t("settings.found", { path: binaryStatus.path ?? "" })
                     : binaryStatus.message}
                 </span>
               </div>
             )}
             <p className="fs-ui-sm leading-relaxed text-muted-foreground">
-              GUI-приложения не читают <code>.zshrc</code>, поэтому Snapcode
-              подгружает PATH через login-shell. Можно указать путь вручную.
+              {t("settings.binaryHint")}
             </p>
             <Button
               type="button"
@@ -518,25 +527,25 @@ export function SettingsDialog({
               onClick={onOpenGuide}
             >
               <BookOpen className="size-3.5" />
-              Как настроить OpenCode
+              {t("settings.setupGuideLink")}
             </Button>
           </section>
 
           <Separator />
 
           <section className="space-y-2.5">
-            <h3 className="fs-ui font-medium">Горячие клавиши</h3>
+            <h3 className="fs-ui font-medium">{t("settings.hotkeys")}</h3>
             <div className="grid grid-cols-2 gap-3">
               {(
                 [
                   {
                     field: "toggle" as const,
-                    label: "Быстрый вызов окна",
+                    label: t("settings.hotkeyToggle"),
                     value: draft.hotkeyToggle,
                   },
                   {
                     field: "screenshot" as const,
-                    label: "Скриншот в чат",
+                    label: t("settings.hotkeyScreenshot"),
                     value: draft.hotkeyScreenshot,
                   },
                 ]
@@ -559,7 +568,7 @@ export function SettingsDialog({
                       >
                         <span className="truncate">
                           {recording
-                            ? "Нажмите сочетание…"
+                            ? t("settings.hotkeyRecording")
                             : prettyShortcut(value)}
                         </span>
                       </div>
@@ -570,15 +579,17 @@ export function SettingsDialog({
                         className="h-8 shrink-0 px-2.5 fs-ui"
                         aria-label={
                           recording
-                            ? `Отменить назначение: ${label}`
-                            : `Назначить горячую клавишу: ${label}`
+                            ? t("settings.hotkeyCancelAria", { label })
+                            : t("settings.hotkeyAssignAria", { label })
                         }
                         onClick={(event) => {
                           event.currentTarget.blur();
                           setRecordingHotkey(recording ? null : field);
                         }}
                       >
-                        {recording ? "Отмена" : "Назначить"}
+                        {recording
+                          ? t("common.cancel")
+                          : t("settings.hotkeyAssign")}
                       </Button>
                     </div>
                   </div>
@@ -586,17 +597,19 @@ export function SettingsDialog({
               })}
             </div>
             <p className="fs-ui-sm leading-relaxed text-muted-foreground">
-              Нажмите «Назначить» и введите сочетание клавиш (например,{" "}
-              <code>⌘⇧Space</code>). <code>Esc</code> отменяет запись.
-              Сочетания вызова окна и скриншота должны различаться.
+              {t("settings.hotkeyHint")}
             </p>
           </section>
 
           <Separator />
 
           <section className="space-y-2">
-            <h3 className="fs-ui font-medium">Тема</h3>
-            <div className="flex gap-1.5" role="group" aria-label="Тема">
+            <h3 className="fs-ui font-medium">{t("settings.theme")}</h3>
+            <div
+              className="flex gap-1.5"
+              role="group"
+              aria-label={t("settings.theme")}
+            >
               {THEMES.map((theme) => {
                 const Icon = theme.icon;
                 const active = draft.theme === theme.value;
@@ -611,7 +624,35 @@ export function SettingsDialog({
                     onClick={() => update("theme", theme.value)}
                   >
                     <Icon className="size-3.5" />
-                    {theme.label}
+                    {t(theme.labelKey)}
+                  </Button>
+                );
+              })}
+            </div>
+          </section>
+
+          <Separator />
+
+          <section className="space-y-2">
+            <h3 className="fs-ui font-medium">{t("settings.language")}</h3>
+            <div
+              className="flex gap-1.5"
+              role="group"
+              aria-label={t("settings.language")}
+            >
+              {LANGUAGES.map((language) => {
+                const active = draft.language === language.value;
+                return (
+                  <Button
+                    key={language.value}
+                    type="button"
+                    variant={active ? "default" : "outline"}
+                    size="sm"
+                    aria-pressed={active}
+                    className="h-8 flex-1"
+                    onClick={() => update("language", language.value)}
+                  >
+                    {language.label}
                   </Button>
                 );
               })}
@@ -621,13 +662,13 @@ export function SettingsDialog({
           <Separator />
 
           <section className="space-y-2.5">
-            <h3 className="fs-ui font-medium">Шрифт</h3>
+            <h3 className="fs-ui font-medium">{t("settings.font")}</h3>
             <div className="space-y-1.5">
               <label
                 htmlFor="settings-font-size"
                 className="fs-ui-sm text-muted-foreground"
               >
-                Размер шрифта
+                {t("settings.fontSize")}
               </label>
               <div className="flex items-center gap-1.5">
                 <Button
@@ -635,7 +676,7 @@ export function SettingsDialog({
                   variant="outline"
                   size="icon-sm"
                   className="size-8"
-                  aria-label="Уменьшить размер шрифта"
+                  aria-label={t("settings.decreaseAria")}
                   onClick={() =>
                     update("fontSize", clampFontSize(draft.fontSize - 1))
                   }
@@ -666,7 +707,7 @@ export function SettingsDialog({
                   variant="outline"
                   size="icon-sm"
                   className="size-8"
-                  aria-label="Увеличить размер шрифта"
+                  aria-label={t("settings.increaseAria")}
                   onClick={() =>
                     update("fontSize", clampFontSize(draft.fontSize + 1))
                   }
@@ -674,12 +715,11 @@ export function SettingsDialog({
                   <Plus className="size-3.5" />
                 </Button>
                 <span className="fs-ui-sm text-muted-foreground">
-                  по умолчанию {DEFAULT_FONT_SIZE} px
+                  {t("settings.fontSizeDefault", { size: DEFAULT_FONT_SIZE })}
                 </span>
               </div>
               <p className="fs-ui-sm leading-relaxed text-muted-foreground">
-                Размер текста ответа, поля ввода и элементов интерфейса (
-                {MIN_FONT_SIZE}–{MAX_FONT_SIZE} px).
+                {t("settings.fontSizeHint")}
               </p>
             </div>
             <div className="space-y-1.5">
@@ -687,7 +727,7 @@ export function SettingsDialog({
                 htmlFor="settings-font-family"
                 className="fs-ui-sm text-muted-foreground"
               >
-                Шрифт
+                {t("settings.fontFamily")}
               </label>
               <Input
                 id="settings-font-family"
@@ -698,8 +738,7 @@ export function SettingsDialog({
                 spellCheck={false}
               />
               <p className="fs-ui-sm leading-relaxed text-muted-foreground">
-                По умолчанию <code>JetBrainsMono Nerd Font</code> (Nerd Font от
-                JetBrains). Шрифт должен быть установлен в системе.
+                {t("settings.fontFamilyHint")}
               </p>
             </div>
           </section>
@@ -716,17 +755,17 @@ export function SettingsDialog({
         <div className="mr-auto flex min-w-0 flex-col gap-0.5">
           <div className="flex items-center gap-2">
             <span className="fs-ui-sm text-muted-foreground">
-              Версия {__APP_VERSION__}
+              {t("settings.version", { version: __APP_VERSION__ })}
             </span>
             {updateState.kind === "checking" && (
               <span className="flex items-center gap-1 fs-ui-sm text-muted-foreground">
                 <Loader2 className="size-3 animate-spin" />
-                Проверяем обновления…
+                {t("settings.updateChecking")}
               </span>
             )}
             {updateState.kind === "uptodate" && (
               <span className="fs-ui-sm text-muted-foreground">
-                · последняя версия
+                {t("settings.updateLatest")}
               </span>
             )}
             {updateState.kind === "available" && (
@@ -735,7 +774,9 @@ export function SettingsDialog({
                   className="fs-ui-sm font-medium text-foreground"
                   title={updateState.info.notes || undefined}
                 >
-                  · доступно {updateState.info.version}
+                  {t("settings.updateAvailable", {
+                    version: updateState.info.version,
+                  })}
                 </span>
                 <Button
                   type="button"
@@ -743,13 +784,13 @@ export function SettingsDialog({
                   className="h-5 gap-1 px-1.5 fs-ui-sm"
                   onClick={() => void installUpdate(updateState.info.version)}
                 >
-                  Обновить
+                  {t("settings.updateInstall")}
                 </Button>
               </>
             )}
             {updateState.kind === "downloading" && (
               <span className="fs-ui-sm text-muted-foreground">
-                · загрузка{" "}
+                {t("settings.updateDownloading")}{" "}
                 {updateState.total
                   ? `${Math.min(100, Math.round((updateState.downloaded / updateState.total) * 100))}%`
                   : "…"}
@@ -757,7 +798,7 @@ export function SettingsDialog({
             )}
             {updateState.kind === "installing" && (
               <span className="fs-ui-sm text-muted-foreground">
-                · установка, перезапуск…
+                {t("settings.updateInstalling")}
               </span>
             )}
             {updateState.kind === "error" && (
@@ -766,14 +807,14 @@ export function SettingsDialog({
                   className="max-w-[220px] truncate fs-ui-sm text-destructive"
                   title={updateState.message}
                 >
-                  · не удалось проверить
+                  {t("settings.updateFailed")}
                 </span>
                 <Button
                   type="button"
                   variant="ghost"
                   size="icon-sm"
                   className="size-5 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                  aria-label="Повторить проверку обновлений"
+                  aria-label={t("settings.updateRetryAria")}
                   onClick={() => void checkUpdates()}
                 >
                   <RefreshCw className="size-3" />
@@ -790,7 +831,7 @@ export function SettingsDialog({
                 onClick={() => void checkUpdates()}
               >
                 <RefreshCw className="size-3" />
-                Проверить обновления
+                {t("settings.updateCheck")}
               </Button>
             )}
           </div>
@@ -802,7 +843,7 @@ export function SettingsDialog({
           onClick={() => onOpenChange(false)}
           disabled={saving}
         >
-          Отмена
+          {t("common.cancel")}
         </Button>
         <Button
           type="button"
@@ -812,7 +853,7 @@ export function SettingsDialog({
           className="gap-1.5"
         >
           {saving && <Loader2 className="size-3.5 animate-spin" />}
-          Сохранить
+          {t("common.save")}
         </Button>
       </div>
     </div>

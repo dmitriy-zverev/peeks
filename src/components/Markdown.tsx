@@ -6,6 +6,7 @@ import { ExternalLink } from "lucide-react";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
 
 import { CopyButton } from "@/components/CopyButton";
+import { useT, type Translate } from "@/lib/i18n";
 
 function extractText(node: React.ReactNode): string {
   if (node == null || typeof node === "boolean") return "";
@@ -25,7 +26,8 @@ async function openLink(href: string) {
   }
 }
 
-const components: Components = {
+function buildComponents(t: Translate): Components {
+  return {
   pre({ children }) {
     const child = React.Children.toArray(children)[0];
     if (
@@ -42,12 +44,12 @@ const components: Components = {
       <div className="code-block my-2 overflow-hidden rounded-lg border border-border/70 bg-code-background text-code-foreground">
         <div className="flex h-7 items-center justify-between border-b border-border/60 bg-code-header pl-3 pr-1">
           <span className="font-mono fs-ui-xs font-medium uppercase tracking-wider text-muted-foreground">
-            {language ?? "код"}
+            {language ?? t("markdown.code")}
           </span>
           <CopyButton
             text={code}
-            label="Копировать код"
-            copiedLabel="Код скопирован"
+            label={t("common.copyCode")}
+            copiedLabel={t("common.codeCopied")}
             className="h-5 fs-ui-xs"
           />
         </div>
@@ -80,13 +82,16 @@ const components: Components = {
       </div>
     );
   },
-};
+  };
+}
 
 export const Markdown = React.memo(function Markdown({
   children,
 }: {
   children: string;
 }) {
+  const t = useT();
+  const components = React.useMemo(() => buildComponents(t), [t]);
   return (
     <div className="markdown select-text">
       <ReactMarkdown

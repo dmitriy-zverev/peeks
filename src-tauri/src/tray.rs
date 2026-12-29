@@ -16,6 +16,7 @@ use tauri::{
 use crate::opencode::{cleanup_all_temp_screenshots, stop_task, TaskState};
 
 static WORKING: AtomicBool = AtomicBool::new(false);
+static LANG_EN: AtomicBool = AtomicBool::new(false);
 static PULSE_RUNNING: AtomicBool = AtomicBool::new(false);
 static TOGGLE_DISPLAY: OnceLock<Mutex<String>> = OnceLock::new();
 
@@ -27,6 +28,14 @@ const DEFAULT_SCREENSHOT_ACCELERATOR: &str = "CommandOrControl+Shift+S";
 pub struct TrayMenuItems {
     toggle: MenuItem<Wry>,
     screenshot: MenuItem<Wry>,
+    stop: MenuItem<Wry>,
+    settings: MenuItem<Wry>,
+    updates: MenuItem<Wry>,
+    quit: MenuItem<Wry>,
+}
+
+pub fn is_english() -> bool {
+    LANG_EN.load(Ordering::SeqCst)
 }
 
 fn pretty_shortcut(shortcut: &str) -> String {
@@ -73,7 +82,13 @@ fn toggle_display() -> String {
 
 fn tooltip_for(working: bool) -> String {
     let hotkey = toggle_display();
-    if working {
+    if is_english() {
+        if working {
+            format!("Snapcode — working in background · {hotkey}")
+        } else {
+            format!("Snapcode — ready · {hotkey}")
+        }
+    } else if working {
         format!("Snapcode — работает в фоне · {hotkey}")
     } else {
         format!("Snapcode — готов · {hotkey}")
@@ -101,6 +116,10 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
     app.manage(TrayMenuItems {
         toggle: toggle.clone(),
         screenshot: screenshot.clone(),
+        stop: stop.clone(),
+        settings: settings.clone(),
+        updates: updates.clone(),
+        quit: quit.clone(),
     });
 
     TrayIconBuilder::with_id(TRAY_ID)
@@ -172,6 +191,52 @@ pub fn update_tray_shortcuts(app: AppHandle, toggle: String, screenshot: String)
     }
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let _ = tray.set_tooltip(Some(tooltip_for(WORKING.load(Ordering::SeqCst))));
+    }
+}
+
+/// Switch tray menu labels, tooltip and the settings window title between
+/// Russian and English.
+#[tauri::command]
+pub fn set_app_language(app: AppHandle, language: String) {
+    let en = language == "en";
+    LANG_EN.store(en, Ordering::SeqCst);
+    if let Some(items) = app.try_state::<TrayMenuItems>() {
+        let _ = items.toggle.set_text(if en {
+            "Show / Hide"
+        } else {
+            "Открыть / Скрыть"
+        });
+        let _ = items.screenshot.set_text(if en {
+            "Screenshot to chat"
+        } else {
+            "Скриншот в чат"
+        });
+        let _ = items.stop.set_text(if en {
+            "Stop current task"
+        } else {
+            "Остановить текущую задачу"
+        });
+        let _ = items.settings.set_text(if en {
+            "Settings…"
+        } else {
+            "Настройки…"
+        });
+        let _ = items.updates.set_text(if en {
+            "Check for updates…"
+        } else {
+            "Проверить обновления…"
+        });
+        let _ = items.quit.set_text(if en { "Quit" } else { "Выход" });
+    }
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_tooltip(Some(tooltip_for(WORKING.load(Ordering::SeqCst))));
+    }
+    if let Some(window) = app.get_webview_window("settings") {
+        let _ = window.set_title(if en {
+            "Snapcode Settings"
+        } else {
+            "Настройки Snapcode"
+        });
     }
 }
 

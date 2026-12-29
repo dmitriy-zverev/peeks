@@ -15,6 +15,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { useT } from "@/lib/i18n";
 import type { ModelOption } from "@/lib/opencode";
 import { cn } from "@/lib/utils";
 
@@ -85,15 +86,18 @@ export function ModelPicker({
   onSelect,
   onRetry,
 }: ModelPickerProps) {
+  const t = useT();
   const groups = React.useMemo(() => groupModels(models), [models]);
   const selectedId = value.trim();
   const effective = selectedId || currentModel || "";
-  const triggerLabel = effective ? shortModelName(effective) : "Модель OpenCode";
+  const triggerLabel = effective
+    ? shortModelName(effective)
+    : t("model.placeholder");
   const title = selectedId
-    ? `Модель: ${selectedId}`
+    ? t("model.titleSelected", { id: selectedId })
     : currentModel
-      ? `Как в OpenCode: ${currentModel}`
-      : "Модель OpenCode по умолчанию";
+      ? t("model.titleDefault", { model: currentModel })
+      : t("model.titleFallback");
 
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
@@ -103,7 +107,9 @@ export function ModelPicker({
           variant="ghost"
           size="sm"
           title={title}
-          aria-label={`Модель: ${effective || "по умолчанию"}`}
+          aria-label={t("model.aria", {
+            name: effective || t("model.defaultOption"),
+          })}
           className={cn(
             "h-6 min-w-0 max-w-[210px] shrink gap-1 rounded-md px-1.5 fs-ui font-medium text-foreground/85 hover:bg-muted/60",
             !selectedId && "text-foreground/70",
@@ -121,20 +127,20 @@ export function ModelPicker({
         className="w-[380px] gap-0 overflow-hidden p-0"
       >
         <Command>
-          <CommandInput placeholder="Поиск модели…" />
+          <CommandInput placeholder={t("model.search")} />
           <CommandList className="max-h-[330px]">
-            <CommandGroup heading="По умолчанию">
+            <CommandGroup heading={t("model.groupDefault")}>
               <CommandItem
-                value={`по умолчанию opencode ${currentModel ?? ""}`}
+                value={`${t("model.defaultOption")} opencode ${currentModel ?? ""}`}
                 onSelect={() => onSelect("")}
               >
                 <Sparkles className="size-3.5 shrink-0 text-primary" />
                 <div className="flex min-w-0 flex-1 flex-col">
-                  <span className="fs-ui">Как в OpenCode</span>
+                  <span className="fs-ui">{t("model.asOpenCode")}</span>
                   <span className="truncate fs-ui-xs text-muted-foreground">
                     {currentModel
-                      ? `Сейчас: ${currentModel}`
-                      : "Текущие настройки OpenCode"}
+                      ? t("model.now", { model: currentModel })
+                      : t("model.currentConfig")}
                   </span>
                 </div>
                 {selectedId === "" && (
@@ -146,7 +152,7 @@ export function ModelPicker({
             {loading && models.length === 0 ? (
               <div className="flex items-center gap-2 px-2.5 py-5 fs-ui text-muted-foreground">
                 <Loader2 className="size-3.5 animate-spin text-primary" />
-                Загружаем модели…
+                {t("model.loading")}
               </div>
             ) : error && models.length === 0 ? (
               <div className="space-y-2 px-2.5 py-4 fs-ui-sm leading-relaxed text-destructive">
@@ -157,7 +163,7 @@ export function ModelPicker({
                   size="xs"
                   onClick={onRetry}
                 >
-                  Повторить
+                  {t("common.retry")}
                 </Button>
               </div>
             ) : (
@@ -181,11 +187,11 @@ export function ModelPicker({
                     ))}
                   </CommandGroup>
                 ))}
-                <CommandEmpty>Модель не найдена</CommandEmpty>
+                <CommandEmpty>{t("model.empty")}</CommandEmpty>
                 {loading && (
                   <div className="flex items-center gap-2 px-2.5 py-2 fs-ui-sm text-muted-foreground">
                     <Loader2 className="size-3 animate-spin text-primary" />
-                    Обновляем список…
+                    {t("model.refreshing")}
                   </div>
                 )}
               </>

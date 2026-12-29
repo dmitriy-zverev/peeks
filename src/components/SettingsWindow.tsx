@@ -5,6 +5,13 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { Loader2 } from "lucide-react";
 
 import { SettingsDialog } from "@/components/SettingsDialog";
+import {
+  I18nProvider,
+  translate,
+  type Language,
+  type TranslationKey,
+  type TranslationParams,
+} from "@/lib/i18n";
 import type { BinaryStatus } from "@/lib/opencode";
 import {
   clampFontSize,
@@ -49,6 +56,12 @@ export default function SettingsWindow() {
   const [settings, setSettings] = React.useState<Settings | null>(null);
   const [currentModel, setCurrentModel] = React.useState<string | null>(null);
   const [reloadKey, setReloadKey] = React.useState(0);
+  const language: Language = settings?.language ?? "ru";
+  const tr = React.useCallback(
+    (key: TranslationKey, params?: TranslationParams) =>
+      translate(language, key, params),
+    [language],
+  );
   const pendingRef = React.useRef(new Map<number, (error: string | null) => void>());
   const requestIdRef = React.useRef(0);
 
@@ -137,12 +150,10 @@ export default function SettingsWindow() {
           // ignore
         }
       });
-      pendingRef.current.forEach((resolve) =>
-        resolve("Окно настроек закрыто"),
-      );
+      pendingRef.current.forEach((resolve) => resolve(tr("settingsWindow.closedError")));
       pendingRef.current.clear();
     };
-  }, [closeWindow, hydrate]);
+  }, [closeWindow, hydrate, tr]);
 
   const handleSave = React.useCallback(
     async (next: Settings): Promise<string | null> => {
@@ -157,7 +168,7 @@ export default function SettingsWindow() {
           resolve(error);
         };
         const timer = window.setTimeout(
-          () => finish("Snapcode не ответил на сохранение настроек"),
+          () => finish(tr("settingsWindow.timeoutError")),
           8000,
         );
         pendingRef.current.set(id, finish);
@@ -167,7 +178,7 @@ export default function SettingsWindow() {
         }).catch((err) => finish(describeError(err)));
       });
     },
-    [],
+    [tr],
   );
 
   const checkBinary = React.useCallback(
@@ -189,7 +200,7 @@ export default function SettingsWindow() {
         const selected = await open({
           directory: true,
           multiple: false,
-          title: "Выберите рабочую директорию",
+          title: tr("settingsWindow.pickTitle"),
           defaultPath: startPath || undefined,
         });
         if (typeof selected !== "string" || !selected) return null;
@@ -198,7 +209,7 @@ export default function SettingsWindow() {
         return null;
       }
     },
-    [],
+    [tr],
   );
 
   if (!settings) {
@@ -210,8 +221,9 @@ export default function SettingsWindow() {
   }
 
   return (
-    <div className="h-screen w-screen overflow-hidden p-3">
-      <SettingsDialog
+    <I18nProvider lang={language}>
+      <div className="h-screen w-screen overflow-hidden p-3">
+        <SettingsDialog
         key={reloadKey}
         open={true}
         onOpenChange={(open) => {
@@ -223,8 +235,9 @@ export default function SettingsWindow() {
         onPickDirectory={pickDirectory}
         onOpenGuide={openGuide}
         shortcutError={null}
-        currentModel={currentModel}
-      />
-    </div>
+          currentModel={currentModel}
+        />
+      </div>
+    </I18nProvider>
   );
 }

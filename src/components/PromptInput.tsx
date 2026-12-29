@@ -13,6 +13,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useT } from "@/lib/i18n";
 import type { Attachment } from "@/lib/opencode";
 import { cn, prettyShortcut } from "@/lib/utils";
 
@@ -56,6 +57,7 @@ export function PromptInput({
   paletteActive,
   onPaletteKeyDown,
 }: PromptInputProps) {
+  const t = useT();
   const resize = React.useCallback(() => {
     const el = textareaRef.current;
     if (!el) return;
@@ -127,8 +129,8 @@ export function PromptInput({
               )}
               <button
                 type="button"
-                aria-label={`Удалить ${attachment.name}`}
-                title="Удалить"
+                aria-label={t("input.removeAria", { name: attachment.name })}
+                title={t("input.removeTitle")}
                 onClick={() => onRemoveAttachment(attachment.path)}
                 className="absolute right-0.5 top-0.5 grid size-4 place-items-center rounded-full bg-foreground text-background transition hover:scale-110 hover:bg-foreground/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-background/70"
               >
@@ -148,13 +150,15 @@ export function PromptInput({
               size="icon-sm"
               className="prompt-tool-btn shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
               onClick={onScreenshot}
-              aria-label="Скриншот области"
+              aria-label={t("input.screenshotAria")}
             >
               <Camera className="size-4" />
             </Button>
           </TooltipTrigger>
           <TooltipContent side="bottom">
-            Скриншот области · {prettyShortcut(screenshotShortcut)}
+            {t("input.screenshotTooltip", {
+              shortcut: prettyShortcut(screenshotShortcut),
+            })}
           </TooltipContent>
         </Tooltip>
 
@@ -166,12 +170,14 @@ export function PromptInput({
               size="icon-sm"
               className="prompt-tool-btn shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
               onClick={onPickImages}
-              aria-label="Прикрепить изображение"
+              aria-label={t("input.attachAria")}
             >
               <Paperclip className="size-4" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="bottom">Прикрепить изображение</TooltipContent>
+          <TooltipContent side="bottom">
+            {t("input.attachTooltip")}
+          </TooltipContent>
         </Tooltip>
 
         <textarea
@@ -183,10 +189,10 @@ export function PromptInput({
           rows={1}
           placeholder={
             binaryMissing
-              ? "opencode не найден — откройте настройки"
-              : "Спросите OpenCode… (/ — команды, @ — скиллы)"
+              ? t("input.placeholderMissing")
+              : t("input.placeholder")
           }
-          aria-label="Запрос к OpenCode"
+          aria-label={t("input.textareaAria")}
           spellCheck={false}
           autoCapitalize="off"
           autoCorrect="off"
@@ -206,7 +212,7 @@ export function PromptInput({
               )}
               disabled={!canSend}
               onClick={onSend}
-              aria-label="Отправить"
+              aria-label={t("input.sendAria")}
             >
               {running ? (
                 <Loader2 className="size-4 animate-spin" />
@@ -217,14 +223,14 @@ export function PromptInput({
           </TooltipTrigger>
           <TooltipContent side="bottom" className="whitespace-pre-line">
             {running
-              ? "OpenCode работает — дождитесь ответа или нажмите «Стоп»"
-              : "Отправить · Enter\nПеренос строки — Shift+Enter"}
+              ? t("input.sendBusyTooltip")
+              : t("input.sendTooltip")}
           </TooltipContent>
         </Tooltip>
       </div>
       {stopping && (
         <p className="mt-1 px-1 fs-ui-sm text-muted-foreground">
-          Останавливаем задачу…
+          {t("input.stopping")}
         </p>
       )}
     </div>

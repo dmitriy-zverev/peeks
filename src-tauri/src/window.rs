@@ -395,7 +395,11 @@ pub fn open_settings_window(app: AppHandle) -> Result<(), String> {
         SETTINGS_WINDOW_LABEL,
         WebviewUrl::App("index.html".into()),
     )
-    .title("Настройки Snapcode")
+    .title(if crate::tray::is_english() {
+        "Snapcode Settings"
+    } else {
+        "Настройки Snapcode"
+    })
     .inner_size(SETTINGS_WIDTH, SETTINGS_HEIGHT)
     .resizable(false)
     .maximizable(false)

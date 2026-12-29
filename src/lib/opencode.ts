@@ -1,3 +1,10 @@
+import {
+  translate,
+  translations,
+  type Language,
+  type TranslationKey,
+} from "@/lib/i18n";
+
 export type OpenCodeEvent =
   | { kind: "started"; run_id: number; pid: number }
   | { kind: "text"; run_id: number; part_id: string; text: string }
@@ -80,24 +87,12 @@ export interface Attachment {
 
 export type RunPhase = "idle" | "thinking" | "tools";
 
-const TOOL_LABELS: Record<string, string> = {
-  bash: "Выполняет команду",
-  glob: "Ищет файлы",
-  grep: "Ищет по коду",
-  read: "Читает файл",
-  write: "Записывает файл",
-  edit: "Редактирует файл",
-  apply_patch: "Редактирует файл",
-  webfetch: "Загружает страницу",
-  websearch: "Ищет в интернете",
-  task: "Запускает подзадачу",
-  todowrite: "Обновляет план",
-  todoread: "Читает план",
-  question: "Задаёт вопрос",
-};
-
-export function toolLabel(tool: string): string {
-  return TOOL_LABELS[tool.toLowerCase()] ?? tool;
+export function toolLabel(tool: string, lang: Language): string {
+  const key = `tool.${tool.toLowerCase()}` as TranslationKey;
+  if (key in translations.en) {
+    return translate(lang, key);
+  }
+  return tool;
 }
 
 export const IMAGE_EXTENSIONS = [
