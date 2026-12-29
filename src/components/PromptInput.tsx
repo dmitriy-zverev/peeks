@@ -180,7 +180,7 @@ export function PromptInput({
         </div>
       )}
 
-      <div className="prompt-input flex items-start gap-1 rounded-xl border border-input bg-background/55 p-1 transition-colors focus-within:border-ring focus-within:bg-background/75 focus-within:ring-2 focus-within:ring-ring dark:bg-input/25 dark:focus-within:bg-input/40">
+      <div className="prompt-input flex items-start gap-1 rounded-xl border border-input bg-background p-1 transition-colors focus-within:border-ring focus-within:bg-background focus-within:ring-2 focus-within:ring-ring">
         <Tooltip>
           <TooltipTrigger asChild>
             <Button

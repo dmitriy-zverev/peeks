@@ -651,7 +651,7 @@ export function SettingsDialog({
                       "group flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-md border px-2.5 text-left font-mono fs-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       recording
                         ? "border-ring bg-muted/40 text-muted-foreground"
-                        : "border-input bg-transparent text-foreground hover:bg-muted/40",
+                        : "border-input bg-background text-foreground hover:bg-muted/40",
                     )}
                   >
                     <span aria-live="polite" className="truncate">
