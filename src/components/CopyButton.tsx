@@ -49,7 +49,7 @@ export function CopyButton({
       )}
     >
       {copied ? (
-        <Check className="size-3 text-emerald-500" />
+        <Check className="size-3 text-foreground" />
       ) : (
         <Copy className="size-3" />
       )}

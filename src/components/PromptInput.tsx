@@ -130,7 +130,7 @@ export function PromptInput({
                 aria-label={`Удалить ${attachment.name}`}
                 title="Удалить"
                 onClick={() => onRemoveAttachment(attachment.path)}
-                className="absolute right-0.5 top-0.5 grid size-4 place-items-center rounded-full bg-black/70 text-white transition hover:scale-110 hover:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+                className="absolute right-0.5 top-0.5 grid size-4 place-items-center rounded-full bg-foreground text-background transition hover:scale-110 hover:bg-foreground/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-background/70"
               >
                 <X className="size-2.5" />
               </button>

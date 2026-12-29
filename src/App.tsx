@@ -1781,7 +1781,7 @@ export default function App() {
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    className="size-6 rounded-md text-amber-600 hover:bg-amber-500/10 hover:text-amber-600 dark:text-amber-400"
+                    className="size-6 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                     aria-label="Ошибка горячих клавиш"
                     onClick={openSettings}
                   >

@@ -467,6 +467,11 @@ type OpenCodeEvent =
   расширениям изображений, оверлей «Отпустите изображение…».
 - **Копирование**: `navigator.clipboard.writeText` с fallback на
   `textarea + execCommand`.
+- **Версия в настройках**: `vite.config.ts` подставляет `__APP_VERSION__` из
+  `package.json` (define); `SettingsDialog` показывает `Версия X.Y.Z` в левой
+  части нижней панели.
+- **Тема**: строго монохромная палитра (`src/index.css`): белый, чёрный и
+  оттенки серого (включая `destructive`, `chart-*` и подсветку `hljs`).
 
 ### `src/components/`
 

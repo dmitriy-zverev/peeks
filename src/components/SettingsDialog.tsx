@@ -274,7 +274,7 @@ export function SettingsDialog({
                 className={cn(
                   "flex items-start gap-1.5 rounded-md px-2 py-1.5 fs-ui-sm leading-relaxed",
                   binaryStatus.ok
-                    ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                    ? "bg-muted/70 text-foreground"
                     : "bg-destructive/10 text-destructive",
                 )}
               >
@@ -475,6 +475,9 @@ export function SettingsDialog({
         </div>
 
       <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border/60 bg-muted/35 px-5 py-3">
+        <span className="mr-auto fs-ui-sm text-muted-foreground">
+          Версия {__APP_VERSION__}
+        </span>
         <Button
           type="button"
           variant="outline"
