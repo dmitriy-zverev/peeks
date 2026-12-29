@@ -43,7 +43,7 @@ function buildComponents(t: Translate): Components {
     return (
       <div className="code-block my-2 overflow-hidden rounded-lg border border-border/70 bg-code-background text-code-foreground">
         <div className="flex h-7 items-center justify-between border-b border-border/60 bg-code-header pl-3 pr-1">
-          <span className="font-mono fs-ui-xs font-medium uppercase tracking-wider text-muted-foreground">
+          <span className="font-mono fs-ui-xs font-medium text-muted-foreground">
             {language ?? t("markdown.code")}
           </span>
           <CopyButton

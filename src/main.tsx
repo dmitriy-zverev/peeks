@@ -22,7 +22,7 @@ function isSettingsWindow(): boolean {
 }
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <TooltipProvider delayDuration={350}>
+  <TooltipProvider delayDuration={800}>
     <React.Suspense fallback={null}>
       {isSettingsWindow() ? <SettingsWindow /> : <App />}
     </React.Suspense>

@@ -85,7 +85,7 @@ export function ChatHistoryMenu({
               type="button"
               variant="ghost"
               size="icon-sm"
-              className="size-6 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+              className="icon-hit size-6 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
               aria-label={t("app.chatHistoryAria")}
             >
               <History className="size-3.5" />

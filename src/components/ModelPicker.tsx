@@ -112,8 +112,8 @@ export function ModelPicker({
             name: effective || t("model.defaultOption"),
           })}
           className={cn(
-            "h-6 min-w-0 max-w-[210px] shrink gap-1 rounded-md px-1.5 fs-ui font-medium text-foreground/85 hover:bg-muted/60",
-            !selectedId && "text-foreground/70",
+            "icon-hit h-6 min-w-0 max-w-[210px] shrink gap-1 rounded-md px-1.5 fs-ui font-medium text-foreground/85 hover:bg-muted/60",
+            !selectedId && "text-muted-foreground",
           )}
         >
           <Cpu className="size-3.5 shrink-0 text-muted-foreground" />

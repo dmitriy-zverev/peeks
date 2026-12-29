@@ -541,7 +541,7 @@ type OpenCodeEvent =
 - **Версия в настройках**: `vite.config.ts` подставляет `__APP_VERSION__` из
   `package.json` (define); `SettingsDialog` показывает `Версия X.Y.Z` в левой
   части нижней панели.
-- **Тема**: строго монохромная палитра (`src/index.css`): белый, чёрный и
+- **Тема**: строго монохромная палитра (`src/tokens.css`, подключается из `src/index.css`): белый, чёрный и
   оттенки серого (включая `destructive`, `chart-*` и подсветку `hljs`).
 
 ### `src/components/`
@@ -600,9 +600,9 @@ type OpenCodeEvent =
   Textarea, Dialog, Popover, Command, DropdownMenu, Tooltip, Badge,
   ScrollArea, Separator, InputGroup.
 
-### Типографика и темы (`src/index.css`)
+### Типографика и темы (`src/tokens.css` + `src/index.css`)
 
-- CSS-переменные на `:root`:
+- CSS-переменные на `:root` и `.dark` в `src/tokens.css`:
   - `--app-font-family` (по умолчанию `"JetBrainsMono Nerd Font",
     "JetBrainsMono NF", "JetBrains Mono", ui-monospace, …`);
   - `--app-font-size` (по умолчанию `14px`).
@@ -619,10 +619,10 @@ type OpenCodeEvent =
   `[data-slot="tooltip-content"]`.
 - Markdown использует `var(--app-font-size)` для основного текста, `em` —
   для заголовков/инлайн-кода, `calc(base - 2px)` — для таблиц и блоков кода.
-- Темы: `.dark` на `<html>` (system/dark/light); фон карточки —
-  `.spotlight-card` (`color-mix` + `backdrop-filter`, рамка и тени).
-- Подсветка кода — собственные правила `.hljs-*` в оттенках серого,
-  без импорта внешней темы.
+- Темы: `.dark` на `<html>` (system/dark/light); фон/тень карточки —
+  `.spotlight-card` через токены `--spotlight-*` (`color-mix` + `backdrop-filter`).
+- Подсветка кода — собственные правила `.hljs-*` в оттенках серого через
+  токены `--hljs-*`, без импорта внешней темы.
 
 ### Настройки (`src/lib/settings.ts`)
 

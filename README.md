@@ -1,626 +1,621 @@
 # Snapcode
 
-**Snapcode** — лёгкий нативный macOS-клиент для локального CLI-агента
-[OpenCode](https://opencode.ai) в стиле Spotlight / Raycast.
+**Snapcode** is a lightweight native macOS client for the local
+[OpenCode](https://opencode.ai) CLI agent, in the spirit of Spotlight / Raycast.
 
-Нажмите `⌘⇧Space` в любой момент — поверх всех окон, включая полноэкранные
-приложения, появится компактное окно. Напишите запрос, прикрепите скриншот или
-изображение, отправьте — Snapcode запустит `opencode` в выбранной папке,
-покажет потоковый ответ и продолжит **ту же сессию** после закрытия и
-повторного открытия приложения. Приложение живёт в Menu Bar, не занимает Dock
-и работает в фоне, пока агент выполняет задачу.
+Press `⌘⇧Space` at any time and a compact window appears above all windows,
+including full-screen apps. Type a prompt, attach a screenshot or image, and
+send — Snapcode launches `opencode` in the selected folder, streams the response
+and continues **the same session** after the app is closed and reopened. The app
+lives in the Menu Bar, takes no Dock space, and keeps running in the background
+while the agent works.
 
-Вся работа с моделью, файлами и командами идёт через установленный у вас
-`opencode` — Snapcode лишь даёт удобный, быстрый и минималистичный интерфейс
-поверх него.
+All model, file and command work goes through your installed `opencode` —
+Snapcode is just a fast, convenient, minimalist interface on top of it.
 
-- Версия: `0.2.2`
-- Платформа: macOS 10.15+ (Apple Silicon и Intel)
-- Интерфейс: русский, монохромная тема (белый, чёрный и оттенки серого)
-- Подробное устройство: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-
----
-
-## Содержание
-
-- [Автообновление](#автообновление)
-- [Скриншоты](#скриншоты)
-- [Быстрый старт](#быстрый-старт)
-- [Возможности](#возможности)
-- [Сценарии использования](#сценарии-использования)
-- [Настройка OpenCode](#настройка-opencode)
-- [Гайд по функциям](#гайд-по-функциям)
-  - [Окно и вызов](#окно-и-вызов)
-  - [Запрос и ответ](#запрос-и-ответ)
-  - [Текущая сессия и история чата](#текущая-сессия-и-история-чата)
-  - [Команды `/` и скиллы `@`](#команды--и-скиллы-)
-  - [Вложения и скриншоты](#вложения-и-скриншоты)
-  - [Выбор модели](#выбор-модели)
-  - [Рабочие директории](#рабочие-директории)
-  - [Трей и работа в фоне](#трей-и-работа-в-фоне)
-  - [Настройки](#настройки)
-  - [Горячие клавиши](#горячие-клавиши)
-- [Установка](#установка)
-- [Сборка из исходников](#сборка-из-исходников)
-- [Где хранятся данные](#где-хранятся-данные)
-- [Разрешения macOS](#разрешения-macos)
-- [Устранение неполадок](#устранение-неполадок)
-- [Архитектура и разработка](#архитектура-и-разработка)
+- Version: `0.2.2`
+- Platform: macOS 10.15+ (Apple Silicon and Intel)
+- Interface: Russian and English, monochrome theme (white, black and shades of gray)
+- Detailed architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ---
 
-## Автообновление
+## Table of contents
 
-Snapcode обновляется сам через GitHub Releases (плагин
-`tauri-plugin-updater`, подписанные обновления minisign). Автообновление
-встроено начиная с версии **0.2.1**: если у вас 0.2.0, один раз обновитесь
-вручную, дальше обновления приходят автоматически.
-
-- При запуске приложение один раз тихо проверяет
-  `releases/latest/download/latest.json`. Если вышла новая версия, в шапке
-  появляется иконка загрузки с точкой — клик открывает настройки.
-- Кнопка **«Проверить обновления»** в настройках плавно расширяется в
-  прогресс-бар загрузки, а по окончании превращается в кнопку
-  **«Установить X.Y.Z»** — установка и перезапуск по клику.
-- Проверить вручную можно в настройках или через меню трея →
-  «Проверить обновления…».
-- Обновление проверяется по подписи: публичный ключ вшит в
-  `tauri.conf.json`, приватный ключ хранится только в GitHub Secrets
-  (`TAURI_SIGNING_PRIVATE_KEY`) и локально у мейнтейнера
-  (`~/.tauri/snapcode.key`, пароль пустой).
-
-**Как выпустить обновление:**
-
-1. Поднимите версию в `package.json`, `src-tauri/Cargo.toml`,
-   `src-tauri/Cargo.lock` и `src-tauri/tauri.conf.json`.
-2. Закоммитьте и поставьте тег `vX.Y.Z`, запушьте его.
-3. Workflow `.github/workflows/build.yml` соберёт universal-сборку macOS
-   (arm64 + x86_64), подпишет её, создаст `latest.json` с URL и подписью и
-   опубликует GitHub Release с DMG и `.app.tar.gz`.
-4. Пользователи со старыми версиями увидят обновление при следующем запуске
-   или проверке в настройках.
+- [Auto-update](#auto-update)
+- [Screenshots](#screenshots)
+- [Quick start](#quick-start)
+- [Features](#features)
+- [Use cases](#use-cases)
+- [Configuring OpenCode](#configuring-opencode)
+- [Feature guide](#feature-guide)
+  - [Window and invocation](#window-and-invocation)
+  - [Prompt and response](#prompt-and-response)
+  - [Current session and chat history](#current-session-and-chat-history)
+  - [`/` commands and `@` skills](#-commands-and--skills)
+  - [Attachments and screenshots](#attachments-and-screenshots)
+  - [Model selection](#model-selection)
+  - [Working directories](#working-directories)
+  - [Tray and background work](#tray-and-background-work)
+  - [Settings](#settings)
+  - [Hotkeys](#hotkeys)
+- [Installation](#installation)
+- [Building from source](#building-from-source)
+- [Where data is stored](#where-data-is-stored)
+- [macOS permissions](#macos-permissions)
+- [Troubleshooting](#troubleshooting)
+- [Architecture and development](#architecture-and-development)
 
 ---
 
-## Скриншоты
+## Auto-update
 
-| Компактное окно | Диалог: плашка промпта, Markdown и код |
+Snapcode updates itself through GitHub Releases (the `tauri-plugin-updater`
+plugin, minisign-signed updates). Auto-update is built in starting with version
+**0.2.1**: if you are on 0.2.0, update manually once — after that updates arrive
+automatically.
+
+- On launch the app silently checks `releases/latest/download/latest.json` once.
+  If a new version is available, a download icon with a dot appears in the
+  header — clicking it opens settings.
+- The **"Check for updates"** button in settings smoothly expands into a
+  download progress bar and then turns into an **"Install X.Y.Z"** button —
+  click to install and restart.
+- You can also check manually in settings or from the tray menu →
+  "Check for updates…".
+- Updates are verified by signature: the public key is embedded in
+  `tauri.conf.json`, the private key lives only in GitHub Secrets
+  (`TAURI_SIGNING_PRIVATE_KEY`) and locally with the maintainer
+  (`~/.tauri/snapcode.key`, empty password).
+
+**How to release an update:**
+
+1. Bump the version in `package.json`, `src-tauri/Cargo.toml`,
+   `src-tauri/Cargo.lock` and `src-tauri/tauri.conf.json`.
+2. Commit and tag `vX.Y.Z`, then push the tag.
+3. The `.github/workflows/build.yml` workflow builds a universal macOS binary
+   (arm64 + x86_64), signs it, creates `latest.json` with URLs and signatures,
+   and publishes a GitHub Release with the DMG and `.app.tar.gz`.
+4. Users on older versions see the update on next launch or when checking in
+   settings.
+
+---
+
+## Screenshots
+
+| Compact window | Chat: prompt bubble, Markdown and code |
 | --- | --- |
-| ![Компактное окно Snapcode](docs/screenshots/01-compact.png) | ![Диалог с ответом OpenCode](docs/screenshots/02-chat.png) |
-| **Команды `/`** | **Выбор модели** |
-| ![Палитра команд OpenCode](docs/screenshots/03-commands.png) | ![Выбор модели в шапке](docs/screenshots/04-models.png) |
-| **Настройки (версия внизу)** | **Тёмная тема** |
-| ![Окно настроек](docs/screenshots/05-settings.png) | ![Тёмная тема](docs/screenshots/06-dark.png) |
-| **Гайд по настройке при первом запуске** | |
-| ![Гайд по настройке OpenCode](docs/screenshots/07-setup-guide.png) | |
+| ![Snapcode compact window](docs/screenshots/01-compact.png) | ![OpenCode response in chat](docs/screenshots/02-chat.png) |
+| **`/` commands** | **Model selection** |
+| ![OpenCode command palette](docs/screenshots/03-commands.png) | ![Model picker in the header](docs/screenshots/04-models.png) |
+| **Settings (version at the bottom)** | **Dark theme** |
+| ![Settings window](docs/screenshots/05-settings.png) | ![Dark theme](docs/screenshots/06-dark.png) |
+| **First-launch setup guide** | |
+| ![OpenCode setup guide](docs/screenshots/07-setup-guide.png) | |
 
 ---
 
-## Быстрый старт
+## Quick start
 
-1. **Установите OpenCode CLI** и убедитесь, что команда `opencode` доступна в
-   терминале:
+1. **Install the OpenCode CLI** and make sure the `opencode` command is
+   available in a terminal:
 
    ```bash
    opencode --version
    ```
 
-   Snapcode использует `opencode` v2.x (`opencode run --format json`,
-   `opencode models`, `opencode debug config` и фоновый сервис `opencode
-   service` для команд/скиллов).
+   Snapcode uses `opencode` v2.x (`opencode run --format json`,
+   `opencode models`, `opencode debug config` and the background `opencode
+   service` for commands/skills).
 
-2. **Скачайте Snapcode** из раздела
-   [Releases](https://github.com/dmitriy-zverev/snapcode/releases) (файл
-   `Snapcode_0.2.2_*.dmg`) или соберите локально (см.
-   [Сборка из исходников](#сборка-из-исходников)).
+2. **Download Snapcode** from
+   [Releases](https://github.com/dmitriy-zverev/snapcode/releases) (the
+   `Snapcode_0.2.2_*.dmg` file) or build it locally (see
+   [Building from source](#building-from-source)).
 
-3. **Откройте `Snapcode.app`** и перетащите иконку в `Applications`.
-   При первом запуске macOS запросит разрешение на уведомления — оно нужно,
-   чтобы сообщать о завершении задачи, пока окно скрыто.
+3. **Open `Snapcode.app`** and drag the icon into `Applications`. On first
+   launch macOS asks for notification permission — needed to report task
+   completion while the window is hidden.
 
-4. **Нажмите `⌘⇧Space`** — появится окно Snapcode. Напишите запрос и нажмите
-   `Enter`. Ответ начнёт приходить сразу, окно развернётся до 600 px.
+4. **Press `⌘⇧Space`** — the Snapcode window appears. Type a prompt and press
+   `Enter`. The response starts streaming immediately and the window expands to
+   600 px.
 
-5. **Скройте окно** клавишей `Esc` или кликом мимо — задача продолжится в
-   фоне, а по завершении придёт уведомление. Следующий `⌘⇧Space` вернёт вас в
-   тот же чат и ту же папку.
+5. **Hide the window** with `Esc` or by clicking outside — the task keeps
+   running in the background and a notification arrives when it finishes. The
+   next `⌘⇧Space` brings you back to the same chat and the same folder.
 
 ---
 
-## Возможности
+## Features
 
-- **Плавающее окно без рамок** с адаптивной высотой: компактная строка ввода
-  (126 px) разворачивается до 600 px, когда идёт генерация или есть ответ.
-  Меню открываются, не сдвигая карточку.
-- **Menu Bar вместо Dock** (`ActivationPolicy::Accessory`): template-иконка с
-  индикатором работы в фоне.
-- **Поверх всех окон, включая полноэкранные приложения**: главное окно и окно
-  настроек — overlay-окна на всех Spaces macOS.
-- **Глобальные хоткеи**: `⌘⇧Space` — показать/скрыть окно, `⌘⇧S` —
-  интерактивный скриншот в чат. Оба настраиваются.
-- **Работа в фоне**: окно скрывается, `opencode` продолжает работать,
-  результат ждёт в окне, приходит уведомление.
-- **Стриминг ответа** из `opencode run --format json`: текст, статусы
-  «Думает…» / «Выполняет команды…», название активного инструмента.
-- **Текущая сессия OpenCode по умолчанию**: один и тот же чат продолжается
-  между запросами, командами и перезапусками приложения. Snapcode помнит
-  последнюю рабочую папку, последний запрос, ответ и session id. Новый чат
-  начинается только кнопкой **`+`** в шапке.
-- **История сообщений и прошлые чаты**: `Shift+↑/↓` в поле ввода
-  перелистывает отправленные сообщения (черновик сохраняется), а иконка
-  истории справа от `+` открывает список прошлых сессий OpenCode с поиском
-  и быстрым переключением.
-- **Markdown** с GFM, монохромной подсветкой синтаксиса, кнопками
-  «Копировать код» и «Скопировать ответ»; внешние ссылки открываются в
-  браузере.
-- **Вложения**: скриншот области, выбор изображений, вставка из буфера
+- **Borderless floating window** with adaptive height: the compact input row
+  (126 px) expands to 600 px while generating or when a response is shown. Menus
+  open without shifting the card.
+- **Menu Bar instead of Dock** (`ActivationPolicy::Accessory`): a template icon
+  with a background-work indicator.
+- **Above all windows, including full-screen apps**: the main window and
+  settings window are overlay windows on every macOS Space.
+- **Global hotkeys**: `⌘⇧Space` to show/hide the window, `⌘⇧S` for an
+  interactive screenshot into the chat. Both are configurable.
+- **Background work**: hide the window, `opencode` keeps running, the result
+  waits in the window and a notification arrives.
+- **Response streaming** from `opencode run --format json`: text, "Thinking…" /
+  "Running commands…" statuses, and the active tool name.
+- **Current OpenCode session by default**: the same chat continues across
+  prompts, commands and app restarts. Snapcode remembers the last working folder,
+  the last prompt, response and session id. A new chat starts only via the
+  **`+`** button in the header.
+- **Message history and past chats**: `Shift+↑/↓` in the input cycles through
+  sent messages (the draft is preserved), and the history icon next to `+` opens
+  the list of past OpenCode sessions with search and quick switching.
+- **Markdown** with GFM, monochrome syntax highlighting, "Copy code" and "Copy
+  response" buttons; external links open in the browser.
+- **Attachments**: region screenshot, image picker, paste from clipboard
   (`⌘V`), drag-and-drop.
-- **Команды и скиллы OpenCode как в CLI/TUI**: `/` — поиск по командам, `@` —
-  по скиллам; выполнение через API OpenCode с аргументами, вложениями и
-  `@skill`-упоминаниями.
-- **Выбор модели в шапке**: поиск по `opencode models`, группировка по
-  провайдерам, режим «Как в OpenCode» по умолчанию.
-- **Рабочие директории**: выбор папки, история последних 5 директорий,
-  директория по умолчанию, запоминание последней папки.
-- **Отдельное окно настроек**: директория, модель, флаги CLI, путь к
-  бинарнику, хоткеи, тема (системная / тёмная / светлая), шрифт. Внизу
-  показывается версия приложения.
-- **Остановка задачи** кнопкой «Стоп» или из меню трея (`SIGTERM`, затем
+- **OpenCode commands and skills like in CLI/TUI**: `/` searches commands, `@`
+  searches skills; executed through the OpenCode API with arguments,
+  attachments and `@skill` mentions.
+- **Model selection in the header**: search across `opencode models`, grouped by
+  provider, with "Same as OpenCode" as the default mode.
+- **Working directories**: folder picker, history of the last 5 directories,
+  default directory, last folder remembered.
+- **Separate settings window**: directory, model, CLI flags, binary path,
+  hotkeys, theme (system / dark / light), font. The app version is shown at the
+  bottom.
+- **Stop a task** with the "Stop" button or from the tray menu (`SIGTERM`, then
   `SIGKILL`).
-- **Автоочистка** временных скриншотов при удалении вложения, очистке чата и
-  выходе.
-- **Запуск при старте системы** — переключатель в настройках.
-- **Два языка интерфейса**: русский и английский — переключаются в
-  настройках (включая трей, уведомления и заголовок окна настроек).
-- **Минимальное потребление ресурсов**: ленивая загрузка моделей, палитры и
-  markdown-стека, троттлинг стриминга (≤ ~14 обновлений/с), отсутствие
-  таймеров и polling в простое, монохромная тема без цветовых слоёв.
+- **Auto-cleanup** of temporary screenshots on attachment removal, chat clear
+  and app exit.
+- **Launch at login** — a toggle in settings.
+- **Two interface languages**: Russian and English — switchable in settings
+  (including the tray, notifications and the settings window title).
+- **Minimal resource usage**: lazy loading of models, palette and markdown
+  stack, streaming throttling (≤ ~14 updates/s), no timers or polling while
+  idle, monochrome theme without color layers.
 
 ---
 
-## Сценарии использования
+## Use cases
 
-- **Быстрый вопрос, не отрываясь от работы.** `⌘⇧Space` из любого
-  приложения (даже из полноэкранной IDE) → короткий запрос → `Enter` → ответ
-  в том же окне. `Esc` — и вы снова в своей задаче.
-- **Скриншот ошибки или макета прямо в промпт.** `⌘⇧S` → выделите область →
-  опишите словами, что не так: «почему этот экран падает?» или «сверстай по
-  этому макету». Изображение прикрепится к запросу, а `opencode` получит его
-  через `--file`.
-- **Долгая работа над фичей в папке проекта.** Выберите папку в шапке —
-  Snapcode запомнит её и `session_id`. Закройте ноутбук, вернитесь утром:
-  та же папка, последний запрос/ответ и продолжение диалога с полным
-  контекстом. Новый чат — только кнопкой `+`.
-- **Команды и скиллы как в TUI.** Введите `/` — выберите `/init`, чтобы
-  создать `AGENTS.md`, или `/review`, чтобы проверить изменения; `@` —
-  подключите скилл. Всё выполняется в текущей папке через API OpenCode.
-- **Разные модели под задачу.** Клик по модели в шапке — поиск по всем
-  моделям `opencode models`. По умолчанию — «Как в OpenCode»; конкретную
-  модель можно закрепить в настройках.
-- **Работа в фоне.** Скрыли окно — агент продолжает выполнять команды и
-  править файлы; по завершении придёт уведомление, а результат будет ждать в
-  окне.
-- **Тёмная тема для ночной работы.** В настройках — системная, светлая или
-  тёмная; все три строго монохромные.
+- **A quick question without leaving your work.** `⌘⇧Space` from any app (even a
+  full-screen IDE) → short prompt → `Enter` → the answer appears in the same
+  window. `Esc` and you're back to your task.
+- **A screenshot of a bug or mockup straight into the prompt.** `⌘⇧S` → select a
+  region → describe what's wrong: "why does this screen crash?" or "build the
+  UI from this mockup". The image is attached to the prompt and `opencode`
+  receives it via `--file`.
+- **Long-running work on a feature in a project folder.** Pick the folder in the
+  header — Snapcode remembers it and the `session_id`. Close the laptop, come
+  back in the morning: same folder, last prompt/response and the conversation
+  continues with full context. A new chat only via `+`.
+- **Commands and skills like in the TUI.** Type `/` — pick `/init` to create
+  `AGENTS.md`, or `/review` to review changes; `@` — attach a skill. Everything
+  runs in the current folder through the OpenCode API.
+- **Different models for the job.** Click the model in the header — search
+  across all `opencode models`. Default is "Same as OpenCode"; you can pin a
+  specific model in settings.
+- **Background work.** Hide the window — the agent keeps running commands and
+  editing files; a notification arrives on completion and the result waits in
+  the window.
+- **Dark theme for late-night work.** In settings — system, light or dark; all
+  three strictly monochrome.
 
 ---
 
-## Настройка OpenCode
+## Configuring OpenCode
 
-Snapcode — это интерфейс поверх локального [OpenCode](https://opencode.ai).
-Чтобы всё заработало, нужен установленный CLI `opencode` v2.x и подключённый
-провайдер (аккаунт или API-ключ). Настройка выполняется один раз в терминале.
+Snapcode is an interface over your local [OpenCode](https://opencode.ai). To
+make everything work you need the `opencode` v2.x CLI installed and a provider
+connected (an account or an API key). This is a one-time terminal setup.
 
-При **первом запуске**, если `opencode` не найден или не настроен, Snapcode
-сам покажет пошаговый гайд с командами и кнопкой «Проверить снова» (его можно
-закрыть и открыть позже: меню папки в шапке → «Как настроить OpenCode» или
-Настройки → «Как настроить OpenCode»).
+On **first launch**, if `opencode` is missing or not configured, Snapcode shows
+a step-by-step guide with commands and a "Check again" button (it can be closed
+and reopened later: folder menu in the header → "How to set up OpenCode", or
+Settings → "How to set up OpenCode").
 
-### 1. Установите OpenCode CLI
+### 1. Install the OpenCode CLI
 
 ```bash
 # Homebrew
 brew install opencode
 
-# или установочный скрипт
+# or the install script
 curl -fsSL https://opencode.ai/install | bash
 ```
 
-Проверьте, что команда доступна:
+Verify the command is available:
 
 ```bash
 opencode --version
 ```
 
-Snapcode подгружает `PATH` через login-shell (`/bin/zsh -l`), но если
-бинарник лежит в нестандартном месте — укажите путь в
-**Настройки → Путь к бинарнику opencode** и нажмите «Проверить».
+Snapcode loads `PATH` through a login shell (`/bin/zsh -l`), but if the binary
+lives in a non-standard location, set the path in **Settings → opencode binary
+path** and click "Check".
 
-### 2. Подключите провайдера и модель
+### 2. Connect a provider and model
 
-Авторизуйте провайдера или подписку OpenCode:
+Authenticate a provider or your OpenCode subscription:
 
 ```bash
 opencode auth login
 ```
 
-Выберите провайдера (OpenCode Zen / Go, OpenAI, Anthropic, Google,
-OpenRouter и т. д.) и следуйте подсказкам — ключ сохранится локально в
-`~/.local/share/opencode/auth.json` и не попадёт в Snapcode.
+Pick a provider (OpenCode Zen / Go, OpenAI, Anthropic, Google, OpenRouter, etc.)
+and follow the prompts — the key is stored locally in
+`~/.local/share/opencode/auth.json` and never reaches Snapcode.
 
-Проверить сохранённые подключения:
+Check saved connections:
 
 ```bash
 opencode auth list
 ```
 
-- **Локальные модели и нестандартные провайдеры** (Ollama, LM Studio и др.)
-  настраиваются в `~/.config/opencode/opencode.json` (секция `provider`) —
-  так же, как для самого OpenCode CLI/TUI.
-- **Модель по умолчанию** задаётся в `opencode.json` (`"model":
-  "provider/model"`), либо выбирается прямо в Snapcode в шапке окна, либо
-  вручную в **Настройки → Модель по умолчанию** (передаётся как `--model`).
+- **Local models and custom providers** (Ollama, LM Studio, etc.) are configured
+  in `~/.config/opencode/opencode.json` (the `provider` section) — the same way
+  as for the OpenCode CLI/TUI.
+- **The default model** is set in `opencode.json` (`"model":
+  "provider/model"`), or picked right in Snapcode's window header, or set
+  manually in **Settings → Default model** (passed as `--model`).
 
-Посмотреть текущую конфигурацию и список моделей:
+View the current config and model list:
 
 ```bash
 opencode debug config
 opencode models
 ```
 
-### 3. Проверьте, что всё работает
+### 3. Verify everything works
 
 ```bash
-opencode run "Привет! Ответь одним словом"
+opencode run "Hi! Reply with one word"
 ```
 
-Если команда отвечает — вернитесь в Snapcode и нажмите **«Проверить снова»**
-в гайде (или просто отправьте запрос). Гайд закроется, когда бинарник найден,
-авторизация подключена и модель определена.
+If the command responds, return to Snapcode and click **"Check again"** in the
+guide (or just send a prompt). The guide closes once the binary is found, auth
+is connected and a model is resolved.
 
-### 4. Необязательно: команды, скиллы, AGENTS.md
+### 4. Optional: commands, skills, AGENTS.md
 
-- **`/init`** в Snapcode — OpenCode создаст `AGENTS.md` в текущей папке с
-  описанием проекта; агент будет учитывать его в следующих запросах.
-- **Свои команды**: markdown-файлы в `~/.config/opencode/commands/` или
-  `.opencode/commands/` проекта — появятся в палитре `/`.
-- **Скиллы**: каталоги с `SKILL.md` в `~/.config/opencode/skills/` или
-  `.opencode/skills/` — доступны через `@` в промпте.
-- **MCP-серверы** подключаются командой `opencode mcp` и автоматически
-  становятся доступны агенту.
+- **`/init`** in Snapcode — OpenCode creates an `AGENTS.md` in the current
+  folder describing the project; the agent will take it into account in future
+  prompts.
+- **Custom commands**: markdown files in `~/.config/opencode/commands/` or the
+  project's `.opencode/commands/` — they appear in the `/` palette.
+- **Skills**: directories with `SKILL.md` in `~/.config/opencode/skills/` or
+  `.opencode/skills/` — available via `@` in the prompt.
+- **MCP servers** are connected with `opencode mcp` and become available to the
+  agent automatically.
 
-### 5. Если что-то не работает
+### 5. If something doesn't work
 
 ```bash
-opencode service status    # статус фонового сервиса (команды и скиллы)
-opencode service start     # запустить сервис вручную
+opencode service status    # background service status (commands and skills)
+opencode service start     # start the service manually
 ```
 
-- **«opencode не найден»** — установите CLI или укажите путь в настройках.
-- **Ошибка авторизации / «нет модели»** — выполните `opencode auth login`
-  заново или проверьте `opencode auth list`; затем «Проверить снова».
-- **Команды `/…` не работают** — проверьте `opencode service status`.
+- **"opencode not found"** — install the CLI or set the path in settings.
+- **Auth error / "no model"** — run `opencode auth login` again or check
+  `opencode auth list`; then "Check again".
+- **`/…` commands don't work** — check `opencode service status`.
 
 ---
 
-## Гайд по функциям
+## Feature guide
 
-### Окно и вызов
+### Window and invocation
 
-- Глобальный хоткей **`⌘⇧Space`** показывает или скрывает окно и сразу ставит
-  курсор в поле ввода. Окно работает поверх всех приложений, в том числе в
-  полноэкранном режиме.
-- **`Esc`** скрывает окно (если не открыто меню/попап). Клик мимо окна тоже
-  скрывает его.
-- Окно центрируется на экране и меняет высоту: в режиме ввода — компактное,
-  с ответом или во время генерации — разворачивается до 600 px.
-- Иконка в Menu Bar: левая кнопка — показать/скрыть, правая — меню трея.
+- The global hotkey **`⌘⇧Space`** shows or hides the window and immediately
+  focuses the input field. The window works above all apps, including
+  full-screen mode.
+- **`Esc`** hides the window (unless a menu/popup is open). Clicking outside the
+  window also hides it.
+- The window is centered on screen and changes height: compact in input mode,
+  expanding to 600 px when a response is shown or generating.
+- The Menu Bar icon: left click shows/hides, right click opens the tray menu.
 
-### Запрос и ответ
+### Prompt and response
 
-- **`Enter`** — отправить, **`Shift+Enter`** — перенос строки.
-- **`Shift+↑/↓`** в поле ввода — история отправленных сообщений текущей
-  папки (до 100 последних): `↑` — более старое, `↓` — к последнему
-  черновику. Обычные стрелки по-прежнему двигают курсор при редактировании.
-- В шапке показываются статус («Думает…», «Выполняет команды…) и кнопка
-  **«Стоп»**, пока задача выполняется. Поле ввода остаётся доступным.
-- Если ответ не начинается дольше ~0,6 с, вместо пустоты показываются
-  skeleton-строки загрузки; с первым токеном они сменяются текстом ответа.
-- Отображается последний запрос (плашкой справа) и последний ответ OpenCode;
-  длинный ответ скроллится, новый запрос сбрасывает скролл наверх.
-- Ответ рендерится как Markdown: списки, таблицы, блоки кода с подсветкой и
-  кнопкой копирования, «Скопировать ответ» — под ответом.
-- **Иконка истории** справа от `+`: список прошлых чатов OpenCode для
-  текущей папки/проекта с поиском, временем последнего обновления и
-  галочкой текущей сессии. Клик загружает последний запрос и ответ
-  выбранного чата и продолжает именно эту сессию.
-- **`+` (Новый чат)** в шапке: останавливает активную задачу, очищает экран,
-  удаляет временные скриншоты, сбрасывает рабочую папку на директорию по
-  умолчанию и начинает новую сессию OpenCode. Сохранённые прошлые чаты
-  OpenCode и история отправленных сообщений при этом остаются.
+- **`Enter`** sends, **`Shift+Enter`** inserts a newline.
+- **`Shift+↑/↓`** in the input cycles the sent-message history for the current
+  folder (up to 100): `↑` is older, `↓` returns toward the latest draft. Plain
+  arrow keys still move the cursor while editing.
+- The header shows the status ("Thinking…", "Running commands…") and a **"Stop"**
+  button while a task is running. The input field stays available.
+- If no response starts within ~0.6 s, skeleton loading rows appear instead of
+  an empty pane; the first token replaces them with response text.
+- The last prompt (as a right-aligned bubble) and the last OpenCode response are
+  shown; long responses scroll, and a new prompt resets the scroll to the top.
+- The response renders as Markdown: lists, tables, syntax-highlighted code
+  blocks with a copy button, and "Copy response" below the answer.
+- **History icon** next to `+`: a list of past OpenCode chats for the current
+  folder/project with search, last-updated time and a checkmark on the current
+  session. Clicking loads the selected chat's last prompt and response and
+  continues that exact session.
+- **`+` (New chat)** in the header: stops the active task, clears the screen,
+  deletes temporary screenshots, resets the working folder to the default
+  directory and starts a new OpenCode session. Saved past OpenCode chats and
+  sent-message history are kept.
 
-### Текущая сессия и история чата
+### Current session and chat history
 
-Это главная особенность Snapcode: приложение по умолчанию **продолжает один и
-тот же диалог**, а не начинает новый на каждый запрос.
+This is Snapcode's key feature: by default the app **continues the same
+conversation** instead of starting a new one on every prompt.
 
-- Для каждой рабочей директории хранится свой `session_id` OpenCode.
-  Обычные запросы запускаются как `opencode run --format json --session
-  <id> …`, команды `/…` — через API в тот же session id.
-- После закрытия окна, перезапуска приложения или переключения папки и
-  возврата Snapcode восстанавливает:
-  - последнюю рабочую папку (`lastWorkspace` в `settings.json`);
-  - последний запрос и последний ответ;
-  - тот же `session_id`, поэтому OpenCode помнит контекст диалога.
-- Если последняя папка стала недоступна, используется директория по умолчанию
-  из настроек, затем домашняя директория.
-- **Прошлые чаты**: иконка истории справа от `+` запрашивает сессии
-  OpenCode через API (`/api/session`) и показывает их список с поиском.
-  Выбор чата подгружает его последний запрос/ответ через
-  `/api/session/{id}/message`, делает сессию текущей для папки — следующий
-  вопрос продолжает выбранный диалог.
-- **История сообщений**: отправленные запросы сохраняются по папкам (до 100)
-  и перелистываются в поле ввода через `Shift+↑/↓`.
-- **Новый чат** начинается только кнопкой **`+`**: она очищает сохранённый
-  session id и последний обмен, сбрасывает папку на директорию по умолчанию,
-  но сохраняет историю отправленных сообщений.
-- Состояние хранится в
+- Each working directory has its own OpenCode `session_id`. Regular prompts run
+  as `opencode run --format json --session <id> …`, and `/…` commands go through
+  the API into the same session id.
+- After closing the window, restarting the app, or switching folders and coming
+  back, Snapcode restores:
+  - the last working folder (`lastWorkspace` in `settings.json`);
+  - the last prompt and last response;
+  - the same `session_id`, so OpenCode remembers the conversation context.
+- If the last folder is no longer available, the default directory from settings
+  is used, then the home directory.
+- **Past chats**: the history icon next to `+` queries OpenCode sessions through
+  the API (`/api/session`) and shows them with search. Picking a chat loads its
+  last prompt/response via `/api/session/{id}/message` and makes that session
+  current for the folder — the next question continues the chosen conversation.
+- **Message history**: sent prompts are stored per folder (up to 100) and cycled
+  in the input with `Shift+↑/↓`.
+- **New chat** starts only via the **`+`** button: it clears the saved session
+  id and the last exchange, resets the folder to the default directory, but
+  keeps the sent-message history.
+- State lives in
   `~/Library/Application Support/com.dmitriy-zverev.snapcode/chat-state.json`
-  (`session_id`, последний обмен и `history` по каждой папке). Удаление файла
-  равносильно очистке текущих сессий и истории сообщений всех директорий.
+  (`session_id`, the last exchange and `history` per folder). Deleting the file
+  is equivalent to clearing current sessions and message history for all
+  directories.
 
-Типичный сценарий: днём вы работаете над проектом в папке `my-app`, вечером
-закрываете ноутбук. Утром открываете Snapcode — выбрана та же папка, на
-экране последний запрос/ответ, а следующий вопрос продолжает ту же сессию
-OpenCode с полным контекстом.
+A typical scenario: during the day you work on a project in the `my-app` folder
+and close the laptop in the evening. In the morning you open Snapcode — the same
+folder is selected, the last prompt/response is on screen, and the next question
+continues the same OpenCode session with full context.
 
-### Команды `/` и скиллы `@`
+### `/` commands and `@` skills
 
-- Введите **`/`** в начале пустого поля — откроется поиск по всем командам
-  OpenCode: встроенным, плагинам, глобальным и проектным из
-  `.opencode/commands`. Выберите команду (`↑/↓`, `Enter`/`Tab`), допишите
-  аргументы и отправьте. Команда выполняется через API OpenCode с
-  аргументами, вложениями и `@skill`-упоминаниями; агент, модель, shell-блоки
-  и subagent из frontmatter применяются как в TUI.
-- Введите **`@`** в любом месте запроса — откроется поиск по доступным
-  скиллам (`~/.config/opencode/skills`, `.opencode/skills`, совместимые
-  каталоги и MCP). Выбор вставляет `@id`, который OpenCode загружает как
-  явное упоминание скилла.
-- `Esc` закрывает палитру, не скрывая окно.
-- Список команд и скиллов запрашивается лениво — при открытии палитры или
-  отправке запроса, начинающегося с `/`, и кешируется для текущей папки.
+- Type **`/`** at the start of an empty input to open a search across all
+  OpenCode commands: built-in, plugin, global and project ones from
+  `.opencode/commands`. Pick a command (`↑/↓`, `Enter`/`Tab`), add arguments and
+  send. The command runs through the OpenCode API with arguments, attachments
+  and `@skill` mentions; agent, model, shell blocks and subagent from frontmatter
+  apply just like in the TUI.
+- Type **`@`** anywhere in a prompt to search available skills
+  (`~/.config/opencode/skills`, `.opencode/skills`, compatible directories and
+  MCP). Selecting inserts `@id`, which OpenCode loads as an explicit skill
+  mention.
+- `Esc` closes the palette without hiding the window.
+- The command and skill list is fetched lazily — when the palette opens or a
+  `/`-prefixed prompt is sent — and cached for the current folder.
 
-### Вложения и скриншоты
+### Attachments and screenshots
 
-- **Камера** в поле ввода или хоткей **`⌘⇧S`** — интерактивный скриншот
-  области (`screencapture -i`); превью прикрепляется к запросу. `Esc` при
-  выборе области отменяет скриншот.
-- **Скрепка** — выбрать изображения из файлов.
-- **`⌘V`** в поле ввода — вставить изображение из буфера.
-- **Drag-and-drop** изображения в окно.
-- Крестик на превью удаляет вложение; временный файл сразу удаляется.
-- Пути к файлам передаются в `opencode` через `--file`.
+- **Camera** in the input or the **`⌘⇧S`** hotkey — an interactive region
+  screenshot (`screencapture -i`); the preview is attached to the prompt. `Esc`
+  while selecting a region cancels the screenshot.
+- **Paperclip** — pick images from files.
+- **`⌘V`** in the input — paste an image from the clipboard.
+- **Drag-and-drop** an image into the window.
+- Clicking the cross on a preview removes the attachment; the temp file is
+  deleted immediately.
+- File paths are passed to `opencode` via `--file`.
 
-### Выбор модели
+### Model selection
 
-- Клик по имени модели в шапке открывает поиск по списку `opencode models`
-  (сотни моделей, группировка по провайдерам).
-- **«Как в OpenCode»** — модель не передаётся, используется текущая
-  конфигурация OpenCode (в списке видно, какая именно). Это режим по
-  умолчанию.
-- Конкретная модель сохраняется в настройках и передаётся как
+- Clicking the model name in the header opens a search across `opencode models`
+  (hundreds of models, grouped by provider).
+- **"Same as OpenCode"** — no model is passed, the current OpenCode
+  configuration is used (the list shows which one). This is the default mode.
+- A specific model is saved in settings and passed as
   `--model provider/model`.
-- Модель по умолчанию можно вписать вручную в настройках.
+- The default model can also be typed manually in settings.
 
-### Рабочие директории
+### Working directories
 
-- Клик по имени папки в шапке открывает список недавних директорий (до 5),
-  действия «Выбрать папку…» и «Директория по умолчанию».
-- У каждой папки своя текущая сессия и последний обмен.
-- Выбранная папка запоминается и восстанавливается при следующем запуске.
-- Кнопка **`+`** сбрасывает папку на директорию по умолчанию и начинает новый
-  чат.
+- Clicking the folder name in the header opens a list of recent directories (up
+  to 5), plus "Choose folder…" and "Default directory".
+- Each folder has its own current session and last exchange.
+- The selected folder is remembered and restored on next launch.
+- The **`+`** button resets the folder to the default directory and starts a new
+  chat.
 
-### Трей и работа в фоне
+### Tray and background work
 
-- Пока задача выполняется, иконка в Menu Bar пульсирует, а tooltip показывает
-  статус («работает в фоне»).
-- Меню трея: «Открыть / Скрыть» (`⌘⇧Space`), «Скриншот в чат» (`⌘⇧S`),
-  «Остановить текущую задачу», «Настройки…», «Выход». Подсказки хоткеев
-  обновляются при изменении настроек.
-- Если скрыть окно во время генерации, процесс `opencode` продолжает работу;
-  по завершении приходит системное уведомление, результат ждёт в окне.
+- While a task is running the Menu Bar icon pulses and the tooltip shows the
+  status ("working in background").
+- Tray menu: "Open / Hide" (`⌘⇧Space`), "Screenshot to chat" (`⌘⇧S`), "Stop
+  current task", "Settings…", "Quit". Hotkey hints update when settings change.
+- If you hide the window while generating, the `opencode` process keeps running;
+  a system notification arrives on completion and the result waits in the
+  window.
 
-### Настройки
+### Settings
 
-Открываются шестерёнкой в шапке или из меню трея в отдельном модальном окне
-560×700 поверх основного (основное окно не разворачивается). Закрываются по
-`Esc`, крестику, «Отмене» или после сохранения; фокус возвращается в поле
-ввода.
+Opened via the gear in the header or from the tray menu, in a separate modal
+window 560×700 above the main one (the main window does not expand). Closes with
+`Esc`, the close button, "Cancel", or after saving; focus returns to the input
+field.
 
-| Раздел | Что настраивается |
+| Section | What it configures |
 | --- | --- |
-| Рабочая директория по умолчанию | Папка для старта, если нет сохранённой последней папки. Пусто — домашняя директория. |
-| Модель по умолчанию | Значение для `--model`; пусто — модель OpenCode. |
-| Дополнительные флаги CLI | Например, `--auto --agent build`. |
-| Путь к бинарнику opencode | Явный путь, если `opencode` не находится в PATH. Кнопка «Проверить». |
-| Горячие клавиши | Вызов окна и скриншот: нажмите «Назначить» и введите сочетание клавиш (`Esc` — отмена). |
-| Тема | Системная / тёмная / светлая. Все темы монохромные: белый, чёрный и оттенки серого. |
-| Шрифт | Размер 11–20 px (по умолчанию 14) и семейство шрифта (по умолчанию `JetBrainsMono Nerd Font`; если шрифта нет — системный моноширинный fallback). |
-| Язык | Русский или English. Меняет интерфейс, меню трея, уведомления и заголовок окна настроек. |
-| Запуск при старте | Автозапуск Snapcode при входе в macOS (Login Item / LaunchAgent). |
+| Default working directory | Folder to start in when there is no saved last folder. Empty — home directory. |
+| Default model | Value for `--model`; empty — OpenCode's model. |
+| Extra CLI flags | For example, `--auto --agent build`. |
+| opencode binary path | Explicit path when `opencode` isn't found in PATH. "Check" button. |
+| Hotkeys | Window invocation and screenshot: click "Assign" and press a key combo (`Esc` cancels). |
+| Theme | System / dark / light. All themes are monochrome: white, black and shades of gray. |
+| Font | Size 11–20 px (default 14) and font family (default `JetBrainsMono Nerd Font`; falls back to the system monospace font if missing). |
+| Language | Russian or English. Changes the interface, tray menu, notifications and the settings window title. |
+| Launch at login | Auto-start Snapcode on macOS login (Login Item / LaunchAgent). |
 
-Окно настроек полностью непрозрачное (белое в светлой теме, тёмное в тёмной),
-максимально минималистичное: у каждого параметра есть иконка **?** с подробным
-тултипом, длинные описания убраны из полей.
+The settings window is fully opaque (white in light theme, dark in dark theme),
+maximally minimalist: every option has a **?** icon with a detailed tooltip, and
+long descriptions are removed from the fields.
 
-В самом низу окна настроек указана версия приложения (например, `Версия
-0.2.2`).
+At the very bottom of the settings window the app version is shown (e.g.,
+`Version 0.2.2`).
 
-### Горячие клавиши
+### Hotkeys
 
-| Действие | По умолчанию | Где изменить |
+| Action | Default | Where to change |
 | --- | --- | --- |
-| Показать / скрыть окно | `⌘⇧Space` | Настройки → Горячие клавиши |
-| Скриншот в чат | `⌘⇧S` | Настройки → Горячие клавиши |
+| Show / hide window | `⌘⇧Space` | Settings → Hotkeys |
+| Screenshot to chat | `⌘⇧S` | Settings → Hotkeys |
 
-В настройках не нужно вводить строку вручную: нажмите **«Назначить»** рядом
-с нужным действием и введите сочетание клавиш (например, `⌘⇧K`) — Snapcode
-сам запишет его в формате `CommandOrControl+Shift+K` и покажет как `⌘⇧K`.
-`Esc` отменяет запись. Если сочетание занято другим приложением или совпадает
-с другим хоткеем Snapcode, в шапке появится предупреждение — переназначьте
-его.
+You don't need to type a string in settings: click **"Assign"** next to the
+action and press a key combo (e.g., `⌘⇧K`) — Snapcode records it in
+`CommandOrControl+Shift+K` format and displays it as `⌘⇧K`. `Esc` cancels
+recording. If the combo is taken by another app or clashes with Snapcode's
+other hotkey, a warning appears in the header — reassign it.
 
 ---
 
-## Установка
+## Installation
 
-### Готовая сборка
+### Prebuilt binary
 
-- **Releases** — DMG-образы для Apple Silicon и Intel, собранные CI при
-  выходе тега `v*`.
-- **Actions → Build** — артефакты продакшен-сборки (`Snapcode.app` и `.dmg`)
-  для каждого пуша в `main` и любого ручного запуска (`workflow_dispatch`).
+- **Releases** — DMG images for Apple Silicon and Intel, built by CI when a
+  `v*` tag is pushed.
+- **Actions → Build** — production build artifacts (`Snapcode.app` and `.dmg`)
+  for every push to `main` and any manual run (`workflow_dispatch`).
 
-После сборки локально приложение лежит здесь:
+After a local build the app is here:
 
 ```bash
 open src-tauri/target/release/bundle/macos/Snapcode.app
 ```
 
-Артефакты локальной сборки:
+Local build artifacts:
 
 - `src-tauri/target/universal-apple-darwin/release/bundle/macos/Snapcode.app`
 - `src-tauri/target/universal-apple-darwin/release/bundle/dmg/Snapcode_0.2.2_universal.dmg`
 
-### Требования
+### Requirements
 
-- macOS 10.15+ (проверялось на Apple Silicon).
-- Установленный [OpenCode](https://opencode.ai) CLI `v2.x` в `PATH` (или
-  явный путь в настройках Snapcode).
+- macOS 10.15+ (tested on Apple Silicon).
+- [OpenCode](https://opencode.ai) CLI `v2.x` installed in `PATH` (or an
+  explicit path in Snapcode settings).
 
-## Сборка из исходников
+## Building from source
 
-Для сборки нужны Command Line Tools, Rust (`~/.cargo/bin`), Node 20+ и pnpm.
+Building requires Command Line Tools, Rust (`~/.cargo/bin`), Node 20+ and pnpm.
 
 ```bash
 pnpm install
-pnpm tauri dev      # dev-режим (Vite + Rust)
-# локальная подписанная universal-сборка (нужен приватный ключ обновлений):
+pnpm tauri dev      # dev mode (Vite + Rust)
+# local signed universal build (needs the updater private key):
 TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/snapcode.key" pnpm tauri build --target universal-apple-darwin
-# продакшен: .app, .dmg, Snapcode.app.tar.gz и .sig в src-tauri/target/universal-apple-darwin/release/bundle
+# production: .app, .dmg, Snapcode.app.tar.gz and .sig in src-tauri/target/universal-apple-darwin/release/bundle
 ```
 
-Проверки перед коммитом:
+Checks before committing:
 
 ```bash
 pnpm build                       # tsc + vite build
-cd src-tauri && cargo test       # unit-тесты Rust (18 passed, 2 ignored)
+cd src-tauri && cargo test       # Rust unit tests (18 passed, 2 ignored)
 ```
 
 ---
 
-## Где хранятся данные
+## Where data is stored
 
-Все данные лежат в
+All data lives in
 `~/Library/Application Support/com.dmitriy-zverev.snapcode/`:
 
-| Файл | Что хранится |
+| File | What it stores |
 | --- | --- |
-| `settings.json` | Настройки (ключ `settings`): директория по умолчанию, последняя рабочая папка (`lastWorkspace`), модель, флаги, путь к `opencode`, хоткеи, тема, шрифт, недавние директории. |
-| `chat-state.json` | Для каждой рабочей папки: `session_id` OpenCode, последний запрос, ответ, число вложений, флаги отмены/ошибки. |
+| `settings.json` | Settings (key `settings`): default directory, last working folder (`lastWorkspace`), model, flags, `opencode` path, hotkeys, theme, font, recent directories. |
+| `chat-state.json` | Per working folder: OpenCode `session_id`, last prompt, response, attachment count, cancel/error flags. |
 
-- `chat-state.json` можно удалить — это равносильно очистке истории всех
-  директорий; настройки при этом сохранятся.
-- Временные скриншоты и вставленные изображения лежат в
-  `/tmp/opencode_shot_*` и удаляются при удалении вложения, нажатии `+` и
-  выходе из приложения.
-
----
-
-## Разрешения macOS
-
-- **Уведомления** — запрашиваются при первом запуске; нужны для уведомления
-  о завершении фоновой задачи. Если отклонить, приложение продолжит работать.
-- **Запись экрана** — может понадобиться для `screencapture`
-  (System Settings → Privacy & Security → Screen Recording). Без разрешения
-  скриншот вернёт пустой файл, и вложение не добавится.
-- **Универсальный доступ** не требуется.
+- `chat-state.json` can be deleted — equivalent to clearing history for all
+  directories; settings are preserved.
+- Temporary screenshots and pasted images live in `/tmp/opencode_shot_*` and are
+  removed when an attachment is deleted, on `+`, and on app exit.
 
 ---
 
-## Устранение неполадок
+## macOS permissions
 
-- **«opencode не найден»** — проверьте Настройки → Путь к бинарнику opencode
-  (кнопка «Проверить»). Snapcode подгружает PATH через `/bin/zsh -l`, но
-  GUI-приложения не читают `.zshrc` автоматически.
-- **Команды `/…` не выполняются** — проверьте, что фоновый сервис OpenCode
-  запущен (`opencode service status`); Snapcode запускает его при
-  необходимости.
-- **Скриншот не прикрепляется** — выдайте разрешение «Запись экрана» и
-  перезапустите приложение.
-- **Горячая клавиша не срабатывает** — она занята другой программой; в шапке
-  появится предупреждение, переназначьте сочетание в настройках.
-- **Шрифт не применился** — установите `JetBrainsMono Nerd Font` в
-  `~/Library/Fonts` или укажите другое установленное семейство в настройках.
-- **Уведомления не приходят** — проверьте разрешение в System Settings →
+- **Notifications** — requested on first launch; needed to report background
+  task completion. If declined, the app keeps working.
+- **Screen Recording** — may be required for `screencapture` (System Settings →
+  Privacy & Security → Screen Recording). Without it the screenshot produces an
+  empty file and no attachment is added.
+- **Accessibility** is not required.
+
+---
+
+## Troubleshooting
+
+- **"opencode not found"** — check Settings → opencode binary path (the "Check"
+  button). Snapcode loads PATH via `/bin/zsh -l`, but GUI apps don't read
+  `.zshrc` automatically.
+- **`/…` commands don't run** — make sure the OpenCode background service is
+  running (`opencode service status`); Snapcode starts it when needed.
+- **Screenshot isn't attached** — grant Screen Recording permission and restart
+  the app.
+- **Hotkey doesn't work** — another app is using it; a warning appears in the
+  header, reassign the combo in settings.
+- **Font didn't apply** — install `JetBrainsMono Nerd Font` into `~/Library/Fonts`
+  or pick another installed family in settings.
+- **Notifications don't arrive** — check permission in System Settings →
   Notifications → Snapcode.
-- **Чат сбросился / пропал контекст** — проверьте, не нажимали ли вы `+`
-  (Новый чат) и та ли выбрана папка в шапке; удаление `chat-state.json` тоже
-  сбрасывает историю.
+- **Chat reset / context lost** — check whether you pressed `+` (New chat) and
+  whether the right folder is selected in the header; deleting `chat-state.json`
+  also resets history.
 
 ---
 
-## Архитектура и разработка
+## Architecture and development
 
-Стек: Tauri v2 (Rust), React 19, TypeScript, Vite, Tailwind CSS v4,
-shadcn/ui (Radix), lucide-react, react-markdown + remark-gfm +
-rehype-highlight. Плагины Tauri: `global-shortcut`, `shell`, `dialog`,
-`store`, `notification`.
+Stack: Tauri v2 (Rust), React 19, TypeScript, Vite, Tailwind CSS v4, shadcn/ui
+(Radix), lucide-react, react-markdown + remark-gfm + rehype-highlight. Tauri
+plugins: `global-shortcut`, `shell`, `dialog`, `store`, `notification`.
 
-- **Rust-бэкенд** (`src-tauri/src/`): запуск и стриминг `opencode`,
-  управление процессами, HTTP/SSE к фоновому сервису OpenCode, хранение
-  сессий и истории чата, окна и overlay-поведение, трей, глобальные хоткеи.
-- **Frontend** (`src/`): состояние окна и чата, стриминг с буферизацией,
-  палитра команд/скиллов, выбор модели, Markdown, настройки.
-- **Производительность**: ленивые чанки для markdown и окна настроек, ленивая
-  загрузка списка моделей и палитры, троттлинг обновлений при стриминге,
-  отсутствие фоновых таймеров в простое.
-- **Дизайн**: только токенная система в `src/index.css`; палитра строго
-  монохромная (белый, чёрный, оттенки серого), светлая и тёмная темы.
+- **Rust backend** (`src-tauri/src/`): launching and streaming `opencode`,
+  process management, HTTP/SSE to the OpenCode background service, session and
+  chat history storage, window and overlay behavior, tray, global hotkeys.
+- **Frontend** (`src/`): window and chat state, buffered streaming, command/skill
+  palette, model picker, Markdown, settings.
+- **Performance**: lazy chunks for markdown and the settings window, lazy loading
+  of the model list and palette, throttled streaming updates, no background
+  timers while idle.
+- **Design**: token system only in `src/tokens.css` (imported by `src/index.css`); strictly monochrome palette
+  (white, black, shades of gray), light and dark themes.
 
-Структура:
+Structure:
 
 ```
 src/
-  App.tsx                    # состояние окна/чата, хоткеи, события
+  App.tsx                    # window/chat state, hotkeys, events
   components/
-    CopyButton.tsx           # кнопка копирования
-    Markdown.tsx             # markdown, блоки кода (ленивый чанк)
-    ModelPicker.tsx          # выбор модели (поиск, провайдеры)
-    PromptInput.tsx          # textarea, вложения, drag-and-drop
-    PromptPalette.tsx        # палитра команд и скиллов
-    SettingsDialog.tsx       # диалог настроек (внизу — версия)
-    SettingsWindow.tsx       # отдельное окно настроек
-    ui/                      # shadcn/ui компоненты
+    CopyButton.tsx           # copy button
+    Markdown.tsx             # markdown, code blocks (lazy chunk)
+    ModelPicker.tsx          # model picker (search, providers)
+    PromptInput.tsx          # textarea, attachments, drag-and-drop
+    PromptPalette.tsx        # command and skill palette
+    SettingsDialog.tsx       # settings dialog (version at the bottom)
+    SettingsWindow.tsx       # separate settings window
+    ui/                      # shadcn/ui components
   lib/
-    opencode.ts              # типы событий, утилиты
-    settings.ts              # настройки + tauri-plugin-store
-  index.css                  # монохромные темы, типографика, markdown
+    opencode.ts              # event types, utilities
+    settings.ts              # settings + tauri-plugin-store
+  index.css                  # monochrome themes, typography, markdown
 src-tauri/
-  src/lib.rs                 # сборка Tauri, плагины, cleanup на выходе
-  src/opencode.rs            # opencode: запуск, стриминг, сессии, скриншоты
-  src/opencode_api.rs        # команды/скиллы и API фонового сервиса
-  src/tray.rs                # иконка и меню в Menu Bar
-  src/window.rs              # позиционирование, размеры, overlay
-  capabilities/default.json  # разрешения плагинов
+  src/lib.rs                 # Tauri setup, plugins, cleanup on exit
+  src/opencode.rs            # opencode: launch, streaming, sessions, screenshots
+  src/opencode_api.rs        # commands/skills and background service API
+  src/tray.rs                # Menu Bar icon and menu
+  src/window.rs              # positioning, sizes, overlay
+  capabilities/default.json  # plugin permissions
 docs/
-  ARCHITECTURE.md            # архитектура, IPC, события, формат данных
-.github/workflows/build.yml  # CI: продакшен-сборка .app/.dmg и релизы
+  ARCHITECTURE.md            # architecture, IPC, events, data format
+.github/workflows/build.yml  # CI: production build .app/.dmg and releases
 ```
 
-Опциональные smoke-тесты против реального `opencode` (делают запрос к
-модели, помечены `#[ignore]`):
+Optional smoke tests against a real `opencode` (they call the model and are
+marked `#[ignore]`):
 
 ```bash
 cd src-tauri
@@ -628,5 +623,5 @@ cargo test real_opencode_smoke -- --ignored --nocapture
 cargo test real_models_smoke -- --ignored --nocapture
 ```
 
-Подробное устройство (Rust-модули, IPC-команды, события, формат данных) —
-в [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+For details (Rust modules, IPC commands, events, data format) see
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

@@ -182,7 +182,7 @@ function HelpHint({ text }: { text: string }) {
         <button
           type="button"
           aria-label={t("settings.helpAria")}
-          className="inline-grid size-4 shrink-0 place-items-center rounded-full text-muted-foreground/70 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+          className="relative inline-grid size-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors after:absolute after:-inset-1.5 after:content-[''] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <CircleHelp className="size-3.5" />
         </button>
@@ -437,7 +437,7 @@ export function SettingsDialog({
           type="button"
           variant="ghost"
           size="icon-sm"
-          className="-mr-1.5 size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+          className="icon-hit -mr-1.5 size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-muted/60 hover:text-foreground"
           aria-label={t("settings.closeAria")}
           onClick={() => onOpenChange(false)}
           disabled={saving}
@@ -572,7 +572,7 @@ export function SettingsDialog({
             aria-label={t("settings.launchAtLogin")}
             onClick={() => update("launchAtLogin", !draft.launchAtLogin)}
             className={cn(
-              "relative h-5 w-9 shrink-0 rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+              "relative h-5 w-9 shrink-0 rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               draft.launchAtLogin
                 ? "border-primary bg-primary"
                 : "border-input bg-muted",
@@ -792,12 +792,7 @@ export function SettingsDialog({
             {t("settings.version", { version: __APP_VERSION__ })}
           </span>
           <div className="flex h-7 w-[240px] max-w-full items-center">
-            <div
-              className={cn(
-                "relative flex h-7 items-center overflow-hidden rounded-md transition-[width] duration-500 ease-out",
-                isDownloading ? "w-[240px]" : "w-[214px]",
-              )}
-            >
+            <div className="relative flex h-7 w-full items-center overflow-hidden rounded-md">
               {isDownloading ? (
                 <div
                   role="progressbar"
@@ -807,8 +802,8 @@ export function SettingsDialog({
                   className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-md border border-border bg-muted/40 fs-ui-sm"
                 >
                   <div
-                    className="absolute inset-y-0 left-0 bg-primary/15 transition-[width] duration-200 ease-linear"
-                    style={{ width: `${progressPercent}%` }}
+                    className="absolute inset-y-0 left-0 w-full origin-left bg-primary/15 transition-transform duration-200 ease-linear motion-reduce:transition-none"
+                    style={{ transform: `scaleX(${progressPercent / 100})` }}
                   />
                   <span className="relative z-10 flex items-center gap-1.5 text-foreground">
                     {updateState.total === null && (

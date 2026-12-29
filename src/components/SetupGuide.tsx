@@ -60,7 +60,7 @@ function StatusRow({
       )}
       <div className="min-w-0">
         <span className="font-medium">{label}</span>
-        <span className="text-muted-foreground"> — {detail}</span>
+        <span className="text-muted-foreground">: {detail}</span>
       </div>
     </div>
   );
@@ -94,7 +94,7 @@ export function SetupGuide({
           type="button"
           variant="ghost"
           size="icon-sm"
-          className="-mr-1 size-6 shrink-0 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+          className="icon-hit -mr-1 size-6 shrink-0 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
           aria-label={t("setup.closeAria")}
           onClick={onClose}
         >

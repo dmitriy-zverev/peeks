@@ -92,6 +92,10 @@ pub fn ensure_service(binary: &str, path_env: &str) -> Result<ServiceInfo, Strin
 }
 
 pub fn http_client() -> Result<reqwest::Client, String> {
+    // reqwest is built without a default TLS provider (only the local HTTP
+    // service is used), but rustls still requires a process-wide provider
+    // before a Client can be constructed; installing it is idempotent.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     reqwest::Client::builder()
         .no_proxy()
         .connect_timeout(Duration::from_secs(5))

@@ -1990,7 +1990,7 @@ export default function App() {
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="-ml-1.5 h-6 min-w-0 max-w-[140px] shrink gap-1.5 rounded-md px-1.5 fs-ui font-medium text-foreground/90 hover:bg-muted/60"
+                className="icon-hit -ml-1.5 h-6 min-w-0 max-w-[140px] shrink gap-1.5 rounded-md px-1.5 fs-ui font-medium text-foreground/90 hover:bg-muted/60"
                 aria-label={t("app.workspaceAria")}
               >
                 <Folder className="size-3.5 shrink-0 text-primary" />
@@ -2127,7 +2127,7 @@ export default function App() {
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    className="size-6 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                    className="icon-hit size-6 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                     aria-label={t("app.hotkeyErrorAria")}
                     onClick={openSettings}
                   >
@@ -2170,7 +2170,7 @@ export default function App() {
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    className="relative size-6 rounded-md text-foreground hover:bg-muted/60"
+                    className="icon-hit relative size-6 rounded-md text-foreground hover:bg-muted/60"
                     aria-label={t("app.updateAvailableAria", {
                       version: updateAvailable,
                     })}
@@ -2192,7 +2192,7 @@ export default function App() {
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  className="size-6 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                  className="icon-hit size-6 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                   aria-label={t("app.newChatAria")}
                   onClick={clearChat}
                 >
@@ -2229,7 +2229,7 @@ export default function App() {
                   type="button"
                   variant="ghost"
                   size="icon-sm"
-                  className="size-6 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                  className="icon-hit size-6 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                   aria-label={t("app.settingsAria")}
                   onClick={openSettings}
                 >
@@ -2326,7 +2326,7 @@ export default function App() {
                     <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/35 px-2.5 py-1.5 fs-ui-sm text-muted-foreground">
                       <Wrench className="size-3 shrink-0 text-primary" />
                       <span className="shrink-0">{t("app.toolCommands")}</span>
-                      <span className="truncate font-mono fs-ui-sm text-foreground/75">
+                      <span className="truncate font-mono fs-ui-sm text-foreground/90">
                         {activeTool}
                       </span>
                     </div>
@@ -2440,7 +2440,7 @@ export default function App() {
 
         {/* Drag & drop overlay */}
         {dragging && (
-          <div className="pointer-events-none absolute inset-0 z-40 grid place-items-center rounded-2xl bg-background/80 backdrop-blur-sm">
+          <div className="pointer-events-none absolute inset-0 z-40 grid place-items-center rounded-2xl bg-background/90">
             <div className="flex items-center gap-2 rounded-xl border border-dashed border-primary/60 bg-background/90 px-4 py-2.5 fs-ui-md font-medium text-foreground shadow-lg">
               <FolderOpen className="size-4 text-primary" />
               {t("app.dropOverlay")}

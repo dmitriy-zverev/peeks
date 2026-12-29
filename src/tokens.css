@@ -1,0 +1,110 @@
+:root {
+  --app-font-family: "JetBrainsMono Nerd Font", "JetBrainsMono NF",
+    "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --app-font-size: 14px;
+  /* Monochrome palette: white, black and neutral grays only. */
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(0.995 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.96 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.96 0 0);
+  --muted-foreground: oklch(0.5 0 0);
+  --accent: oklch(0.94 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.35 0 0);
+  --border: oklch(0.9 0 0);
+  --input: oklch(0.65 0 0);
+  --ring: oklch(0.55 0 0);
+  --chart-1: oklch(0.25 0 0);
+  --chart-2: oklch(0.4 0 0);
+  --chart-3: oklch(0.55 0 0);
+  --chart-4: oklch(0.7 0 0);
+  --chart-5: oklch(0.85 0 0);
+  --radius: 0.75rem;
+  --sidebar: oklch(0.98 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.96 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.9 0 0);
+  --sidebar-ring: oklch(0.55 0 0);
+  --code-background: oklch(0.97 0 0);
+  --code-foreground: oklch(0.24 0 0);
+  --code-header: oklch(0.945 0 0);
+  --spotlight-bg: color-mix(in oklch, oklch(0.995 0 0) 90%, transparent);
+  --spotlight-border: oklch(0 0 0 / 0.08);
+  --spotlight-shadow:
+    0 24px 60px -14px oklch(0 0 0 / 0.38),
+    0 8px 20px -8px oklch(0 0 0 / 0.22),
+    inset 0 0 0 1px var(--spotlight-border),
+    inset 0 1px 0 0 oklch(1 0 0 / 0.65);
+  --prompt-highlight: oklch(1 0 0 / 0.04);
+  --hljs-comment: #8a8a8a;
+  --hljs-keyword: #1f1f1f;
+  --hljs-string: #4f4f4f;
+  --hljs-number: #3a3a3a;
+  --hljs-title: #0f0f0f;
+  --hljs-attr: #454545;
+  --hljs-built-in: #2e2e2e;
+  --hljs-meta: #6b6b6b;
+}
+
+.dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.97 0 0);
+  --card: oklch(0.185 0 0);
+  --card-foreground: oklch(0.97 0 0);
+  --popover: oklch(0.2 0 0);
+  --popover-foreground: oklch(0.97 0 0);
+  --primary: oklch(0.97 0 0);
+  --primary-foreground: oklch(0.16 0 0);
+  --secondary: oklch(0.26 0 0);
+  --secondary-foreground: oklch(0.97 0 0);
+  --muted: oklch(0.25 0 0);
+  --muted-foreground: oklch(0.7 0 0);
+  --accent: oklch(0.28 0 0);
+  --accent-foreground: oklch(0.97 0 0);
+  --destructive: oklch(0.86 0 0);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 14%);
+  --ring: oklch(0.75 0 0);
+  --chart-1: oklch(0.95 0 0);
+  --chart-2: oklch(0.8 0 0);
+  --chart-3: oklch(0.65 0 0);
+  --chart-4: oklch(0.5 0 0);
+  --chart-5: oklch(0.35 0 0);
+  --sidebar: oklch(0.185 0 0);
+  --sidebar-foreground: oklch(0.97 0 0);
+  --sidebar-primary: oklch(0.97 0 0);
+  --sidebar-primary-foreground: oklch(0.16 0 0);
+  --sidebar-accent: oklch(0.26 0 0);
+  --sidebar-accent-foreground: oklch(0.97 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.75 0 0);
+  --code-background: oklch(0.115 0 0);
+  --code-foreground: oklch(0.9 0 0);
+  --code-header: oklch(0.17 0 0);
+  --spotlight-bg: color-mix(in oklch, oklch(0.165 0 0) 88%, transparent);
+  --spotlight-border: oklch(1 0 0 / 0.11);
+  --spotlight-shadow:
+    0 28px 70px -14px oklch(0 0 0 / 0.68),
+    0 10px 24px -10px oklch(0 0 0 / 0.45),
+    inset 0 0 0 1px var(--spotlight-border),
+    inset 0 1px 0 0 oklch(1 0 0 / 0.07);
+  --prompt-highlight: oklch(1 0 0 / 0.04);
+  --hljs-comment: #8a8a8a;
+  --hljs-keyword: #f2f2f2;
+  --hljs-string: #b5b5b5;
+  --hljs-number: #d4d4d4;
+  --hljs-title: #f7f7f7;
+  --hljs-attr: #c9c9c9;
+  --hljs-built-in: #e0e0e0;
+  --hljs-meta: #a3a3a3;
+}
