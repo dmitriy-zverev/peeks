@@ -220,8 +220,6 @@ export default function App() {
   tabsRef.current = tabs;
   const activeTabRef = React.useRef(activeTab);
   activeTabRef.current = activeTab;
-  const tabsRef = React.useRef(tabs);
-  tabsRef.current = tabs;
   const switchingSessionRef = React.useRef(false);
   const userPromptRef = React.useRef(userPrompt);
   userPromptRef.current = userPrompt;
