@@ -131,6 +131,7 @@ pub fn run() {
             opencode::list_opencode_sessions,
             opencode::select_chat_session,
             opencode::get_session_cards,
+            opencode::search_session_content,
             opencode::save_temp_image,
             opencode::read_image_data_url,
             opencode::capture_screenshot,

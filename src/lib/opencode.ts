@@ -86,6 +86,12 @@ export interface SessionSummary {
   active: boolean;
 }
 
+export interface SessionContentMatch {
+  session_id: string;
+  snippet: string;
+  hits: number;
+}
+
 export interface ChatCard {
   id: string;
   user_prompt: string;

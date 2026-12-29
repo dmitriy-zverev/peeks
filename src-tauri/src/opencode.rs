@@ -92,6 +92,13 @@ pub struct ChatCard {
     pub created: i64,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct SessionContentMatch {
+    pub session_id: String,
+    pub snippet: String,
+    pub hits: u32,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct ChatStoreFile {
     #[serde(default)]
@@ -2188,6 +2195,151 @@ pub async fn get_session_cards(
         }
     }
     Ok(cards)
+}
+
+fn opencode_storage_path() -> Option<PathBuf> {
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+        if !xdg.trim().is_empty() {
+            let path = PathBuf::from(xdg).join("opencode").join("opencode.db");
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+    let home = std::env::var("HOME").ok()?;
+    let path = PathBuf::from(home)
+        .join(".local")
+        .join("share")
+        .join("opencode")
+        .join("opencode.db");
+    if path.is_file() {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+fn normalize_content_search(text: &str) -> String {
+    text.to_lowercase().replace('ё', "е")
+}
+
+fn make_content_snippet(text: &str, lower: &str, index: usize, length: usize) -> String {
+    let mut start = index.saturating_sub(56);
+    while start > 0 && !lower.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut end = (index + length + 72).min(lower.len());
+    while end < lower.len() && !lower.is_char_boundary(end) {
+        end += 1;
+    }
+    let source = if text.len() == lower.len()
+        && text.is_char_boundary(start)
+        && text.is_char_boundary(end)
+    {
+        &text[start..end]
+    } else {
+        &lower[start..end]
+    };
+    let mut snippet = source.trim().to_string();
+    if start > 0 {
+        snippet = format!("…{snippet}");
+    }
+    if end < lower.len() {
+        snippet = format!("{snippet}…");
+    }
+    snippet
+}
+
+fn search_session_content_blocking(query: &str) -> Result<Vec<SessionContentMatch>, String> {
+    let terms: Vec<String> = normalize_content_search(query)
+        .split_whitespace()
+        .filter(|term| !term.is_empty())
+        .map(str::to_string)
+        .collect();
+    if terms.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(db_path) = opencode_storage_path() else {
+        return Ok(Vec::new());
+    };
+    let sqlite = if Path::new("/usr/bin/sqlite3").is_file() {
+        "/usr/bin/sqlite3"
+    } else {
+        "sqlite3"
+    };
+    let uri = format!("file:{}?mode=ro", db_path.to_string_lossy());
+    let sql = "SELECT session_id || char(9247) || replace(replace(replace(json_extract(data,'$.text'), char(10), ' '), char(13), ' '), char(9), ' ') FROM session_message WHERE type='user' AND json_extract(data,'$.text') IS NOT NULL UNION ALL SELECT session_part.session_id || char(9247) || replace(replace(replace(json_extract(data,'$.text'), char(10), ' '), char(13), ' '), char(9), ' ') FROM session_part WHERE type='text' AND json_extract(data,'$.type')='text'";
+    let mut child = Command::new(sqlite)
+        .args(["-batch", "-noheader", &uri, sql])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err| format!("Не удалось запустить sqlite3: {err}"))?;
+    let Some(stdout) = child.stdout.take() else {
+        return Err("Не удалось прочитать результаты поиска".to_string());
+    };
+    let reader = BufReader::new(stdout);
+    let mut matches: HashMap<String, (u32, String)> = HashMap::new();
+    for line in reader.lines().map_while(Result::ok) {
+        let Some((session_id, text)) = line.split_once('\u{241f}') else {
+            continue;
+        };
+        if session_id.is_empty() || text.is_empty() {
+            continue;
+        }
+        let lower = normalize_content_search(text);
+        let mut first_match: Option<(usize, usize)> = None;
+        let mut all = true;
+        for term in &terms {
+            match lower.find(term.as_str()) {
+                Some(index) => {
+                    if first_match.is_none() {
+                        first_match = Some((index, term.len()));
+                    }
+                }
+                None => {
+                    all = false;
+                    break;
+                }
+            }
+        }
+        if !all {
+            continue;
+        }
+        let entry = matches
+            .entry(session_id.to_string())
+            .or_insert_with(|| (0, String::new()));
+        entry.0 = entry.0.saturating_add(1);
+        if entry.1.is_empty() {
+            if let Some((index, length)) = first_match {
+                entry.1 = make_content_snippet(text, &lower, index, length);
+            }
+        }
+    }
+    let _ = child.wait();
+    let mut results: Vec<SessionContentMatch> = matches
+        .into_iter()
+        .map(|(session_id, (hits, snippet))| SessionContentMatch {
+            session_id,
+            snippet,
+            hits,
+        })
+        .collect();
+    results.sort_by(|a, b| {
+        b.hits
+            .cmp(&a.hits)
+            .then_with(|| a.session_id.cmp(&b.session_id))
+    });
+    results.truncate(200);
+    Ok(results)
+}
+
+#[tauri::command]
+pub async fn search_session_content(query: String) -> Result<Vec<SessionContentMatch>, String> {
+    tauri::async_runtime::spawn_blocking(move || search_session_content_blocking(&query))
+        .await
+        .map_err(|err| format!("Ошибка поиска по сессиям: {err}"))?
 }
 
 #[tauri::command]

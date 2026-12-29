@@ -568,10 +568,13 @@ type OpenCodeEvent =
   обновления, галочка текущей сессии, spinner при переключении, skeleton
   загрузки и ошибка с «Повторить».
 - `SessionSearchMenu.tsx` — иконка лупы между `+` и историей: `Popover` +
-  `Command` с `shouldFilter={false}` и контролируемым запросом; результаты
-  считает `lib/sessionSearch.ts` (fuzzy-поиск по названию и папке сессии с
-  ограниченным расстоянием Дамерау–Левенштейна, ранжирование по score и
-  `updated`); выбор пункта открывает сессию через `select_chat_session`.
+  `Command` с `shouldFilter={false}` и контролируемым запросом; заголовки и
+  папки ищет `lib/sessionSearch.ts` (fuzzy с ограниченным расстоянием
+  Дамерау–Левенштейна), а промпты/ответы — команда `search_session_content`
+  (стриминговый grep по `session_message` и `session_part` из
+  `~/.local/share/opencode/opencode.db` через `sqlite3` read-only, без
+  загрузки всей базы в память; сниппеты и число совпадений). Результаты
+  объединяются, выбор пункта открывает сессию через `select_chat_session`.
 - `PromptInput.tsx` — превью вложений, кнопки камеры/скрепки, textarea с
   автоувеличением (40–140 px), отправка `Enter` / `Shift+Enter`, вставка
   изображений из буфера, история промптов `↑/↓` в пустом поле

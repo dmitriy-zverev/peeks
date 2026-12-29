@@ -362,8 +362,10 @@ conversation** instead of starting a new one on every prompt.
   current for the folder — the next question continues the chosen conversation.
 - **Session search**: the magnifying glass between `+` and history runs a
   client-side fuzzy search over up to 200 recent sessions (title and folder
-  path), tolerating typos and transposed letters; results are ranked by match
-  quality and last update time.
+  path), tolerating typos and transposed letters, and combines it with a
+  grep-like scan of user prompts and assistant answers stored by OpenCode in
+  `opencode.db`. Matching sessions show a snippet from the prompt or answer;
+  results are ranked by match quality and last update time.
 - **Session cards**: `Shift+arrows` navigate past exchanges of the current
   session (`get_session_cards` reads `/api/session/{id}/message` on demand).
 - **Prompt history**: sent prompts are stored per folder (up to 100) and cycled
