@@ -1,0 +1,224 @@
+import * as React from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
+import { Loader2 } from "lucide-react";
+
+import { SettingsDialog } from "@/components/SettingsDialog";
+import type { BinaryStatus } from "@/lib/opencode";
+import {
+  clampFontSize,
+  DEFAULT_FONT_FAMILY,
+  loadSettings,
+  type Settings,
+} from "@/lib/settings";
+
+function describeError(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return String(error);
+  }
+}
+
+function applyAppearance(settings: Settings) {
+  const root = document.documentElement;
+  const media = window.matchMedia("(prefers-color-scheme: dark)");
+  const dark =
+    settings.theme === "dark" ||
+    (settings.theme === "system" && media.matches);
+  root.classList.toggle("dark", dark);
+  root.style.colorScheme = dark ? "dark" : "light";
+  root.style.setProperty(
+    "--app-font-size",
+    `${clampFontSize(settings.fontSize)}px`,
+  );
+  const family =
+    (settings.fontFamily || DEFAULT_FONT_FAMILY).trim() ||
+    DEFAULT_FONT_FAMILY;
+  const safeFamily = family.replace(/["\\]/g, "");
+  root.style.setProperty(
+    "--app-font-family",
+    `"${safeFamily}", "JetBrainsMono Nerd Font", "JetBrainsMono NF", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`,
+  );
+}
+
+export default function SettingsWindow() {
+  const [settings, setSettings] = React.useState<Settings | null>(null);
+  const [currentModel, setCurrentModel] = React.useState<string | null>(null);
+  const [reloadKey, setReloadKey] = React.useState(0);
+  const pendingRef = React.useRef(new Map<number, (error: string | null) => void>());
+  const requestIdRef = React.useRef(0);
+
+  const closeWindow = React.useCallback(() => {
+    void invoke("close_settings_window").catch(() => {});
+  }, []);
+
+  const hydrate = React.useCallback(async () => {
+    const loaded = await loadSettings();
+    setSettings(loaded);
+    applyAppearance(loaded);
+    try {
+      const home = await invoke<string>("get_home_dir");
+      const workspace = await invoke<string>("resolve_workspace", {
+        path: loaded.defaultWorkspace || home,
+      });
+      const model = await invoke<string | null>("get_current_model", {
+        binary: loaded.opencodePath.trim() ? loaded.opencodePath.trim() : null,
+        workspace,
+      });
+      setCurrentModel(model);
+    } catch {
+      setCurrentModel(null);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void hydrate();
+  }, [hydrate]);
+
+  React.useEffect(() => {
+    if (!settings) return;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const handler = () => applyAppearance(settings);
+    handler();
+    if (settings.theme !== "system") return;
+    media.addEventListener("change", handler);
+    return () => media.removeEventListener("change", handler);
+  }, [settings]);
+
+  React.useEffect(() => {
+    let disposed = false;
+    const unlisteners: UnlistenFn[] = [];
+    const add = (promise: Promise<UnlistenFn>) => {
+      promise
+        .then((fn) => {
+          if (disposed) fn();
+          else unlisteners.push(fn);
+        })
+        .catch(() => {});
+    };
+    add(
+      listen<{ id: number; error: string | null }>(
+        "settings-save-result",
+        (event) => {
+          const resolve = pendingRef.current.get(event.payload.id);
+          if (resolve) resolve(event.payload.error);
+        },
+      ),
+    );
+    add(
+      listen("settings-shown", () => {
+        void hydrate().then(() => setReloadKey((key) => key + 1));
+      }),
+    );
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      closeWindow();
+    };
+    window.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      disposed = true;
+      window.removeEventListener("keydown", onKeyDown);
+      unlisteners.forEach((unlisten) => {
+        try {
+          void Promise.resolve(unlisten()).catch(() => {});
+        } catch {
+          // ignore
+        }
+      });
+      pendingRef.current.forEach((resolve) =>
+        resolve("Окно настроек закрыто"),
+      );
+      pendingRef.current.clear();
+    };
+  }, [closeWindow, hydrate]);
+
+  const handleSave = React.useCallback(
+    async (next: Settings): Promise<string | null> => {
+      const id = ++requestIdRef.current;
+      return await new Promise<string | null>((resolve) => {
+        let settled = false;
+        const finish = (error: string | null) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timer);
+          pendingRef.current.delete(id);
+          resolve(error);
+        };
+        const timer = window.setTimeout(
+          () => finish("Snapcode не ответил на сохранение настроек"),
+          8000,
+        );
+        pendingRef.current.set(id, finish);
+        void emitTo("main", "settings-save-request", {
+          id,
+          settings: next,
+        }).catch((err) => finish(describeError(err)));
+      });
+    },
+    [],
+  );
+
+  const checkBinary = React.useCallback(
+    async (path: string): Promise<BinaryStatus | null> => {
+      try {
+        return await invoke<BinaryStatus>("check_opencode", {
+          binary: path.trim() ? path.trim() : null,
+        });
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
+  const pickDirectory = React.useCallback(
+    async (startPath?: string): Promise<string | null> => {
+      try {
+        const selected = await open({
+          directory: true,
+          multiple: false,
+          title: "Выберите рабочую директорию",
+          defaultPath: startPath || undefined,
+        });
+        if (typeof selected !== "string" || !selected) return null;
+        return await invoke<string>("resolve_workspace", { path: selected });
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
+  if (!settings) {
+    return (
+      <div className="spotlight-card grid h-[calc(100vh-24px)] w-[calc(100vw-24px)] place-items-center rounded-2xl">
+        <Loader2 className="size-5 animate-spin text-primary" />
+      </div>
+    );
+  }
+
+  return (
+    <div className="h-screen w-screen overflow-hidden p-3">
+      <SettingsDialog
+        key={reloadKey}
+        open={true}
+        onOpenChange={(open) => {
+          if (!open) closeWindow();
+        }}
+        settings={settings}
+        onSave={handleSave}
+        onCheckBinary={checkBinary}
+        onPickDirectory={pickDirectory}
+        shortcutError={null}
+        currentModel={currentModel}
+      />
+    </div>
+  );
+}

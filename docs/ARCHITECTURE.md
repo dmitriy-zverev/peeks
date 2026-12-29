@@ -28,9 +28,16 @@
                    opencode debug config
 ```
 
-Одно окно `main` (label `main`, ширина 720 px, стартовая высота 126 px),
+Основное окно `main` (label `main`, ширина 720 px, стартовая высота 126 px),
 без декораций, прозрачное, `alwaysOnTop`, `skipTaskbar`. В Dock не
 показывается: в `setup` выставляется `ActivationPolicy::Accessory`.
+
+Настройки открываются отдельным модальным окном `settings` (label
+`settings`, 560×700): без декораций, прозрачное, `alwaysOnTop`, дочернее
+(`parent`) окну `main` — всегда поверх него и центрируется по его центру.
+Основное окно при этом не разворачивается и остаётся компактным. Окно
+создаётся лениво командой `open_settings_window`; после закрытия
+уничтожается, при следующем открытии создаётся заново.
 
 ## Rust-модули
 
@@ -229,9 +236,15 @@
   - `close_menu_space`: при `lift > 0` возвращает окно вниз на `lift` и
     сжимает до `compactHeight`; при `lift == 0` просто сжимает, не меняя
     top-left.
-  - Высоты меню, передаваемые фронтом: `workspace: 430`, `model: 540`,
-    `theme: 220`. При открытом чате/настройках окно уже 600 px, layout меню
-    не вызывается.
+  - Высоты меню, передаваемые фронтом: `workspace: 430`, `model: 540`.
+    При открытом чате окно уже 600 px, layout меню не вызывается.
+  - `open_settings_window` — создаёт (или показывает) дочернее окно
+    `settings` 560×700 с `WebviewUrl::App("index.html")`, `parent(&main)`,
+    `always_on_top`, `transparent`, без декораций, позиционирует по центру
+    `main` с клампом по границам монитора и фокусирует. Если окно уже есть —
+    показывает, фокусирует и шлёт `settings-shown`.
+  - `close_settings_window` — закрывает окно `settings`, возвращает фокус
+    `main` и шлёт ему событие `settings-closed`.
   - Для палитры команд/скиллов (`PromptPalette`) используется тот же механизм:
     `menuHeight = max(520, compactHeight + 360)`; `open_menu_space` вызывается
     до монтирования popover, чтобы избежать мигания позиции. При `flip_up`
@@ -256,6 +269,7 @@
 | `capture_screenshot` | — | путь или `null` |
 | `cleanup_temp_screenshots` | `paths?` | — |
 | `update_tray_shortcuts` | `toggle, screenshot` | — |
+| `open_settings_window` / `close_settings_window` | — | — |
 | `set_window_height` | `height` | — |
 | `open_menu_space` | `compactHeight, menuHeight` | `{ flip_up, lift }` |
 | `close_menu_space` | `compactHeight, lift` | — |
@@ -271,8 +285,12 @@
 | `opencode-event` | `OpenCodeEvent` (см. ниже) |
 | `opencode-stream` | сырая строка NDJSON из stdout (для отладки/совместимости) |
 | `window-shown` | `()` — окно показано; фронт фокусирует textarea |
-| `open-settings` | `()` — из трея; фронт открывает настройки |
+| `open-settings` | `()` — из трея; фронт открывает окно настроек |
+| `settings-closed` | `()` — окно настроек закрыто; `main` возвращает фокус в textarea |
+| `settings-shown` | `()` — окно `settings` показано повторно; перечитывает настройки |
 | `take-screenshot` | `()` — из пункта трея «Скриншот в чат»; фронт запускает `capture_screenshot` |
+| `settings-save-request` | `{ id, settings }` — `settings` → `main`; `main` сохраняет и применяет |
+| `settings-save-result` | `{ id, error }` — `main` → `settings`; результат сохранения |
 
 `OpenCodeEvent` — serde-тег `kind` в snake_case:
 
@@ -319,12 +337,25 @@ type OpenCodeEvent =
   dialog/popover/dropdown/tooltip (`data-slot`), событие отдаётся Radix
   (закрывает слой). Иначе — `hide_main_window`.
 - **Высота окна**:
-  - `chatExpanded = hasResponse || settingsOpen`;
+  - `chatExpanded = hasResponse` (настройки больше не разворачивают основное
+    окно — они живут в отдельном окне `settings`);
   - `targetHeight = chatExpanded ? 600 : compactHeight`, где
     `compactHeight = 126 + (вложения ? 62 : 0) + (textarea выше 40 px)`.
   - анимация вызывает `set_window_height` на каждом кадре;
   - если открыто меню при компактном окне, анимация не запускается — layout
     меню управляется `open_menu_space`/`close_menu_space`.
+- **Окно настроек**: `openSettings` закрывает меню/палитру, подавляет
+  blur-hide на время открытия и вызывает `open_settings_window`. Пункт трея
+  `open-settings` и кнопки в шапке используют этот же путь. Основное окно
+  слушает `settings-save-request`, вызывает `handleSaveSettings` (сохраняет в
+  store, обновляет settings/тему/шрифт, рабочую директорию, хоткеи и трей) и
+  отвечает `settings-save-result` в окно `settings`.
+- **Окно `settings`** (`src/main.tsx` выбирает `SettingsWindow` по label окна
+  или `?settings`): самостоятельно читает настройки из store, применяет тему
+  и шрифт, подтягивает текущую модель, рендерит `SettingsDialog` как карточку
+  без Radix Dialog и отправляет сохранение в `main` через
+  `settings-save-request`. `Esc`, крестик, «Отмена» или успешное сохранение
+  вызывают `close_settings_window`.
 - **Меню**: `handleMenuOpenChange(kind, open)` — единая точка:
   - open: грузит модели (для `model`), при компактном окне вызывает
     `open_menu_space`, сохраняет `flip_up/lift`, затем выставляет `openMenu`;
@@ -435,7 +466,7 @@ interface Settings {
 
 ## Tauri capabilities (`src-tauri/capabilities/default.json`)
 
-Окно `main` получает:
+Окна `main` и `settings` получают:
 
 - `core:default`
 - `dialog:default`
@@ -449,10 +480,10 @@ interface Settings {
 
 ## Тесты и проверка
 
-- `cargo test` — 10 unit-тестов: сборка аргументов, разбор флагов, перевод
+- `cargo test` — 14 unit-тестов: сборка аргументов, разбор флагов, перевод
   NDJSON-событий (`text`, `tool`, unknown), `expand_tilde`, парсинг
-  `opencode debug config` (build-агент, fallback на top-level model) и
-  `opencode models`.
+  `opencode debug config` (build-агент, fallback на top-level model),
+  `opencode models`, парсеры палитры команд/скиллов, `file://` URL и ошибок API.
 - `cargo test real_opencode_smoke -- --ignored` — реальный `opencode run`
   с запросом «Say OK and nothing else» и проверкой текста в событиях.
 - `cargo test real_models_smoke -- --ignored` — реальные `debug config` /

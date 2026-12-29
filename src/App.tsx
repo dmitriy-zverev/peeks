@@ -1,6 +1,6 @@
 import * as React from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -28,7 +28,6 @@ import {
   Wrench,
 } from "lucide-react";
 
-import { SettingsDialog } from "@/components/SettingsDialog";
 import { Markdown, CopyButton } from "@/components/Markdown";
 import { ModelPicker } from "@/components/ModelPicker";
 import { PromptInput } from "@/components/PromptInput";
@@ -114,7 +113,6 @@ export default function App() {
   const [openMenu, setOpenMenu] = React.useState<MenuKind | null>(null);
   const [menuFlipUp, setMenuFlipUp] = React.useState(false);
   const [menuLift, setMenuLift] = React.useState(0);
-  const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [binaryStatus, setBinaryStatus] = React.useState<BinaryStatus | null>(
     null,
   );
@@ -150,8 +148,6 @@ export default function App() {
 
   const settingsRef = React.useRef(settings);
   settingsRef.current = settings;
-  const settingsOpenRef = React.useRef(settingsOpen);
-  settingsOpenRef.current = settingsOpen;
   const workspaceRef = React.useRef(workspace);
   workspaceRef.current = workspace;
 
@@ -441,6 +437,14 @@ export default function App() {
     if (kind) void handleMenuOpenChange(kind, false);
     closePaletteRef.current();
   };
+
+  const openSettings = React.useCallback(() => {
+    closeOpenMenuRef.current();
+    suppressBlur(3000);
+    void invoke("open_settings_window").catch((err) => {
+      showToast(describeError(err));
+    });
+  }, [showToast, suppressBlur]);
 
   async function refreshBinaryStatus(path: string): Promise<BinaryStatus | null> {
     try {
@@ -885,7 +889,7 @@ export default function App() {
     add(
       listen("window-shown", () => {
         window.requestAnimationFrame(() => {
-          if (!settingsOpenRef.current) textareaRef.current?.focus();
+          textareaRef.current?.focus();
         });
       }),
     );
@@ -897,9 +901,16 @@ export default function App() {
     );
 
     add(
+      listen("settings-closed", () => {
+        window.requestAnimationFrame(() => {
+          textareaRef.current?.focus();
+        });
+      }),
+    );
+
+    add(
       listen("open-settings", () => {
-        closeOpenMenuRef.current();
-        setSettingsOpen(true);
+        openSettings();
       }),
     );
 
@@ -944,7 +955,7 @@ export default function App() {
         }
       });
     };
-  }, [addAttachment, handleOpencodeEvent]);
+  }, [addAttachment, handleOpencodeEvent, openSettings]);
 
   React.useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -971,11 +982,11 @@ export default function App() {
     error !== null ||
     cancelled ||
     running;
-  // Chat responses and the settings dialog expand the window to 600px. Menus
-  // use their own anchored layout (open_menu_space/close_menu_space) so the
-  // card never moves when a dropdown is opened.
+  // Chat responses expand the window to 600px. Menus use their own anchored
+  // layout (open_menu_space/close_menu_space) so the card never moves when a
+  // dropdown is opened. Settings live in a separate modal window.
   const anyMenuOpen = openMenu !== null;
-  const chatExpanded = hasResponse || settingsOpen;
+  const chatExpanded = hasResponse;
   const cardFillsWindow = chatExpanded;
 
   const compactHeight =
@@ -1153,7 +1164,7 @@ export default function App() {
     const prompt = input.trim();
     if (!prompt || running || !workspace) return;
     if (binaryStatus && !binaryStatus.ok) {
-      setSettingsOpen(true);
+      openSettings();
       return;
     }
     closePromptPalette();
@@ -1246,6 +1257,7 @@ export default function App() {
     settings.opencodePath,
     scrollResponseToTop,
     closePromptPalette,
+    openSettings,
     paletteData.commands,
     paletteData.skills,
   ]);
@@ -1337,6 +1349,37 @@ export default function App() {
     },
     [registerShortcuts],
   );
+
+  React.useEffect(() => {
+    let disposed = false;
+    let unlisten: UnlistenFn | null = null;
+    listen<{ id: number; settings: Settings }>(
+      "settings-save-request",
+      (event) => {
+        const { id, settings: next } = event.payload;
+        void handleSaveSettings(next)
+          .then((error) =>
+            emitTo("settings", "settings-save-result", { id, error }),
+          )
+          .catch((err) =>
+            emitTo("settings", "settings-save-result", {
+              id,
+              error: describeError(err),
+            }),
+          )
+          .catch(() => {});
+      },
+    )
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, [handleSaveSettings]);
 
   // ---------------------------------------------------------------------------
   // Render
@@ -1484,7 +1527,7 @@ export default function App() {
                     variant="ghost"
                     size="xs"
                     className="h-6 gap-1 rounded-md px-1.5 fs-ui-sm text-destructive hover:bg-destructive/10 hover:text-destructive"
-                    onClick={() => setSettingsOpen(true)}
+                    onClick={openSettings}
                   >
                     <AlertTriangle className="size-3.5" />
                     opencode не найден
@@ -1506,7 +1549,7 @@ export default function App() {
                     size="icon-sm"
                     className="size-6 rounded-md text-amber-600 hover:bg-amber-500/10 hover:text-amber-600 dark:text-amber-400"
                     aria-label="Ошибка горячих клавиш"
-                    onClick={() => setSettingsOpen(true)}
+                    onClick={openSettings}
                   >
                     <AlertTriangle className="size-3.5" />
                   </Button>
@@ -1564,7 +1607,7 @@ export default function App() {
                   size="icon-sm"
                   className="size-6 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                   aria-label="Настройки"
-                  onClick={() => setSettingsOpen(true)}
+                  onClick={openSettings}
                 >
                   <SettingsIcon className="size-3.5" />
                 </Button>
@@ -1754,21 +1797,6 @@ export default function App() {
         )}
       </div>
 
-      <SettingsDialog
-        open={settingsOpen}
-        onOpenChange={(open) => {
-          setSettingsOpen(open);
-          if (!open) {
-            window.setTimeout(() => textareaRef.current?.focus(), 40);
-          }
-        }}
-        settings={settings}
-        onSave={handleSaveSettings}
-        onCheckBinary={refreshBinaryStatus}
-        onPickDirectory={pickDirectory}
-        shortcutError={shortcutError}
-        currentModel={currentModel}
-      />
     </div>
   );
 }

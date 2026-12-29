@@ -9,16 +9,9 @@ import {
   Moon,
   Plus,
   Sun,
+  X,
 } from "lucide-react";
 
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
@@ -141,21 +134,27 @@ export function SettingsDialog({
   const visibleError = saveError ?? shortcutError;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        className="flex max-h-[564px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[540px]"
-        showCloseButton={false}
-        onOpenAutoFocus={(event) => event.preventDefault()}
-      >
-        <DialogHeader className="shrink-0 border-b border-border/60 px-5 py-4">
-          <DialogTitle className="fs-ui-lg font-semibold">
-            Настройки Snapcode
-          </DialogTitle>
-          <DialogDescription className="fs-ui text-muted-foreground">
+    <div className="spotlight-card flex h-full w-full flex-col overflow-hidden rounded-2xl">
+      <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border/60 px-5 py-4">
+        <div className="flex flex-col gap-1.5">
+          <h2 className="fs-ui-lg font-semibold">Настройки Snapcode</h2>
+          <p className="fs-ui text-muted-foreground">
             Рабочая директория, модель, хоткеи и внешний вид. Настройки
             сохраняются на диск.
-          </DialogDescription>
-        </DialogHeader>
+          </p>
+        </div>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="-mr-1 -mt-1 size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+          aria-label="Закрыть настройки"
+          onClick={() => onOpenChange(false)}
+          disabled={saving}
+        >
+          <X className="size-4" />
+        </Button>
+      </div>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
           <section className="space-y-1.5">
@@ -475,28 +474,27 @@ export function SettingsDialog({
           )}
         </div>
 
-        <DialogFooter className="mx-0 mb-0 shrink-0 rounded-none border-t border-border/60 bg-muted/35 px-5 py-3">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => onOpenChange(false)}
-            disabled={saving}
-          >
-            Отмена
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            onClick={handleSave}
-            disabled={saving}
-            className="gap-1.5"
-          >
-            {saving && <Loader2 className="size-3.5 animate-spin" />}
-            Сохранить
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border/60 bg-muted/35 px-5 py-3">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => onOpenChange(false)}
+          disabled={saving}
+        >
+          Отмена
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          onClick={handleSave}
+          disabled={saving}
+          className="gap-1.5"
+        >
+          {saving && <Loader2 className="size-3.5 animate-spin" />}
+          Сохранить
+        </Button>
+      </div>
+    </div>
   );
 }
