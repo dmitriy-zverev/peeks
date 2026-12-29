@@ -33,11 +33,24 @@
 показывается: в `setup` выставляется `ActivationPolicy::Accessory`.
 
 Настройки открываются отдельным модальным окном `settings` (label
-`settings`, 560×700): без декораций, прозрачное, `alwaysOnTop`, дочернее
-(`parent`) окну `main` — всегда поверх него и центрируется по его центру.
-Основное окно при этом не разворачивается и остаётся компактным. Окно
-создаётся лениво командой `open_settings_window`; после закрытия
-уничтожается, при следующем открытии создаётся заново.
+`settings`, 560×700): без декораций, прозрачное, `alwaysOnTop`,
+`visibleOnAllWorkspaces`, не дочернее окну `main` (чтобы AppKit не показал
+его до применения full-screen-свойств), центрируется по центру `main` и
+поднимается поверх него. Основное окно при этом не разворачивается и
+остаётся компактным. Окно создаётся лениво командой `open_settings_window`;
+после закрытия уничтожается, при следующем открытии создаётся заново.
+
+Оба окна на macOS — плавающие overlay-окна на всех Spaces, включая
+полноэкранные Space других приложений: `NSWindow` получает
+`collectionBehavior = CanJoinAllSpaces | FullScreenAuxiliary | Stationary`,
+уровень `NSFloatingWindowLevel`, `hidesOnDeactivate = false`; показ идёт
+через `makeKeyAndOrderFront` + `orderFrontRegardless`, затем
+`NSApp.activate()` и `NSRunningApplication.currentApplication()
+.activateWithOptions(ActivateAllWindows | ActivateIgnoringOtherApps)` с
+короткими повторами (на macOS 14+ активация может откладываться).
+`ActivationPolicy::Accessory` выставляется на `App` до `app.run()`, чтобы
+AppKit создавал основное окно уже в режиме accessory — иначе окно,
+созданное как regular, не присоединяется к чужим полноэкранным Space.
 
 ## Rust-модули
 
@@ -45,12 +58,15 @@
 
 - Регистрирует плагины: `global-shortcut`, `shell`, `dialog`, `store`,
   `notification`.
+- После `builder.build()` и до `app.run()` выставляет
+  `ActivationPolicy::Accessory` (до создания окон AppKit).
 - В `setup`:
-  - включает `ActivationPolicy::Accessory`;
   - собирает PATH из login-shell `/bin/zsh -l -c 'printf %s "$PATH"'` +
     унаследованный `PATH` (чтобы GUI-приложение находило Homebrew/пользовательский
     `opencode`) и сохраняет его в `TaskState`;
-  - создаёт трей.
+  - создаёт трей;
+  - применяет overlay-свойства macOS к главному окну
+    (`configure_main_overlay`).
 - Регистрирует команды `invoke_handler`.
 - В `RunEvent::Exit` останавливает активную задачу и удаляет все
   `/tmp/opencode_shot_*`.
@@ -238,13 +254,19 @@
     top-left.
   - Высоты меню, передаваемые фронтом: `workspace: 430`, `model: 540`.
     При открытом чате окно уже 600 px, layout меню не вызывается.
-  - `open_settings_window` — создаёт (или показывает) дочернее окно
-    `settings` 560×700 с `WebviewUrl::App("index.html")`, `parent(&main)`,
-    `always_on_top`, `transparent`, без декораций, позиционирует по центру
-    `main` с клампом по границам монитора и фокусирует. Если окно уже есть —
-    показывает, фокусирует и шлёт `settings-shown`.
+  - `open_settings_window` — создаёт (или показывает) окно `settings`
+    560×700 с `WebviewUrl::App("index.html")`, `always_on_top`,
+    `visible_on_all_workspaces`, `transparent`, без декораций, `visible(false)`
+    + `focused(false)` (свойства overlay применяются до первого показа),
+    позиционирует по центру `main` с клампом по границам монитора, затем
+    поднимает поверх с ретраями активации. Если окно уже есть — показывает,
+    фокусирует и шлёт `settings-shown`.
   - `close_settings_window` — закрывает окно `settings`, возвращает фокус
     `main` и шлёт ему событие `settings-closed`.
+  - `configure_overlay_ns_window` / `apply_overlay_properties` /
+    `show_overlay_ns_window` / `schedule_activation_retries` — macOS-часть
+    overlay: collection behavior, floating level, показ и повторная активация
+    `main`/`settings` на главном потоке.
   - Для палитры команд/скиллов (`PromptPalette`) используется тот же механизм:
     `menuHeight = max(520, compactHeight + 360)`; `open_menu_space` вызывается
     до монтирования popover, чтобы избежать мигания позиции. При `flip_up`
@@ -493,4 +515,5 @@ interface Settings {
   выравнивание, направление меню) проверялись в Playwright с мок-реализацией
   Tauri IPC, а критичные сценарии (реальный ответ `opencode`, остановка,
   фоновая работа при скрытом окне, неизменность позиции окна при открытии
-  меню) — на реальном Tauri-приложении.
+  меню, показ Snapcode и окна настроек поверх полноэкранного приложения на
+  том же Space с фокусом в textarea) — на реальном Tauri-приложении.

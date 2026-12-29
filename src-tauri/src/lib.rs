@@ -35,12 +35,10 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
-            #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-
             let path_env = login_path_env();
             app.manage(TaskState::new(path_env));
             tray::setup_tray(app)?;
+            window::configure_main_overlay(app.handle());
 
             Ok(())
         })
@@ -69,9 +67,15 @@ pub fn run() {
             window::toggle_main_window,
         ]);
 
-    let app = builder
+    let mut app = builder
         .build(tauri::generate_context!())
         .expect("error while building Snapcode");
+
+    // The accessory policy must be in effect before AppKit creates the main
+    // window; switching it after window creation prevents that window from
+    // joining other applications' full-screen Spaces.
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {

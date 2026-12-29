@@ -16,6 +16,140 @@ const SETTINGS_HEIGHT: f64 = 700.0;
 
 static STARTED: AtomicBool = AtomicBool::new(false);
 
+/// Make a window behave like a Spotlight-style overlay on macOS: visible on
+/// every Space (including other apps' full-screen Spaces), stays fixed while
+/// switching Spaces, floats above normal/full-screen windows, and can become
+/// key/front even when Snapcode was not the active application.
+#[cfg(target_os = "macos")]
+unsafe fn apply_overlay_properties(ptr: *mut std::ffi::c_void) {
+    use objc2_app_kit::{NSFloatingWindowLevel, NSWindow, NSWindowCollectionBehavior};
+
+    if ptr.is_null() {
+        return;
+    }
+    let ns_window: &NSWindow = &*(ptr as *mut NSWindow);
+    ns_window.setLevel(NSFloatingWindowLevel);
+    ns_window.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary
+            | NSWindowCollectionBehavior::Stationary,
+    );
+    ns_window.setHidesOnDeactivate(false);
+}
+
+#[cfg(target_os = "macos")]
+fn activate_overlay_app() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSApplicationActivationOptions, NSRunningApplication};
+
+    if let Some(mtm) = MainThreadMarker::new() {
+        let app = NSApplication::sharedApplication(mtm);
+        app.activate();
+        #[allow(deprecated)]
+        let options = NSApplicationActivationOptions::ActivateAllWindows
+            | NSApplicationActivationOptions::ActivateIgnoringOtherApps;
+        NSRunningApplication::currentApplication().activateWithOptions(options);
+    }
+}
+
+/// Must be called on the main thread.
+#[cfg(target_os = "macos")]
+unsafe fn show_overlay_ns_window(ptr: *mut std::ffi::c_void) {
+    if ptr.is_null() {
+        return;
+    }
+    let ns_window: &objc2_app_kit::NSWindow = &*(ptr as *mut objc2_app_kit::NSWindow);
+    apply_overlay_properties(ptr);
+    ns_window.makeKeyAndOrderFront(None);
+    ns_window.orderFrontRegardless();
+    activate_overlay_app();
+}
+
+/// On macOS 14+ activation can be deferred/retried; keep nudging the app to
+/// the front for a short moment after showing so a global-hotkey invocation
+/// reliably takes keyboard focus over a full-screen application.
+fn schedule_activation_retries(app: &AppHandle, label: &'static str) {
+    #[cfg(target_os = "macos")]
+    {
+        let handle = app.clone();
+        std::thread::spawn(move || {
+            for delay in [90u64, 190, 320] {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+                let handle_for_main = handle.clone();
+                let _ = handle.run_on_main_thread(move || {
+                    let Some(window) = handle_for_main.get_webview_window(label) else {
+                        return;
+                    };
+                    if !window.is_visible().unwrap_or(false) {
+                        return;
+                    }
+                    if let Some(settings) = handle_for_main.get_webview_window("settings") {
+                        let settings_open = settings.is_visible().unwrap_or(false);
+                        if label == "main" && settings_open {
+                            activate_overlay_app();
+                            return;
+                        }
+                    }
+                    if let Ok(ptr) = window.ns_window() {
+                        unsafe {
+                            let ns_window = &*(ptr as *mut objc2_app_kit::NSWindow);
+                            ns_window.makeKeyAndOrderFront(None);
+                        }
+                    }
+                    activate_overlay_app();
+                });
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, label);
+    }
+}
+
+/// Must be called on the main thread.
+fn bring_to_front(window: &WebviewWindow, activate: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(ptr) = window.ns_window() {
+            unsafe {
+                if activate {
+                    show_overlay_ns_window(ptr);
+                } else {
+                    apply_overlay_properties(ptr);
+                }
+            }
+            return;
+        }
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
+    let _ = activate;
+}
+
+/// Apply overlay collection behavior on the main window right after creation
+/// so it is allowed to join full-screen Spaces before it is first ordered in.
+pub fn configure_main_overlay(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let window_for_main = window.clone();
+    let _ = app.run_on_main_thread(move || {
+        #[cfg(target_os = "macos")]
+        {
+            if let Ok(ptr) = window_for_main.ns_window() {
+                unsafe {
+                    apply_overlay_properties(ptr);
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = &window_for_main;
+        }
+    });
+}
+
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct MenuPlacement {
     pub flip_up: bool,
@@ -162,8 +296,11 @@ pub fn show(app: &AppHandle) {
         return;
     };
     position_window(&window, None);
-    let _ = window.show();
-    let _ = window.set_focus();
+    let window_for_main = window.clone();
+    let _ = app.run_on_main_thread(move || {
+        bring_to_front(&window_for_main, true);
+    });
+    schedule_activation_retries(app, "main");
     let _ = app.emit("window-shown", ());
 }
 
@@ -244,14 +381,16 @@ fn position_settings_window(app: &AppHandle, window: &WebviewWindow) {
 #[tauri::command]
 pub fn open_settings_window(app: AppHandle) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(SETTINGS_WINDOW_LABEL) {
-        let _ = window.show();
-        let _ = window.set_focus();
+        let window_for_main = window.clone();
+        let _ = app.run_on_main_thread(move || {
+            bring_to_front(&window_for_main, true);
+        });
+        schedule_activation_retries(&app, SETTINGS_WINDOW_LABEL);
         let _ = app.emit_to(SETTINGS_WINDOW_LABEL, "settings-shown", ());
         return Ok(());
     }
 
-    let main = app.get_webview_window("main");
-    let mut builder = WebviewWindowBuilder::new(
+    let builder = WebviewWindowBuilder::new(
         &app,
         SETTINGS_WINDOW_LABEL,
         WebviewUrl::App("index.html".into()),
@@ -265,22 +404,20 @@ pub fn open_settings_window(app: AppHandle) -> Result<(), String> {
     .transparent(true)
     .shadow(false)
     .always_on_top(true)
+    .visible_on_all_workspaces(true)
     .skip_taskbar(true)
     .visible(false)
-    .focused(true);
-
-    if let Some(main) = &main {
-        builder = builder
-            .parent(main)
-            .map_err(|err| format!("Не удалось открыть окно настроек: {err}"))?;
-    }
+    .focused(false);
 
     let window = builder
         .build()
         .map_err(|err| format!("Не удалось открыть окно настроек: {err}"))?;
     position_settings_window(&app, &window);
-    let _ = window.show();
-    let _ = window.set_focus();
+    let window_for_main = window.clone();
+    let _ = app.run_on_main_thread(move || {
+        bring_to_front(&window_for_main, true);
+    });
+    schedule_activation_retries(&app, SETTINGS_WINDOW_LABEL);
     Ok(())
 }
 

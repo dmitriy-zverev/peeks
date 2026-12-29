@@ -3107,6 +3107,8 @@ dependencies = [
  "base64 0.22.1",
  "futures-util",
  "libc",
+ "objc2",
+ "objc2-app-kit",
  "reqwest",
  "serde",
  "serde_json",
