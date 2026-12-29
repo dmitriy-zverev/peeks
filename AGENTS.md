@@ -1,3 +1,8 @@
+## GitHub-facing text: English only
+
+- Everything published on GitHub is written in English: `README.md`, release titles and release notes, GitHub Issues and PR titles/descriptions/comments, commit messages, and public docs under `docs/`.
+- App UI copy stays bilingual through `src/lib/i18n.tsx` (ru/en); this rule applies to GitHub-facing text, not the in-app interface.
+
 ## Agent skills
 
 ### Issue tracker
