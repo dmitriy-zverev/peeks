@@ -325,6 +325,8 @@ opencode service start     # start the service manually
   an empty pane; the first token replaces them with response text.
 - The last prompt (as a right-aligned bubble) and the last OpenCode response are
   shown; long responses scroll, and a new prompt resets the scroll to the top.
+  A long prompt is clamped to two lines and expands fully on click (click again
+  or press Enter to collapse).
 - The response renders as Markdown: lists, tables, syntax-highlighted code
   blocks with a copy button, and "Copy response" below the answer.
 - **History icon** next to `+`: a list of past OpenCode chats for the current

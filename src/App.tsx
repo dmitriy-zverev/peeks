@@ -188,6 +188,9 @@ export default function App() {
   const [viewedCardIndex, setViewedCardIndex] = React.useState<number | null>(
     null,
   );
+  const [promptExpanded, setPromptExpanded] = React.useState(false);
+  const [promptClamped, setPromptClamped] = React.useState(false);
+  const promptTextRef = React.useRef<HTMLSpanElement | null>(null);
 
   const inputRef = React.useRef(input);
   inputRef.current = input;
@@ -1465,6 +1468,28 @@ export default function App() {
     displayError !== null ||
     displayCancelled ||
     displayRunning;
+  React.useEffect(() => {
+    setPromptExpanded(false);
+  }, [displayUserPrompt, viewedCardIndex]);
+
+  React.useLayoutEffect(() => {
+    if (promptExpanded) return;
+    const el = promptTextRef.current;
+    if (!el) {
+      setPromptClamped(false);
+      return;
+    }
+    setPromptClamped(el.scrollHeight > el.clientHeight + 1);
+  }, [
+    displayUserPrompt,
+    viewedCardIndex,
+    promptExpanded,
+    settings.fontSize,
+    settings.fontFamily,
+  ]);
+
+  const promptInteractive = promptClamped || promptExpanded;
+
   const liveCardExists = userPrompt.length > 0;
   const cardTotal =
     (historyCards?.length ?? 0) + (liveCardExists ? 1 : 0);
@@ -2549,8 +2574,45 @@ export default function App() {
             distinguishable without labels. */}
         {hasResponse && displayUserPrompt.length > 0 && (
           <div className="mt-1.5 flex shrink-0 justify-end px-2.5">
-            <div className="flex max-w-[88%] flex-col items-start gap-1 rounded-2xl rounded-br-md border border-border/60 bg-muted/60 px-2.5 py-1.5">
-              <span className="line-clamp-2 min-w-0 break-words fs-ui leading-[1.45] text-foreground">
+            <div
+              role={promptInteractive ? "button" : undefined}
+              tabIndex={promptInteractive ? 0 : undefined}
+              aria-expanded={promptInteractive ? promptExpanded : undefined}
+              title={
+                promptInteractive
+                  ? promptExpanded
+                    ? t("app.collapsePrompt")
+                    : t("app.expandPrompt")
+                  : undefined
+              }
+              onClick={() => {
+                if (!promptInteractive) return;
+                const selection = window.getSelection?.()?.toString();
+                if (selection && selection.length > 0) return;
+                setPromptExpanded((value) => !value);
+              }}
+              onKeyDown={(event) => {
+                if (!promptInteractive) return;
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault();
+                  setPromptExpanded((value) => !value);
+                }
+              }}
+              className={cn(
+                "flex max-w-[88%] flex-col items-start gap-1 rounded-2xl rounded-br-md border border-border/60 bg-muted/60 px-2.5 py-1.5",
+                promptInteractive &&
+                  "cursor-pointer transition-colors hover:border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                promptExpanded && "max-h-[280px] overflow-y-auto",
+              )}
+            >
+              <span
+                ref={promptTextRef}
+                className={cn(
+                  "min-w-0 break-words fs-ui leading-[1.45] text-foreground",
+                  promptExpanded ? "whitespace-pre-wrap" : "line-clamp-2",
+                  promptExpanded && "select-text",
+                )}
+              >
                 {displayUserPrompt}
               </span>
               {displayAttachments > 0 && (
