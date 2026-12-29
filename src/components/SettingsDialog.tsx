@@ -1,6 +1,7 @@
 import * as React from "react";
 import {
   AlertCircle,
+  BookOpen,
   CheckCircle2,
   FolderOpen,
   Loader2,
@@ -34,6 +35,7 @@ interface SettingsDialogProps {
   onSave: (next: Settings) => Promise<string | null>;
   onCheckBinary: (path: string) => Promise<BinaryStatus | null>;
   onPickDirectory: (startPath?: string) => Promise<string | null>;
+  onOpenGuide: () => void;
   shortcutError: string | null;
   currentModel?: string | null;
 }
@@ -51,6 +53,7 @@ export function SettingsDialog({
   onSave,
   onCheckBinary,
   onPickDirectory,
+  onOpenGuide,
   shortcutError,
   currentModel,
 }: SettingsDialogProps) {
@@ -294,6 +297,16 @@ export function SettingsDialog({
               GUI-приложения не читают <code>.zshrc</code>, поэтому Snapcode
               подгружает PATH через login-shell. Можно указать путь вручную.
             </p>
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="h-6 gap-1.5 px-1.5 fs-ui-sm text-muted-foreground hover:text-foreground"
+              onClick={onOpenGuide}
+            >
+              <BookOpen className="size-3.5" />
+              Как настроить OpenCode
+            </Button>
           </section>
 
           <Separator />

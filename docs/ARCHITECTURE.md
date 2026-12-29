@@ -208,6 +208,10 @@ AppKit создавал основное окно уже в режиме accesso
   парсит строки `provider/model` (первый `/` — разделитель провайдера),
   дедуплицирует и кэширует результат в `TaskState::models_cache`.
 - `parse_current_model` и `parse_models_output` покрыты unit-тестами.
+- `check_opencode_auth(binary?)` запускает `opencode auth list --format json`
+  и возвращает `true`, если хотя бы у одного провайдера есть `connections`;
+  используется гайдом первого запуска (`parse_auth_has_credentials`, есть
+  unit-тест).
 
 #### Скриншоты и вложения
 
@@ -309,6 +313,7 @@ AppKit создавал основное окно уже в режиме accesso
 | Команда | Аргументы | Результат |
 | --- | --- | --- |
 | `check_opencode` | `binary?: string` | `{ ok, path, message }` |
+| `check_opencode_auth` | `binary?: string` | `boolean` (есть ли подключения провайдеров) |
 | `get_current_model` | `binary?, workspace?` | `string \| null` |
 | `list_opencode_models` | `binary?, workspace?` | `ModelOption[]` |
 | `get_opencode_palette` | `binary?, workspace?` | `{ commands: CommandOption[], skills: SkillOption[] }` |
@@ -341,6 +346,7 @@ AppKit создавал основное окно уже в режиме accesso
 | `opencode-stream` | сырая строка NDJSON из stdout (для отладки/совместимости) |
 | `window-shown` | `()` — окно показано; фронт фокусирует textarea |
 | `open-settings` | `()` — из трея; фронт открывает окно настроек |
+| `open-setup-guide` | `()` — из окна настроек; `main` открывает гайд настройки OpenCode |
 | `settings-closed` | `()` — окно настроек закрыто; `main` возвращает фокус в textarea |
 | `settings-shown` | `()` — окно `settings` показано повторно; перечитывает настройки |
 | `take-screenshot` | `()` — из пункта трея «Скриншот в чат»; фронт запускает `capture_screenshot` |
@@ -432,8 +438,17 @@ type OpenCodeEvent =
     `open_menu_space`, сохраняет `flip_up/lift`, затем выставляет `openMenu`;
   - close: сбрасывает `openMenu`, `menuLift=0`, вызывает `close_menu_space`;
   - `closeOpenMenuRef` используется из blur/`open-settings`/Escape-путей.
-- **Модели**: эффект на `hydrated / workspace / opencodePath / binaryStatus`
-  вызывает только `get_current_model`. Список `list_opencode_models`
+- **Гайд первого запуска**: `checkSetup` проверяет бинарник
+  (`check_opencode`), текущую модель (`get_current_model`) и при её отсутствии
+  авторизацию (`check_opencode_auth`). Если бинарник не найден или нет ни
+  авторизации, ни модели — открывается `SetupGuide` (окно разворачивается до
+  600 px, чат и поле ввода скрываются) с шагами установки, `opencode auth
+  login` и кнопкой «Проверить снова». Повторно гайд открывается из меню папки
+  («Как настроить OpenCode») или из окна настроек (событие
+  `open-setup-guide`). «Продолжить без настройки» закрывает гайд до
+  следующего запуска (`setupDismissedRef`).
+- **Модели**: эффект на `hydrated / workspace / opencodePath` вызывает
+  `checkSetup` (он же обновляет `get_current_model`). Список `list_opencode_models`
   загружается лениво при открытии меню модели и кешируется по
   `binary|workspace` (`modelsKeyRef`); ошибки показываются в поповере с
   кнопкой «Повторить». Это убирает лишний `opencode`-подпроцесс на старте и
@@ -502,12 +517,16 @@ type OpenCodeEvent =
   plain-text fallback (`whitespace-pre-wrap`).
 - `CopyButton.tsx` — вынесенная кнопка копирования (используется и в `App`,
   и в `Markdown`), чтобы `App` не тянул markdown-стек ради кнопки.
+- `SetupGuide.tsx` — пошаговый гайд настройки OpenCode (установка CLI,
+  `opencode auth login`, статусы бинарника/авторизации/модели, кнопки
+  «Проверить снова», «Настройки», «Продолжить без настройки»).
 - `SettingsDialog.tsx` — форма с локальным черновиком; при открытии
   синхронизирует `settings` и проверяет бинарник. Поля: директория, модель,
-  флаги, путь к бинарнику (+ «Проверить»), хоткеи, тема, размер шрифта
-  (`−`/`+`/число, 11–20) и семейство шрифта. Сохранение нормализует значения
-  и возвращает ошибку, если не удалось зарегистрировать хоткеи (диалог
-  остаётся открытым).
+  флаги, путь к бинарнику (+ «Проверить»), кнопка «Как настроить OpenCode»
+  (закрывает настройки и открывает гайд в основном окне), хоткеи, тема, размер
+  шрифта (`−`/`+`/число, 11–20) и семейство шрифта; внизу — версия приложения.
+  Сохранение нормализует значения и возвращает ошибку, если не удалось
+  зарегистрировать хоткеи (диалог остаётся открытым).
 - `ui/*` — сгенерированные компоненты shadcn/ui (Radix): Button, Input,
   Textarea, Dialog, Popover, Command, DropdownMenu, Tooltip, Badge,
   ScrollArea, Separator, InputGroup.
@@ -533,7 +552,7 @@ type OpenCodeEvent =
   для заголовков/инлайн-кода, `calc(base - 2px)` — для таблиц и блоков кода.
 - Темы: `.dark` на `<html>` (system/dark/light); фон карточки —
   `.spotlight-card` (`color-mix` + `backdrop-filter`, рамка и тени).
-- Подсветка кода — собственные правила `.hljs-*` (One Light / One Dark),
+- Подсветка кода — собственные правила `.hljs-*` в оттенках серого,
   без импорта внешней темы.
 
 ### Настройки (`src/lib/settings.ts`)
@@ -541,6 +560,7 @@ type OpenCodeEvent =
 ```ts
 interface Settings {
   defaultWorkspace: string;      // "" → домашняя директория
+  lastWorkspace: string;         // последняя рабочая папка (восстанавливается при запуске)
   model: string;                 // "" → «Как в OpenCode», иначе --model
   extraArgs: string;             // дополнительные флаги CLI
   hotkeyToggle: string;          // "CommandOrControl+Shift+Space"
@@ -588,11 +608,12 @@ interface Settings {
 
 ## Тесты и проверка
 
-- `cargo test` — 16 unit-тестов: сборка аргументов (включая `--session`),
+- `cargo test` — 17 unit-тестов: сборка аргументов (включая `--session`),
   разбор флагов, перевод NDJSON-событий (`text`, `tool`, unknown),
   `expand_tilde`, парсинг `opencode debug config` (build-агент, fallback на
   top-level model), `opencode models`, парсеры палитры команд/скиллов,
-  `file://` URL, ошибки API и сохранение/загрузку/очистку `chat-state.json`.
+  `file://` URL, ошибки API, сохранение/загрузку/очистку `chat-state.json` и
+  разбор `opencode auth list --format json`.
 - `cargo test real_opencode_smoke -- --ignored` — реальный `opencode run`
   с запросом «Say OK and nothing else» и проверкой текста в событиях.
 - `cargo test real_models_smoke -- --ignored` — реальные `debug config` /

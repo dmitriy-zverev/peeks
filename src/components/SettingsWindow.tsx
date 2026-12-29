@@ -56,6 +56,11 @@ export default function SettingsWindow() {
     void invoke("close_settings_window").catch(() => {});
   }, []);
 
+  const openGuide = React.useCallback(() => {
+    void emitTo("main", "open-setup-guide", {}).catch(() => {});
+    closeWindow();
+  }, [closeWindow]);
+
   const hydrate = React.useCallback(async () => {
     const loaded = await loadSettings();
     setSettings(loaded);
@@ -216,6 +221,7 @@ export default function SettingsWindow() {
         onSave={handleSave}
         onCheckBinary={checkBinary}
         onPickDirectory={pickDirectory}
+        onOpenGuide={openGuide}
         shortcutError={null}
         currentModel={currentModel}
       />

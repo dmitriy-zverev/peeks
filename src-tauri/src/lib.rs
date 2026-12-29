@@ -48,6 +48,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             opencode::check_opencode,
+            opencode::check_opencode_auth,
             opencode::get_current_model,
             opencode::list_opencode_models,
             opencode_api::get_opencode_palette,

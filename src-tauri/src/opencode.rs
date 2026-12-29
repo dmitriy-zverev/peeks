@@ -707,6 +707,52 @@ pub fn check_opencode(state: State<'_, TaskState>, binary: Option<String>) -> Bi
     }
 }
 
+/// True when `opencode auth list --format json` reports at least one stored
+/// connection (provider credential). Used by the first-run setup guide.
+pub fn parse_auth_has_credentials(value: &Value) -> bool {
+    value
+        .as_array()
+        .map(|providers| {
+            providers.iter().any(|provider| {
+                provider
+                    .get("connections")
+                    .and_then(Value::as_array)
+                    .map(|connections| !connections.is_empty())
+                    .unwrap_or(false)
+            })
+        })
+        .unwrap_or(false)
+}
+
+pub fn has_auth_blocking(binary_path: &str, path_env: &str) -> Result<bool, String> {
+    let output = Command::new(binary_path)
+        .args(["auth", "list", "--format", "json"])
+        .env("PATH", path_env)
+        .output()
+        .map_err(|err| format!("Не удалось запустить opencode: {err}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            "Не удалось проверить авторизацию OpenCode".to_string()
+        } else {
+            stderr
+        });
+    }
+    let value: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|err| format!("Некорректный ответ opencode auth list: {err}"))?;
+    Ok(parse_auth_has_credentials(&value))
+}
+
+#[tauri::command]
+pub fn check_opencode_auth(
+    state: State<'_, TaskState>,
+    binary: Option<String>,
+) -> Result<bool, String> {
+    let path_env = state.path_env();
+    let binary_path = resolve_binary(binary.as_deref().unwrap_or(""), &path_env)?;
+    has_auth_blocking(&binary_path, &path_env)
+}
+
 #[tauri::command]
 pub fn get_current_model(
     state: State<'_, TaskState>,
@@ -1936,6 +1982,21 @@ mod tests {
     use serde_json::json;
 
     #[test]
+fn parses_auth_list_credentials() {
+    let empty = serde_json::json!([]);
+    assert!(!parse_auth_has_credentials(&empty));
+    let without = serde_json::json!([
+        {"id": "openai", "name": "OpenAI", "connections": []}
+    ]);
+    assert!(!parse_auth_has_credentials(&without));
+    let with = serde_json::json!([
+        {"id": "openai", "name": "OpenAI", "connections": [{"type": "credential", "id": "cred_1"}]}
+    ]);
+    assert!(parse_auth_has_credentials(&with));
+    assert!(!parse_auth_has_credentials(&serde_json::json!({})));
+}
+
+#[test]
     fn splits_extra_flags() {
         assert_eq!(
             split_shell_words("--auto --agent 'build' \"my model\""),

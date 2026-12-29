@@ -15,6 +15,7 @@ import {
 } from "@tauri-apps/plugin-notification";
 import {
   AlertTriangle,
+  BookOpen,
   Check,
   ChevronsUpDown,
   Folder,
@@ -30,6 +31,7 @@ import {
 import { CopyButton } from "@/components/CopyButton";
 import { ModelPicker } from "@/components/ModelPicker";
 import { PromptInput } from "@/components/PromptInput";
+import { SetupGuide } from "@/components/SetupGuide";
 import {
   PromptPalette,
   detectPalette,
@@ -150,6 +152,9 @@ export default function App() {
   const [cancelled, setCancelled] = React.useState(false);
   const [dragging, setDragging] = React.useState(false);
   const [toast, setToast] = React.useState<string | null>(null);
+  const [setupGuideOpen, setSetupGuideOpen] = React.useState(false);
+  const [setupChecking, setSetupChecking] = React.useState(false);
+  const [authOk, setAuthOk] = React.useState<boolean | null>(null);
 
   const settingsRef = React.useRef(settings);
   settingsRef.current = settings;
@@ -176,6 +181,7 @@ export default function App() {
   } | null>(null);
   const submittingRef = React.useRef(false);
   const skipRestoreRef = React.useRef<string | null>(null);
+  const setupDismissedRef = React.useRef(false);
   const ignoredRunIdRef = React.useRef<number | null>(null);
   const lastRunIdRef = React.useRef<number | null>(null);
   const registeredShortcutsRef = React.useRef<string[]>([]);
@@ -246,22 +252,6 @@ export default function App() {
       });
     },
     [showToast],
-  );
-
-  const refreshCurrentModel = React.useCallback(
-    async (ws: string, binary: string) => {
-      if (!ws) return;
-      try {
-        const model = await invoke<string | null>("get_current_model", {
-          binary: binary.trim() ? binary.trim() : null,
-          workspace: ws,
-        });
-        setCurrentModel(model ?? null);
-      } catch {
-        setCurrentModel(null);
-      }
-    },
-    [],
   );
 
   const loadModels = React.useCallback(
@@ -558,23 +548,99 @@ export default function App() {
     });
   }, [showToast, suppressBlur]);
 
-  async function refreshBinaryStatus(path: string): Promise<BinaryStatus | null> {
+  const refreshBinaryStatus = React.useCallback(
+    async (path: string): Promise<BinaryStatus | null> => {
+      try {
+        const status = await invoke<BinaryStatus>("check_opencode", {
+          binary: path.trim() ? path.trim() : null,
+        });
+        setBinaryStatus(status);
+        return status;
+      } catch (err) {
+        const status: BinaryStatus = {
+          ok: false,
+          path: null,
+          message: describeError(err),
+        };
+        setBinaryStatus(status);
+        return status;
+      }
+    },
+    [],
+  );
+
+  // Detect whether OpenCode is ready to use (binary + provider/auth + model).
+  // If not, show the first-run setup guide unless the user dismissed it.
+  const checkSetup = React.useCallback(
+    async (openIfNeeded: boolean): Promise<boolean> => {
+      const ws = workspaceRef.current;
+      const binary = settingsRef.current.opencodePath;
+      const binaryArg = binary.trim() ? binary.trim() : null;
+      const status = await refreshBinaryStatus(binary);
+      if (!status || !status.ok) {
+        setAuthOk(null);
+        setCurrentModel(null);
+        if (openIfNeeded && !setupDismissedRef.current) {
+          setSetupGuideOpen(true);
+        }
+        return false;
+      }
+      let model: string | null = null;
+      try {
+        model = await invoke<string | null>("get_current_model", {
+          binary: binaryArg,
+          workspace: ws,
+        });
+      } catch {
+        model = null;
+      }
+      setCurrentModel(model ?? null);
+      const hasManualModel = settingsRef.current.model.trim().length > 0;
+      let auth: boolean | null = null;
+      if (model === null && !hasManualModel) {
+        try {
+          auth = await invoke<boolean>("check_opencode_auth", {
+            binary: binaryArg,
+          });
+        } catch {
+          auth = null;
+        }
+      }
+      setAuthOk(auth);
+      const needsSetup = model === null && !hasManualModel && auth === false;
+      if (needsSetup && openIfNeeded && !setupDismissedRef.current) {
+        setSetupGuideOpen(true);
+      }
+      return !needsSetup;
+    },
+    [refreshBinaryStatus],
+  );
+
+  const closeSetupGuide = React.useCallback(() => {
+    setupDismissedRef.current = true;
+    setSetupGuideOpen(false);
+    textareaRef.current?.focus();
+  }, []);
+
+  const openSetupGuide = React.useCallback(() => {
+    setupDismissedRef.current = false;
+    setSetupGuideOpen(true);
+    void checkSetup(false);
+  }, [checkSetup]);
+
+  const handleRecheckSetup = React.useCallback(async () => {
+    setSetupChecking(true);
     try {
-      const status = await invoke<BinaryStatus>("check_opencode", {
-        binary: path.trim() ? path.trim() : null,
-      });
-      setBinaryStatus(status);
-      return status;
-    } catch (err) {
-      const status: BinaryStatus = {
-        ok: false,
-        path: null,
-        message: describeError(err),
-      };
-      setBinaryStatus(status);
-      return status;
+      const ready = await checkSetup(false);
+      if (ready) {
+        setSetupGuideOpen(false);
+        showToast("OpenCode готов к работе");
+        textareaRef.current?.focus();
+      }
+    } finally {
+      setSetupChecking(false);
     }
-  }
+  }, [checkSetup, showToast]);
 
   // ---------------------------------------------------------------------------
   // Attachments
@@ -908,15 +974,33 @@ export default function App() {
     });
   }, [hydrated, registerShortcuts]);
 
-  // Resolve the user's current OpenCode model when the workspace or binary
-  // changes. The model list and command palette are loaded lazily on demand
-  // (opening the model menu / palette or submitting `/…` / `@…`), so startup
-  // and folder switches stay free of extra `opencode` subprocesses.
+  // Resolve the user's current OpenCode model and detect an unconfigured
+  // setup when the workspace or binary changes. The model list and command
+  // palette are loaded lazily on demand (opening the model menu / palette or
+  // submitting `/…` / `@…`), so startup and folder switches stay free of extra
+  // `opencode` subprocesses.
   React.useEffect(() => {
     if (!hydrated || !workspace) return;
-    if (binaryStatus && !binaryStatus.ok) return;
-    void refreshCurrentModel(workspace, settings.opencodePath);
-  }, [hydrated, workspace, settings.opencodePath, binaryStatus, refreshCurrentModel]);
+    void checkSetup(true);
+  }, [hydrated, workspace, settings.opencodePath, checkSetup]);
+
+  // Reopen the setup guide from the settings window.
+  React.useEffect(() => {
+    let disposed = false;
+    let unlisten: UnlistenFn | null = null;
+    listen("open-setup-guide", () => {
+      openSetupGuide();
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, [openSetupGuide]);
 
   React.useEffect(() => {
     if (!hydrated) return;
@@ -1163,7 +1247,7 @@ export default function App() {
   // layout (open_menu_space/close_menu_space) so the card never moves when a
   // dropdown is opened. Settings live in a separate modal window.
   const anyMenuOpen = openMenu !== null;
-  const chatExpanded = hasResponse;
+  const chatExpanded = hasResponse || setupGuideOpen;
   const cardFillsWindow = chatExpanded;
 
   const compactHeight =
@@ -1711,6 +1795,16 @@ export default function App() {
                       <span>Выбрать папку…</span>
                     </CommandItem>
                     <CommandItem
+                      value="как настроить opencode гайд setup guide помощь"
+                      onSelect={() => {
+                        void handleMenuOpenChange("workspace", false);
+                        openSetupGuide();
+                      }}
+                    >
+                      <BookOpen className="size-3.5" />
+                      <span>Как настроить OpenCode</span>
+                    </CommandItem>
+                    <CommandItem
                       value="директория по умолчанию reset default"
                       onSelect={() => {
                         void handleMenuOpenChange("workspace", false);
@@ -1853,6 +1947,20 @@ export default function App() {
           </div>
         </header>
 
+        {setupGuideOpen ? (
+          <SetupGuide
+            binaryOk={binaryStatus ? binaryStatus.ok : null}
+            binaryMessage={binaryStatus?.message ?? null}
+            binaryPath={binaryStatus?.path ?? null}
+            authOk={authOk}
+            currentModel={currentModel}
+            checking={setupChecking}
+            onRecheck={() => void handleRecheckSetup()}
+            onOpenSettings={openSettings}
+            onClose={closeSetupGuide}
+          />
+        ) : (
+          <>
         {/* Last user prompt: a right-aligned bubble so user vs model text is
             distinguishable without labels. */}
         {hasResponse && userPrompt.length > 0 && (
@@ -2018,6 +2126,9 @@ export default function App() {
             )}
           </PopoverContent>
         </Popover>
+
+          </>
+        )}
 
         {/* Drag & drop overlay */}
         {dragging && (
