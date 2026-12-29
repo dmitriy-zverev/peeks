@@ -351,6 +351,11 @@ export default function App() {
     });
   }, []);
 
+  const applyTabsMeta = React.useCallback((view: SessionTabsView) => {
+    setTabs(Array.isArray(view.tabs) ? view.tabs : []);
+    setActiveTab(view.active_tab ?? "");
+  }, []);
+
   const refreshTabs = React.useCallback(async (ws: string) => {
     if (!ws) return;
     const seq = ++tabsSeqRef.current;
@@ -359,12 +364,11 @@ export default function App() {
         workspace: ws,
       });
       if (seq !== tabsSeqRef.current || workspaceRef.current !== ws) return;
-      setTabs(Array.isArray(view.tabs) ? view.tabs : []);
-      setActiveTab(view.active_tab ?? "");
+      applyTabsMeta(view);
     } catch {
       // Best-effort: keep the current strip if the workspace is unavailable.
     }
-  }, []);
+  }, [applyTabsMeta]);
 
   // Refresh titles of open session tabs from OpenCode session summaries once
   // after a run completes; failures keep the current titles.
@@ -378,12 +382,11 @@ export default function App() {
         workspace: ws,
       });
       if (seq !== tabsSeqRef.current || ws !== workspaceRef.current) return;
-      setTabs(Array.isArray(view.tabs) ? view.tabs : []);
-      setActiveTab(view.active_tab ?? "");
+      applyTabsMeta(view);
     } catch {
       // Best-effort: keep the current strip if titles cannot be resolved.
     }
-  }, []);
+  }, [applyTabsMeta]);
 
   // Apply the exchange of the active tab to the chat UI.
   const applyChatState = React.useCallback(
@@ -410,12 +413,11 @@ export default function App() {
   const applyTabsView = React.useCallback(
     (view: SessionTabsView, focus = false) => {
       tabsSeqRef.current += 1;
-      setTabs(Array.isArray(view.tabs) ? view.tabs : []);
-      setActiveTab(view.active_tab ?? "");
+      applyTabsMeta(view);
       applyChatState(view.state ?? null);
       if (focus) textareaRef.current?.focus();
     },
-    [applyChatState],
+    [applyChatState, applyTabsMeta],
   );
 
   // Stop a local run before switching away from/closing the active tab, the
@@ -2408,8 +2410,7 @@ export default function App() {
         if (result.active_changed) {
           applyTabsView(result.tabs, true);
         } else {
-          setTabs(Array.isArray(result.tabs.tabs) ? result.tabs.tabs : []);
-          setActiveTab(result.tabs.active_tab ?? "");
+          applyTabsMeta(result.tabs);
         }
       } catch (err) {
         showToast(describeError(err));
@@ -2418,7 +2419,7 @@ export default function App() {
         switchingSessionRef.current = false;
       }
     },
-    [applyTabsView, refreshTabs, showToast, stopLocalRunForSwitch],
+    [applyTabsMeta, applyTabsView, refreshTabs, showToast, stopLocalRunForSwitch],
   );
 
   React.useEffect(() => {

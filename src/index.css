@@ -173,6 +173,13 @@ body {
     transparent;
 }
 
+.no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
 /* Radix ScrollArea wraps its children in a `display: table` element, which
    grows to the widest child (e.g. a long code line) and pushes the whole chat
    past the right edge. Force it back to a block so code blocks scroll
