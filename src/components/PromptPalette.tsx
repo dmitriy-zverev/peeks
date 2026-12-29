@@ -1,6 +1,7 @@
-import { AlertCircle, Loader2, Sparkles, Terminal } from "lucide-react";
+import { AlertCircle, Sparkles, Terminal } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useT } from "@/lib/i18n";
 import type { CommandOption, SkillOption } from "@/lib/opencode";
 import { cn } from "@/lib/utils";
@@ -140,9 +141,17 @@ export function PromptPalette({
       </div>
 
       {loading && items.length === 0 ? (
-        <div className="flex items-center gap-2 px-3 py-5 fs-ui text-muted-foreground">
-          <Loader2 className="size-3.5 animate-spin text-primary" />
-          {t("palette.loading")}
+        <div
+          role="status"
+          aria-label={t("palette.loading")}
+          className="space-y-2.5 px-3 py-3"
+        >
+          {[0, 1, 2, 3].map((row) => (
+            <div key={row} className="space-y-1.5">
+              <Skeleton className="h-3.5 w-1/3" />
+              <Skeleton className="h-3 w-2/3" />
+            </div>
+          ))}
         </div>
       ) : error && items.length === 0 ? (
         <div className="space-y-2 px-3 py-4 fs-ui-sm text-destructive">

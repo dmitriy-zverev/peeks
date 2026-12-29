@@ -2,6 +2,7 @@ import * as React from "react";
 import { Check, ChevronDown, Cpu, Loader2, Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Command,
   CommandEmpty,
@@ -150,9 +151,21 @@ export function ModelPicker({
             </CommandGroup>
 
             {loading && models.length === 0 ? (
-              <div className="flex items-center gap-2 px-2.5 py-5 fs-ui text-muted-foreground">
-                <Loader2 className="size-3.5 animate-spin text-primary" />
-                {t("model.loading")}
+              <div
+                role="status"
+                aria-label={t("model.loading")}
+                className="space-y-2 px-2.5 py-3"
+              >
+                {[0, 1, 2, 3, 4].map((row) => (
+                  <div key={row} className="flex items-center gap-2">
+                    <Skeleton className="size-3.5 shrink-0 rounded-sm" />
+                    <Skeleton
+                      className={
+                        row % 2 === 0 ? "h-3.5 w-2/3" : "h-3.5 w-1/2"
+                      }
+                    />
+                  </div>
+                ))}
               </div>
             ) : error && models.length === 0 ? (
               <div className="space-y-2 px-2.5 py-4 fs-ui-sm leading-relaxed text-destructive">

@@ -58,6 +58,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Tooltip,
   TooltipContent,
@@ -94,6 +95,7 @@ import {
   type TranslationKey,
   type TranslationParams,
 } from "@/lib/i18n";
+import { useDelayedFlag } from "@/lib/useDelayedFlag";
 import { cn, fileToDataUrl } from "@/lib/utils";
 
 const Markdown = React.lazy(() =>
@@ -1291,6 +1293,12 @@ export default function App() {
   // ---------------------------------------------------------------------------
 
   const responseText = React.useMemo(() => joinParts(parts), [parts]);
+  // Skeleton appears only when the first response takes noticeably long, then
+  // hands off to the streamed Markdown as soon as the first text arrives.
+  const showResponseSkeleton = useDelayedFlag(
+    running && responseText.length === 0,
+    600,
+  );
   const hasResponse =
     userPrompt.length > 0 ||
     parts.length > 0 ||
@@ -2090,9 +2098,22 @@ export default function App() {
                   )}
 
                   {running && responseText.length === 0 && (
-                    <div className="flex items-center gap-2 py-2 fs-ui-md text-muted-foreground">
-                      <Loader2 className="size-3.5 animate-spin text-primary" />
-                      <span>{phaseLabel}</span>
+                    <div className="space-y-2.5 py-1">
+                      <div className="flex items-center gap-2 fs-ui-md text-muted-foreground">
+                        <Loader2 className="size-3.5 animate-spin text-primary" />
+                        <span>{phaseLabel}</span>
+                      </div>
+                      {showResponseSkeleton && (
+                        <div
+                          role="status"
+                          aria-label={phaseLabel}
+                          className="space-y-2.5 pt-0.5"
+                        >
+                          <Skeleton className="h-3.5 w-[92%]" />
+                          <Skeleton className="h-3.5 w-[81%]" />
+                          <Skeleton className="h-3.5 w-[64%]" />
+                        </div>
+                      )}
                     </div>
                   )}
 

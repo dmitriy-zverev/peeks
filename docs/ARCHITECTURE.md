@@ -556,6 +556,10 @@ type OpenCodeEvent =
   `Esc` отменяет запись; при открытом диалоге `Esc` не закрывает окно.
   Сохранение нормализует значения и возвращает ошибку, если не удалось
   зарегистрировать хоткеи (диалог остаётся открытым).
+- `ui/skeleton.tsx` + `lib/useDelayedFlag.ts` — скелетоны загрузки: в ответе
+  skeleton появляется только если первый текст не пришёл за 600 мс
+  (`useDelayedFlag`), затем мгновенно сменяется стримингом; skeleton-строки
+  также показываются при загрузке списка команд, моделей и окна настроек.
 - `ui/*` — сгенерированные компоненты shadcn/ui (Radix): Button, Input,
   Textarea, Dialog, Popover, Command, DropdownMenu, Tooltip, Badge,
   ScrollArea, Separator, InputGroup.
