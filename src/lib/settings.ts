@@ -9,6 +9,8 @@ export const DEFAULT_FONT_FAMILY = "JetBrainsMono Nerd Font";
 
 export interface Settings {
   defaultWorkspace: string;
+  /** Last workspace the user worked in; restored on startup. */
+  lastWorkspace: string;
   model: string;
   extraArgs: string;
   hotkeyToggle: string;
@@ -22,6 +24,7 @@ export interface Settings {
 
 export const DEFAULT_SETTINGS: Settings = {
   defaultWorkspace: "",
+  lastWorkspace: "",
   model: "",
   extraArgs: "",
   hotkeyToggle: "CommandOrControl+Shift+Space",
@@ -72,6 +75,10 @@ export function sanitizeSettings(raw: unknown): Settings {
     defaultWorkspace: asString(
       source.defaultWorkspace,
       DEFAULT_SETTINGS.defaultWorkspace,
+    ),
+    lastWorkspace: asString(
+      source.lastWorkspace,
+      DEFAULT_SETTINGS.lastWorkspace,
     ),
     model: asString(source.model, DEFAULT_SETTINGS.model),
     extraArgs: asString(source.extraArgs, DEFAULT_SETTINGS.extraArgs),

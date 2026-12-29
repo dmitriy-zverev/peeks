@@ -20,10 +20,10 @@ import {
   Folder,
   FolderOpen,
   Loader2,
+  Plus,
   RotateCcw,
   Settings as SettingsIcon,
   Square,
-  Trash2,
   Wrench,
 } from "lucide-react";
 
@@ -160,6 +160,7 @@ export default function App() {
   const suppressBlurUntilRef = React.useRef(0);
   const capturingRef = React.useRef(false);
   const activeRunIdRef = React.useRef<number | null>(null);
+  const skipRestoreRef = React.useRef<string | null>(null);
   const ignoredRunIdRef = React.useRef<number | null>(null);
   const lastRunIdRef = React.useRef<number | null>(null);
   const registeredShortcutsRef = React.useRef<string[]>([]);
@@ -274,6 +275,11 @@ export default function App() {
   React.useEffect(() => {
     if (!hydrated || !workspace) return;
     if (runningRef.current) return;
+    // «Новый чат» уже очистил состояние целевой папки — не восстанавливаем его.
+    if (skipRestoreRef.current === workspace) {
+      skipRestoreRef.current = null;
+      return;
+    }
     let cancelled = false;
     (async () => {
       try {
@@ -621,6 +627,7 @@ export default function App() {
       workspaceRef.current = path;
       mutateSettings((prev) => ({
         ...prev,
+        lastWorkspace: path,
         recentWorkspaces: addRecentWorkspace(prev.recentWorkspaces, path),
       }));
     },
@@ -662,10 +669,11 @@ export default function App() {
       manualWorkspaceRef.current = false;
       setWorkspace(resolved);
       workspaceRef.current = resolved;
+      mutateSettings({ lastWorkspace: resolved });
     } catch (err) {
       showToast(describeError(err));
     }
-  }, [showToast]);
+  }, [mutateSettings, showToast]);
 
   // ---------------------------------------------------------------------------
   // Shortcuts
@@ -744,12 +752,25 @@ export default function App() {
       setSettings(loaded);
       settingsRef.current = loaded;
 
+      // Resume the folder the user last worked in; fall back to the default
+      // workspace from settings, then the home directory.
       let ws = home;
-      try {
-        ws = await invoke<string>("resolve_workspace", {
-          path: loaded.defaultWorkspace || "",
-        });
-      } catch {
+      const candidates = [loaded.lastWorkspace, loaded.defaultWorkspace].filter(
+        (path) => path.trim().length > 0,
+      );
+      let restored = false;
+      for (const candidate of candidates) {
+        try {
+          ws = await invoke<string>("resolve_workspace", {
+            path: candidate,
+          });
+          restored = true;
+          break;
+        } catch {
+          // Unavailable directory — try the next candidate.
+        }
+      }
+      if (!restored) {
         try {
           ws = await invoke<string>("resolve_workspace", { path: home });
         } catch {
@@ -757,6 +778,7 @@ export default function App() {
         }
       }
       if (cancelledFlag) return;
+      manualWorkspaceRef.current = loaded.lastWorkspace.trim().length > 0;
       setWorkspace(ws);
       workspaceRef.current = ws;
       await refreshBinaryStatus(loaded.opencodePath);
@@ -1327,9 +1349,35 @@ export default function App() {
     // Ignore any trailing events from the cancelled run.
     ignoredRunIdRef.current = activeRunIdRef.current ?? lastRunIdRef.current;
     activeRunIdRef.current = null;
+    const currentWorkspace = workspaceRef.current;
     void invoke("clear_chat_state", {
-      workspace: workspaceRef.current,
+      workspace: currentWorkspace,
     }).catch(() => {});
+    // Start a new chat in the default folder: reset the workspace and clear
+    // its stored session so nothing from previous chats is restored.
+    void (async () => {
+      try {
+        const resolved = await invoke<string>("resolve_workspace", {
+          path: settingsRef.current.defaultWorkspace || "",
+        });
+        manualWorkspaceRef.current = false;
+        if (resolved === currentWorkspace) {
+          void invoke("clear_chat_state", { workspace: resolved }).catch(
+            () => {},
+          );
+          return;
+        }
+        await invoke("clear_chat_state", { workspace: resolved }).catch(
+          () => {},
+        );
+        skipRestoreRef.current = resolved;
+        workspaceRef.current = resolved;
+        setWorkspace(resolved);
+        mutateSettings({ lastWorkspace: resolved });
+      } catch {
+        // Keep the current folder if the default one is unavailable.
+      }
+    })();
 
     const tempPaths = new Set<string>(createdTempRef.current);
     for (const attachment of attachmentsRef.current) {
@@ -1357,12 +1405,28 @@ export default function App() {
     setActiveTool(null);
     scrollResponseToTop();
     textareaRef.current?.focus();
-  }, [running, scrollResponseToTop, closePromptPalette]);
+  }, [
+    running,
+    scrollResponseToTop,
+    closePromptPalette,
+    mutateSettings,
+  ]);
 
   const handleSaveSettings = React.useCallback(
     async (next: Settings): Promise<string | null> => {
+      let ws = workspaceRef.current;
+      if (!manualWorkspaceRef.current) {
+        try {
+          ws = await invoke<string>("resolve_workspace", {
+            path: next.defaultWorkspace || "",
+          });
+        } catch (err) {
+          return `Директория по умолчанию недоступна: ${describeError(err)}`;
+        }
+      }
       const merged: Settings = {
         ...next,
+        lastWorkspace: ws,
         recentWorkspaces: settingsRef.current.recentWorkspaces,
       };
       try {
@@ -1374,16 +1438,9 @@ export default function App() {
       setSettings(merged);
       void refreshBinaryStatus(merged.opencodePath);
 
-      if (!manualWorkspaceRef.current) {
-        try {
-          const ws = await invoke<string>("resolve_workspace", {
-            path: merged.defaultWorkspace || "",
-          });
-          setWorkspace(ws);
-          workspaceRef.current = ws;
-        } catch (err) {
-          return `Директория по умолчанию недоступна: ${describeError(err)}`;
-        }
+      if (ws !== workspaceRef.current) {
+        setWorkspace(ws);
+        workspaceRef.current = ws;
       }
 
       const shortcutResult = await registerShortcuts(
@@ -1639,13 +1696,15 @@ export default function App() {
                   variant="ghost"
                   size="icon-sm"
                   className="size-6 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                  aria-label="Очистить историю"
+                  aria-label="Новый чат"
                   onClick={clearChat}
                 >
-                  <Trash2 className="size-3.5" />
+                  <Plus className="size-3.5" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="bottom">Очистить историю</TooltipContent>
+              <TooltipContent side="bottom">
+                Новый чат — очистит историю и сбросит папку
+              </TooltipContent>
             </Tooltip>
 
             <Tooltip>

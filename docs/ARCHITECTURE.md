@@ -384,12 +384,20 @@ type OpenCodeEvent =
   резолвит рабочую директорию (defaultWorkspace → home), проверяет
   `opencode`, показывает окно через `frontend_ready`. После этого запрашивает
   разрешение уведомлений (подавляя blur-hide на время системного диалога).
-- **Восстановление чата**: эффект на `hydrated / workspace` (если задача не
-  выполняется) вызывает `get_chat_state(workspace)` и восстанавливает
-  `userPrompt`, `response` (как одну part), `sentAttachmentCount`, `error` и
-  `cancelled`; окно разворачивается до 600 px, как при обычном ответе.
-  `clearChat` вызывает `clear_chat_state(workspace)` и очищает UI; смена
-  workspace подхватывает сохранённый чат этой директории. В `submit` в
+- **Восстановление чата и папки**: при гидратации рабочая директория берётся
+  из `lastWorkspace` (`settings.json`), затем из `defaultWorkspace`, затем
+  home; выбранная папка сохраняется в `lastWorkspace` при ручном выборе/
+  сбросе и при сохранении настроек. Эффект на `hydrated / workspace` (если
+  задача не выполняется) вызывает `get_chat_state(workspace)` и
+  восстанавливает `userPrompt`, `response` (как одна part),
+  `sentAttachmentCount`, `error` и `cancelled`; окно разворачивается до
+  600 px, как при обычном ответе.
+- **Новый чат (`+`)**: `clearChat` останавливает задачу, вызывает
+  `clear_chat_state` для текущей и целевой (директория по умолчанию)
+  директорий, сбрасывает workspace на директорию по умолчанию
+  (`manualWorkspaceRef = false`, `lastWorkspace` обновляется) и выставляет
+  `skipRestoreRef`, чтобы эффект восстановления не вернул старый чат.
+  Смена workspace подхватывает сохранённый чат этой директории. В `submit` в
   `run_opencode` передаётся `displayPrompt` (исходная строка пользователя,
   например `/quick …`).
 - **Blur-hide**: `getCurrentWindow().onFocusChanged` — при потере фокуса
