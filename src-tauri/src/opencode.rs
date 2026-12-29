@@ -27,6 +27,7 @@ pub struct TaskState {
     cancelled: Arc<AtomicBool>,
     exited: Arc<AtomicBool>,
     run_counter: Arc<AtomicU64>,
+    models_cache: Arc<Mutex<Option<(String, Vec<ModelOption>)>>>,
 }
 
 struct TaskInner {
@@ -46,6 +47,7 @@ impl TaskState {
             cancelled: Arc::new(AtomicBool::new(false)),
             exited: Arc::new(AtomicBool::new(true)),
             run_counter: Arc::new(AtomicU64::new(0)),
+            models_cache: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -114,6 +116,153 @@ pub struct BinaryStatus {
     pub ok: bool,
     pub path: Option<String>,
     pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ModelOption {
+    pub id: String,
+    pub provider: String,
+    pub model: String,
+}
+
+fn model_ref_to_string(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+        Value::Object(map) => {
+            let provider = map
+                .get("providerID")
+                .or_else(|| map.get("providerId"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let model = map
+                .get("model")
+                .or_else(|| map.get("modelID"))
+                .or_else(|| map.get("modelId"))
+                .or_else(|| map.get("id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            match (provider, model) {
+                (Some(provider), Some(model)) => Some(format!("{provider}/{model}")),
+                (None, Some(model)) => Some(model.to_string()),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Resolve the model OpenCode currently uses for its default `build` agent from
+/// the documents returned by `opencode debug config`.
+pub fn parse_current_model(value: &Value) -> Option<String> {
+    let docs = value.as_array()?;
+    let mut build_model: Option<String> = None;
+    let mut top_model: Option<String> = None;
+
+    for doc in docs {
+        if doc.get("type").and_then(Value::as_str) != Some("document") {
+            continue;
+        }
+        let Some(info) = doc.get("info") else {
+            continue;
+        };
+        for agents_key in ["agents", "agent"] {
+            if let Some(model) = info
+                .get(agents_key)
+                .and_then(|agents| agents.get("build"))
+                .and_then(|build| build.get("model"))
+                .and_then(model_ref_to_string)
+            {
+                build_model = Some(model);
+            }
+        }
+        if let Some(model) = info.get("model").and_then(model_ref_to_string) {
+            top_model = Some(model);
+        }
+    }
+
+    build_model.or(top_model)
+}
+
+pub fn parse_models_output(stdout: &str) -> Vec<ModelOption> {
+    let mut seen = std::collections::HashSet::new();
+    let mut models = Vec::new();
+    for line in stdout.lines() {
+        let id = line.trim();
+        if id.is_empty()
+            || id.starts_with('#')
+            || id.chars().any(char::is_whitespace)
+            || !seen.insert(id.to_string())
+        {
+            continue;
+        }
+        let (provider, model) = match id.split_once('/') {
+            Some((provider, model)) => (provider.to_string(), model.to_string()),
+            None => ("opencode".to_string(), id.to_string()),
+        };
+        models.push(ModelOption {
+            id: id.to_string(),
+            provider,
+            model,
+        });
+    }
+    models
+}
+
+pub fn get_current_model_blocking(
+    binary_path: &str,
+    cwd: &str,
+    path_env: &str,
+) -> Result<Option<String>, String> {
+    let output = Command::new(binary_path)
+        .args(["debug", "config"])
+        .current_dir(cwd)
+        .env("PATH", path_env)
+        .output()
+        .map_err(|err| format!("Не удалось запустить opencode: {err}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            "Не удалось прочитать конфигурацию OpenCode".to_string()
+        } else {
+            stderr
+        });
+    }
+    let value: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|err| format!("Некорректный ответ opencode debug config: {err}"))?;
+    Ok(parse_current_model(&value))
+}
+
+pub fn list_models_blocking(
+    binary_path: &str,
+    cwd: &str,
+    path_env: &str,
+) -> Result<Vec<ModelOption>, String> {
+    let output = Command::new(binary_path)
+        .arg("models")
+        .current_dir(cwd)
+        .env("PATH", path_env)
+        .output()
+        .map_err(|err| format!("Не удалось запустить opencode: {err}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            "Не удалось получить список моделей OpenCode".to_string()
+        } else {
+            stderr
+        });
+    }
+    Ok(parse_models_output(&String::from_utf8_lossy(
+        &output.stdout,
+    )))
 }
 
 /// Translate one NDJSON line from `opencode run --format json` into UI events.
@@ -389,6 +538,57 @@ pub fn check_opencode(state: State<'_, TaskState>, binary: Option<String>) -> Bi
             message: Some(message),
         },
     }
+}
+
+#[tauri::command]
+pub fn get_current_model(
+    state: State<'_, TaskState>,
+    binary: Option<String>,
+    workspace: Option<String>,
+) -> Result<Option<String>, String> {
+    let path_env = state.path_env();
+    let binary_path = resolve_binary(binary.as_deref().unwrap_or(""), &path_env)?;
+    let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
+    get_current_model_blocking(&binary_path, &cwd, &path_env)
+}
+
+#[tauri::command]
+pub async fn list_opencode_models(
+    app: AppHandle,
+    binary: Option<String>,
+    workspace: Option<String>,
+) -> Result<Vec<ModelOption>, String> {
+    let (path_env, binary_path, cwd) = {
+        let state = app.state::<TaskState>();
+        let path_env = state.path_env();
+        let binary_path = resolve_binary(binary.as_deref().unwrap_or(""), &path_env)?;
+        let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
+        (path_env, binary_path, cwd)
+    };
+    let cache_key = format!("{binary_path}|{cwd}");
+    if let Some(models) = app
+        .state::<TaskState>()
+        .models_cache
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|(key, _)| *key == cache_key)
+        .map(|(_, models)| models.clone())
+    {
+        return Ok(models);
+    }
+
+    let binary_for_task = binary_path.clone();
+    let cwd_for_task = cwd.clone();
+    let path_env_for_task = path_env.clone();
+    let models = tauri::async_runtime::spawn_blocking(move || {
+        list_models_blocking(&binary_for_task, &cwd_for_task, &path_env_for_task)
+    })
+    .await
+    .map_err(|err| format!("Ошибка загрузки моделей: {err}"))??;
+
+    *app.state::<TaskState>().models_cache.lock().unwrap() = Some((cache_key, models.clone()));
+    Ok(models)
 }
 
 #[tauri::command]
@@ -907,5 +1107,81 @@ mod tests {
             combined.to_lowercase().contains("ok"),
             "unexpected opencode output: {combined}"
         );
+    }
+
+    #[test]
+    fn parses_current_model_from_build_agent() {
+        let value = json!([
+            {
+                "type": "document",
+                "path": "/Users/me/.config/opencode/opencode.json",
+                "info": { "model": "openai/gpt-5" }
+            },
+            {
+                "type": "document",
+                "path": "/Users/me/.config/opencode/opencode.jsonc",
+                "info": {
+                    "agents": {
+                        "plan": { "model": { "providerID": "opencode-go", "model": "glm-5.3" } },
+                        "build": { "model": { "providerID": "opencode-go", "model": "deepseek-v4.1-flash" } }
+                    }
+                }
+            }
+        ]);
+        assert_eq!(
+            parse_current_model(&value).as_deref(),
+            Some("opencode-go/deepseek-v4.1-flash")
+        );
+    }
+
+    #[test]
+    fn parses_current_model_fallback_to_top_level() {
+        let value = json!([
+            { "type": "document", "info": { "agents": { "build": { "model": "opencode-go/glm-5.3" } } } },
+            { "type": "document", "info": { "model": "anthropic/claude-sonnet-4-6" } }
+        ]);
+        assert_eq!(
+            parse_current_model(&value).as_deref(),
+            Some("opencode-go/glm-5.3")
+        );
+        let only_top = json!([
+            { "type": "document", "info": { "model": { "providerID": "openai", "model": "gpt-5" } } }
+        ]);
+        assert_eq!(
+            parse_current_model(&only_top).as_deref(),
+            Some("openai/gpt-5")
+        );
+        assert_eq!(parse_current_model(&json!([])), None);
+    }
+
+    #[test]
+    fn parses_models_output() {
+        let models = parse_models_output(
+            "anthropic/claude-sonnet-4-6\nopencode-go/deepseek-v4.1-flash\n\nbad line\nopenrouter/xiaomi/mimo-v2\nanthropic/claude-sonnet-4-6\n",
+        );
+        assert_eq!(models.len(), 3);
+        assert_eq!(
+            models[1],
+            ModelOption {
+                id: "opencode-go/deepseek-v4.1-flash".to_string(),
+                provider: "opencode-go".to_string(),
+                model: "deepseek-v4.1-flash".to_string(),
+            }
+        );
+        assert_eq!(models[2].provider, "openrouter");
+        assert_eq!(models[2].model, "xiaomi/mimo-v2");
+    }
+
+    #[test]
+    #[ignore]
+    fn real_models_smoke() {
+        let path_env = std::env::var("PATH").unwrap_or_default();
+        let binary = resolve_binary("", &path_env).expect("opencode binary in PATH");
+        let home = home_dir();
+        let current = get_current_model_blocking(&binary, &home, &path_env).expect("current model");
+        println!("current model: {current:?}");
+        let models = list_models_blocking(&binary, &home, &path_env).expect("model list");
+        println!("models: {}", models.len());
+        assert!(!models.is_empty());
     }
 }

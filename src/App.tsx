@@ -1,7 +1,7 @@
 import * as React from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -33,6 +33,7 @@ import {
 
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { Markdown, CopyButton } from "@/components/Markdown";
+import { ModelPicker } from "@/components/ModelPicker";
 import { PromptInput } from "@/components/PromptInput";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -71,6 +72,7 @@ import {
   toolLabel,
   type Attachment,
   type BinaryStatus,
+  type ModelOption,
   type OpenCodeEvent,
   type RunPhase,
 } from "@/lib/opencode";
@@ -85,7 +87,6 @@ import {
 } from "@/lib/settings";
 import { cn, fileToDataUrl } from "@/lib/utils";
 
-const WINDOW_WIDTH = 720;
 const COMPACT_HEIGHT = 126;
 const EXPANDED_HEIGHT = 600;
 const ATTACHMENTS_EXTRA = 62;
@@ -116,12 +117,17 @@ export default function App() {
   const [homeDir, setHomeDir] = React.useState("");
   const [workspace, setWorkspace] = React.useState("");
   const [workspaceOpen, setWorkspaceOpen] = React.useState(false);
+  const [modelOpen, setModelOpen] = React.useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = React.useState(false);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [binaryStatus, setBinaryStatus] = React.useState<BinaryStatus | null>(
     null,
   );
   const [shortcutError, setShortcutError] = React.useState<string | null>(null);
+  const [currentModel, setCurrentModel] = React.useState<string | null>(null);
+  const [models, setModels] = React.useState<ModelOption[]>([]);
+  const [modelsLoading, setModelsLoading] = React.useState(false);
+  const [modelsError, setModelsError] = React.useState<string | null>(null);
 
   const [input, setInput] = React.useState("");
   const [inputExtra, setInputExtra] = React.useState(0);
@@ -157,6 +163,9 @@ export default function App() {
   const registeredShortcutsRef = React.useRef<string[]>([]);
   const toastTimerRef = React.useRef<number | null>(null);
   const screenshotFlowRef = React.useRef<() => Promise<void>>(async () => {});
+  const modelsRef = React.useRef<ModelOption[]>([]);
+  const modelsKeyRef = React.useRef<string | null>(null);
+  const modelsInFlightRef = React.useRef<string | null>(null);
 
   const currentHeightRef = React.useRef(COMPACT_HEIGHT);
   const animationRef = React.useRef<number | null>(null);
@@ -187,6 +196,75 @@ export default function App() {
       });
     },
     [showToast],
+  );
+
+  const refreshCurrentModel = React.useCallback(
+    async (ws: string, binary: string) => {
+      if (!ws) return;
+      try {
+        const model = await invoke<string | null>("get_current_model", {
+          binary: binary.trim() ? binary.trim() : null,
+          workspace: ws,
+        });
+        setCurrentModel(model ?? null);
+      } catch {
+        setCurrentModel(null);
+      }
+    },
+    [],
+  );
+
+  const loadModels = React.useCallback(
+    async (ws: string, binary: string, force = false) => {
+      if (!ws) return;
+      const key = `${binary.trim()}|${ws}`;
+      if (
+        !force &&
+        modelsKeyRef.current === key &&
+        modelsRef.current.length > 0
+      ) {
+        return;
+      }
+      if (modelsInFlightRef.current === key) return;
+      modelsInFlightRef.current = key;
+      setModelsLoading(true);
+      setModelsError(null);
+      try {
+        const list = await invoke<ModelOption[]>("list_opencode_models", {
+          binary: binary.trim() ? binary.trim() : null,
+          workspace: ws,
+        });
+        modelsRef.current = list;
+        modelsKeyRef.current = key;
+        setModels(list);
+      } catch (err) {
+        setModelsError(describeError(err));
+      } finally {
+        if (modelsInFlightRef.current === key) {
+          modelsInFlightRef.current = null;
+        }
+        setModelsLoading(false);
+      }
+    },
+    [],
+  );
+
+  const handleModelOpenChange = React.useCallback(
+    (open: boolean) => {
+      setModelOpen(open);
+      if (open && workspaceRef.current) {
+        void loadModels(workspaceRef.current, settingsRef.current.opencodePath);
+      }
+    },
+    [loadModels],
+  );
+
+  const selectModel = React.useCallback(
+    (model: string) => {
+      mutateSettings({ model });
+      setModelOpen(false);
+    },
+    [mutateSettings],
   );
 
   async function refreshBinaryStatus(path: string): Promise<BinaryStatus | null> {
@@ -483,8 +561,27 @@ export default function App() {
 
   React.useEffect(() => {
     if (!hydrated) return;
-    void registerShortcuts(settingsRef.current.hotkeyToggle, settingsRef.current.hotkeyScreenshot);
+    void registerShortcuts(
+      settingsRef.current.hotkeyToggle,
+      settingsRef.current.hotkeyScreenshot,
+    );
   }, [hydrated, registerShortcuts]);
+
+  // Resolve the user's current OpenCode model and prefetch available models
+  // whenever the workspace or the opencode binary changes.
+  React.useEffect(() => {
+    if (!hydrated || !workspace) return;
+    if (binaryStatus && !binaryStatus.ok) return;
+    void refreshCurrentModel(workspace, settings.opencodePath);
+    void loadModels(workspace, settings.opencodePath);
+  }, [
+    hydrated,
+    workspace,
+    settings.opencodePath,
+    binaryStatus,
+    refreshCurrentModel,
+    loadModels,
+  ]);
 
   React.useEffect(() => {
     if (!hydrated) return;
@@ -669,7 +766,11 @@ export default function App() {
   // Floating menus (popover/dropdown/dialog) need vertical room too, otherwise
   // they are clipped by the compact window bounds.
   const expanded =
-    hasResponse || settingsOpen || workspaceOpen || themeMenuOpen;
+    hasResponse ||
+    settingsOpen ||
+    workspaceOpen ||
+    modelOpen ||
+    themeMenuOpen;
   const cardFillsWindow = hasResponse || settingsOpen;
 
   const compactHeight =
@@ -685,9 +786,9 @@ export default function App() {
     if (start === targetHeight) {
       if (!sizeInitializedRef.current) {
         sizeInitializedRef.current = true;
-        void getCurrentWindow()
-          .setSize(new LogicalSize(WINDOW_WIDTH, targetHeight))
-          .catch(() => {});
+        void invoke("set_window_height", { height: targetHeight }).catch(
+          () => {},
+        );
       }
       return;
     }
@@ -700,9 +801,7 @@ export default function App() {
       const height = Math.round(start + (targetHeight - start) * eased);
       if (height !== currentHeightRef.current) {
         currentHeightRef.current = height;
-        void getCurrentWindow()
-          .setSize(new LogicalSize(WINDOW_WIDTH, height))
-          .catch(() => {});
+        void invoke("set_window_height", { height }).catch(() => {});
       }
       if (progress < 1) {
         animationRef.current = requestAnimationFrame(step);
@@ -715,6 +814,15 @@ export default function App() {
       if (animationRef.current) cancelAnimationFrame(animationRef.current);
     };
   }, [targetHeight, hydrated]);
+
+  const scrollResponseToTop = React.useCallback(() => {
+    window.requestAnimationFrame(() => {
+      const viewport = document.querySelector<HTMLElement>(
+        '[data-slot="scroll-area-viewport"]',
+      );
+      if (viewport) viewport.scrollTop = 0;
+    });
+  }, []);
 
   // ---------------------------------------------------------------------------
   // Task actions
@@ -748,6 +856,7 @@ export default function App() {
     setRunning(true);
     setPhase("thinking");
     setActiveTool(null);
+    scrollResponseToTop();
 
     try {
       const id = await invoke<number>("run_opencode", {
@@ -781,6 +890,7 @@ export default function App() {
     settings.model,
     settings.extraArgs,
     settings.opencodePath,
+    scrollResponseToTop,
   ]);
 
   const stopTask = React.useCallback(async () => {
@@ -826,8 +936,9 @@ export default function App() {
     setRunning(false);
     setPhase("idle");
     setActiveTool(null);
+    scrollResponseToTop();
     textareaRef.current?.focus();
-  }, [running]);
+  }, [running, scrollResponseToTop]);
 
   const handleSaveSettings = React.useCallback(
     async (next: Settings): Promise<string | null> => {
@@ -898,7 +1009,7 @@ export default function App() {
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="h-6 max-w-[210px] gap-1.5 rounded-md px-1.5 text-[12.5px] font-medium text-foreground/90 hover:bg-muted/60"
+                className="-ml-1.5 h-6 max-w-[150px] gap-1.5 rounded-md px-1.5 text-[12.5px] font-medium text-foreground/90 hover:bg-muted/60"
                 aria-label="Выбрать рабочую директорию"
               >
                 <Folder className="size-3.5 shrink-0 text-primary" />
@@ -970,8 +1081,31 @@ export default function App() {
             </PopoverContent>
           </Popover>
 
-          <div className="ml-auto flex items-center gap-1">
-            {binaryMissing && (
+          {!binaryMissing && (
+            <>
+              <span className="mx-0.5 h-3.5 w-px shrink-0 bg-border/80" />
+              <ModelPicker
+                open={modelOpen}
+                onOpenChange={handleModelOpenChange}
+                value={settings.model}
+                currentModel={currentModel}
+                models={models}
+                loading={modelsLoading}
+                error={modelsError}
+                onSelect={selectModel}
+                onRetry={() =>
+                  void loadModels(
+                    workspaceRef.current,
+                    settingsRef.current.opencodePath,
+                    true,
+                  )
+                }
+              />
+            </>
+          )}
+
+          <div className="-mr-1.5 ml-auto flex shrink-0 items-center gap-1">
+            {binaryMissing && !running && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
@@ -1136,7 +1270,7 @@ export default function App() {
         {/* Latest OpenCode response */}
         {hasResponse && (
           <div className="mt-1.5 flex min-h-0 flex-1 flex-col">
-            <div className="mb-1 flex h-5 shrink-0 items-center justify-between gap-2 px-0.5">
+            <div className="mb-1 flex h-5 shrink-0 items-center justify-between gap-2">
               <span className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
                 <Sparkles className="size-3 text-primary" />
                 Ответ OpenCode
@@ -1146,13 +1280,13 @@ export default function App() {
                   text={responseText}
                   label="Скопировать ответ"
                   copiedLabel="Ответ скопирован"
-                  className="h-5 px-1.5"
+                  className="-mr-1.5 h-5 px-1.5"
                 />
               )}
             </div>
             <div className="relative min-h-0 flex-1">
               <ScrollArea className="h-full pr-1">
-                <div className="space-y-2 pr-3 pb-1">
+                <div className="space-y-2 pr-3 pb-1 pt-0.5">
                   {error && (
                     <div className="flex select-text items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/10 px-2.5 py-2 text-[12px] leading-relaxed text-destructive">
                       <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
@@ -1263,6 +1397,7 @@ export default function App() {
         onCheckBinary={refreshBinaryStatus}
         onPickDirectory={pickDirectory}
         shortcutError={shortcutError}
+        currentModel={currentModel}
       />
     </div>
   );

@@ -28,6 +28,12 @@ export interface BinaryStatus {
   message: string | null;
 }
 
+export interface ModelOption {
+  id: string;
+  provider: string;
+  model: string;
+}
+
 export interface Attachment {
   path: string;
   name: string;

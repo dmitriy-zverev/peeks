@@ -45,6 +45,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             opencode::check_opencode,
+            opencode::get_current_model,
+            opencode::list_opencode_models,
             opencode::get_home_dir,
             opencode::resolve_workspace,
             opencode::frontend_ready,
@@ -54,6 +56,7 @@ pub fn run() {
             opencode::read_image_data_url,
             opencode::capture_screenshot,
             opencode::cleanup_temp_screenshots,
+            window::set_window_height,
             window::show_main_window,
             window::hide_main_window,
             window::toggle_main_window,

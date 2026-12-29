@@ -32,6 +32,7 @@ interface SettingsDialogProps {
   onCheckBinary: (path: string) => Promise<BinaryStatus | null>;
   onPickDirectory: (startPath?: string) => Promise<string | null>;
   shortcutError: string | null;
+  currentModel?: string | null;
 }
 
 const THEMES: { value: ThemeMode; label: string; icon: React.ElementType }[] = [
@@ -48,6 +49,7 @@ export function SettingsDialog({
   onCheckBinary,
   onPickDirectory,
   shortcutError,
+  currentModel,
 }: SettingsDialogProps) {
   const [draft, setDraft] = React.useState<Settings>(settings);
   const [saving, setSaving] = React.useState(false);
@@ -195,8 +197,9 @@ export function SettingsDialog({
               spellCheck={false}
             />
             <p className="text-[11px] leading-relaxed text-muted-foreground">
-              Передаётся в opencode как <code>--model</code>. Пусто — модель
-              OpenCode по умолчанию.
+              Модель также выбирается в шапке окна. Пусто — используется
+              текущая модель из настроек OpenCode
+              {currentModel ? ` (сейчас: ${currentModel})` : ""}.
             </p>
           </section>
 

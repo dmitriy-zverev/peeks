@@ -1,12 +1,16 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tauri::{AppHandle, Emitter, LogicalPosition, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewWindow};
+
+pub const WINDOW_WIDTH: f64 = 720.0;
+const DEFAULT_WINDOW_HEIGHT: f64 = 126.0;
 
 static STARTED: AtomicBool = AtomicBool::new(false);
 
-/// Position the window horizontally centered, near the top of the active screen
-/// (Spotlight style). The window keeps its top edge, so growing it expands downward.
-pub fn position_window(window: &WebviewWindow) {
+/// Center the window on the active screen. `height_override` lets the resize
+/// animation pass the exact logical height so the window stays centered while
+/// it grows or shrinks.
+pub fn position_window(window: &WebviewWindow, height_override: Option<f64>) {
     let monitor = window
         .current_monitor()
         .ok()
@@ -23,11 +27,19 @@ pub fn position_window(window: &WebviewWindow) {
     let win_scale = window.scale_factor().unwrap_or(scale);
     let (win_w, win_h) = window
         .outer_size()
-        .map(|s| (s.width as f64 / win_scale, s.height as f64 / win_scale))
-        .unwrap_or((720.0, 124.0));
+        .map(|s| {
+            (
+                WINDOW_WIDTH,
+                height_override.unwrap_or(s.height as f64 / win_scale),
+            )
+        })
+        .unwrap_or((
+            WINDOW_WIDTH,
+            height_override.unwrap_or(DEFAULT_WINDOW_HEIGHT),
+        ));
 
     let x = monitor_x + (monitor_w - win_w) / 2.0;
-    let y = monitor_y + (monitor_h - win_h) * 0.16;
+    let y = monitor_y + (monitor_h - win_h) / 2.0;
     let _ = window.set_position(LogicalPosition::new(x.round(), y.round()));
 }
 
@@ -36,7 +48,7 @@ pub fn show(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    position_window(&window);
+    position_window(&window, None);
     let _ = window.show();
     let _ = window.set_focus();
     let _ = app.emit("window-shown", ());
@@ -64,6 +76,17 @@ pub fn toggle(app: &AppHandle) {
     } else {
         show(app);
     }
+}
+
+/// Resize the window to the given logical height and keep it centered on screen.
+#[tauri::command]
+pub fn set_window_height(app: AppHandle, height: f64) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let height = height.clamp(80.0, 2000.0);
+    let _ = window.set_size(LogicalSize::new(WINDOW_WIDTH, height));
+    position_window(&window, Some(height));
 }
 
 #[tauri::command]
