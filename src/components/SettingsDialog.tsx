@@ -5,6 +5,8 @@ import {
   AlertCircle,
   BookOpen,
   CheckCircle2,
+  CircleHelp,
+  Download,
   FolderOpen,
   Loader2,
   Minus,
@@ -18,7 +20,11 @@ import {
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Separator } from "@/components/ui/separator";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import { useT, type Language } from "@/lib/i18n";
 import type {
   BinaryStatus,
@@ -131,13 +137,13 @@ type UpdateState =
   | { kind: "idle" }
   | { kind: "checking" }
   | { kind: "uptodate" }
-  | { kind: "available"; info: UpdateInfo }
   | {
       kind: "downloading";
       version: string;
       downloaded: number;
       total: number | null;
     }
+  | { kind: "ready"; version: string }
   | { kind: "installing"; version: string }
   | { kind: "error"; message: string };
 
@@ -168,6 +174,49 @@ const LANGUAGES: { value: Language; label: string }[] = [
   { value: "en", label: "English" },
 ];
 
+function HelpHint({ text }: { text: string }) {
+  const t = useT();
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-label={t("settings.helpAria")}
+          className="inline-grid size-4 shrink-0 place-items-center rounded-full text-muted-foreground/70 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          <CircleHelp className="size-3.5" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent
+        side="top"
+        className="max-w-[280px] leading-relaxed whitespace-normal"
+      >
+        {text}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+function Field({
+  label,
+  help,
+  children,
+}: {
+  label: string;
+  help: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="space-y-1.5">
+      <div className="flex items-center gap-1.5">
+        <span className="fs-ui font-medium">{label}</span>
+        <HelpHint text={help} />
+      </div>
+      {children}
+    </section>
+  );
+}
+
 export function SettingsDialog({
   open,
   onOpenChange,
@@ -194,7 +243,7 @@ export function SettingsDialog({
   const [recordingHotkey, setRecordingHotkey] =
     React.useState<HotkeyField | null>(null);
 
-  // Capture the next key combination while a hotkey field is in recording mode.
+  // Capture the next key combination while a hotkey field is recording.
   React.useEffect(() => {
     if (!recordingHotkey) return;
     const handler = (event: KeyboardEvent) => {
@@ -218,18 +267,29 @@ export function SettingsDialog({
     return () => window.removeEventListener("keydown", handler, true);
   }, [recordingHotkey]);
 
-  // Cancel recording when the dialog closes.
   React.useEffect(() => {
     if (!open) setRecordingHotkey(null);
   }, [open]);
 
-  const checkUpdates = React.useCallback(async () => {
+  const checkAndDownload = React.useCallback(async () => {
     if (updateBusyRef.current) return;
     updateBusyRef.current = true;
     setUpdateState({ kind: "checking" });
     try {
       const info = await invoke<UpdateInfo | null>("check_update");
-      setUpdateState(info ? { kind: "available", info } : { kind: "uptodate" });
+      if (!info) {
+        setUpdateState({ kind: "uptodate" });
+        updateBusyRef.current = false;
+        return;
+      }
+      setUpdateState({
+        kind: "downloading",
+        version: info.version,
+        downloaded: 0,
+        total: null,
+      });
+      const version = await invoke<string>("download_update");
+      setUpdateState({ kind: "ready", version });
     } catch (err) {
       setUpdateState({ kind: "error", message: describeError(err) });
     } finally {
@@ -240,12 +300,7 @@ export function SettingsDialog({
   const installUpdate = React.useCallback(async (version: string) => {
     if (updateBusyRef.current) return;
     updateBusyRef.current = true;
-    setUpdateState({
-      kind: "downloading",
-      version,
-      downloaded: 0,
-      total: null,
-    });
+    setUpdateState({ kind: "installing", version });
     try {
       await invoke("install_update");
       setUpdateState({ kind: "idle" });
@@ -263,8 +318,7 @@ export function SettingsDialog({
     listen<UpdateProgress>("update-progress", (event) => {
       const payload = event.payload;
       setUpdateState((prev) => {
-        if (prev.kind !== "downloading") return prev;
-        if (payload.finished) return { kind: "installing", version: prev.version };
+        if (prev.kind !== "downloading" || payload.finished) return prev;
         return {
           ...prev,
           downloaded: payload.downloaded,
@@ -286,11 +340,6 @@ export function SettingsDialog({
   React.useEffect(() => {
     if (!open) return;
     setUpdateState({ kind: "idle" });
-    void checkUpdates();
-  }, [open, checkUpdates]);
-
-  React.useEffect(() => {
-    if (!open) return;
     setDraft(settings);
     setSaveError(null);
     let cancelled = false;
@@ -302,6 +351,13 @@ export function SettingsDialog({
       .finally(() => {
         if (!cancelled) setChecking(false);
       });
+    void invoke<boolean>("get_autostart")
+      .then((enabled) => {
+        if (!cancelled) {
+          setDraft((prev) => ({ ...prev, launchAtLogin: enabled }));
+        }
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -359,21 +415,29 @@ export function SettingsDialog({
   };
 
   const visibleError = saveError ?? shortcutError;
+  const modelHelp = `${t("settings.modelHint")}${
+    currentModel ? t("settings.modelNow", { model: currentModel }) : ""
+  }.`;
+  const progressPercent =
+    updateState.kind === "downloading" && updateState.total
+      ? Math.min(
+          100,
+          Math.round((updateState.downloaded / updateState.total) * 100),
+        )
+      : 0;
+  const isDownloading = updateState.kind === "downloading";
+  const updateControlButtonClass =
+    "h-7 w-full gap-1.5 px-2.5 fs-ui-sm";
 
   return (
-    <div className="spotlight-card flex h-full w-full flex-col overflow-hidden rounded-2xl">
-      <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border/60 px-5 py-4">
-        <div className="flex flex-col gap-1.5">
-          <h2 className="fs-ui-lg font-semibold">{t("settings.title")}</h2>
-          <p className="fs-ui text-muted-foreground">
-            {t("settings.subtitle")}
-          </p>
-        </div>
+    <div className="flex h-full w-full flex-col overflow-hidden bg-card text-card-foreground">
+      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 px-5 py-3">
+        <h2 className="fs-ui-lg font-semibold">{t("settings.title")}</h2>
         <Button
           type="button"
           variant="ghost"
           size="icon-sm"
-          className="-mr-1 -mt-1 size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+          className="-mr-1.5 size-7 shrink-0 rounded-lg text-muted-foreground hover:bg-muted/60 hover:text-foreground"
           aria-label={t("settings.closeAria")}
           onClick={() => onOpenChange(false)}
           disabled={saving}
@@ -382,461 +446,463 @@ export function SettingsDialog({
         </Button>
       </div>
 
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
-          <section className="space-y-1.5">
-            <label
-              htmlFor="settings-workspace"
-              className="fs-ui font-medium"
-            >
-              {t("settings.defaultWorkspace")}
-            </label>
-            <div className="flex gap-1.5">
-              <Input
-                id="settings-workspace"
-                value={draft.defaultWorkspace}
-                onChange={(event) =>
-                  update("defaultWorkspace", event.target.value)
-                }
-                placeholder="~/Projects"
-                className="h-8 fs-ui-md"
-                spellCheck={false}
-              />
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8 shrink-0 gap-1.5"
-                onClick={handlePickDefault}
-              >
-                <FolderOpen className="size-3.5" />
-                {t("settings.choose")}
-              </Button>
-            </div>
-            <p className="fs-ui-sm leading-relaxed text-muted-foreground">
-              {t("settings.defaultWorkspaceHint")}
-            </p>
-          </section>
-
-          <section className="space-y-1.5">
-            <label
-              htmlFor="settings-model"
-              className="fs-ui font-medium"
-            >
-              {t("settings.model")}
-            </label>
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+        <Field
+          label={t("settings.defaultWorkspace")}
+          help={t("settings.defaultWorkspaceHint")}
+        >
+          <div className="flex gap-1.5">
             <Input
-              id="settings-model"
-              value={draft.model}
-              onChange={(event) => update("model", event.target.value)}
-              placeholder="provider/model#variant"
-              className="h-8 font-mono fs-ui"
+              id="settings-workspace"
+              aria-label={t("settings.defaultWorkspace")}
+              value={draft.defaultWorkspace}
+              onChange={(event) =>
+                update("defaultWorkspace", event.target.value)
+              }
+              placeholder="~/Projects"
+              className="h-8 fs-ui-md"
               spellCheck={false}
             />
-            <p className="fs-ui-sm leading-relaxed text-muted-foreground">
-              {t("settings.modelHint")}
-              {currentModel
-                ? t("settings.modelNow", { model: currentModel })
-                : ""}
-              .
-            </p>
-          </section>
-
-          <section className="space-y-1.5">
-            <label
-              htmlFor="settings-flags"
-              className="fs-ui font-medium"
-            >
-              {t("settings.flags")}
-            </label>
-            <Input
-              id="settings-flags"
-              value={draft.extraArgs}
-              onChange={(event) => update("extraArgs", event.target.value)}
-              placeholder="--auto --agent build"
-              className="h-8 font-mono fs-ui"
-              spellCheck={false}
-            />
-            <p className="fs-ui-sm leading-relaxed text-muted-foreground">
-              {t("settings.flagsHint")}
-            </p>
-          </section>
-
-          <Separator />
-
-          <section className="space-y-1.5">
-            <label
-              htmlFor="settings-binary"
-              className="fs-ui font-medium"
-            >
-              {t("settings.binary")}
-            </label>
-            <div className="flex gap-1.5">
-              <Input
-                id="settings-binary"
-                value={draft.opencodePath}
-                onChange={(event) => update("opencodePath", event.target.value)}
-                placeholder={t("settings.binaryPlaceholder")}
-                className="h-8 font-mono fs-ui"
-                spellCheck={false}
-              />
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8 shrink-0 gap-1.5"
-                onClick={handleCheck}
-                disabled={checking}
-              >
-                {checking ? (
-                  <Loader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="size-3.5" />
-                )}
-                {t("settings.check")}
-              </Button>
-            </div>
-            {binaryStatus && (
-              <div
-                className={cn(
-                  "flex items-start gap-1.5 rounded-md px-2 py-1.5 fs-ui-sm leading-relaxed",
-                  binaryStatus.ok
-                    ? "bg-muted/70 text-foreground"
-                    : "bg-destructive/10 text-destructive",
-                )}
-              >
-                {binaryStatus.ok ? (
-                  <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" />
-                ) : (
-                  <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-                )}
-                <span className="break-all">
-                  {binaryStatus.ok
-                    ? t("settings.found", { path: binaryStatus.path ?? "" })
-                    : binaryStatus.message}
-                </span>
-              </div>
-            )}
-            <p className="fs-ui-sm leading-relaxed text-muted-foreground">
-              {t("settings.binaryHint")}
-            </p>
             <Button
               type="button"
-              variant="ghost"
-              size="xs"
-              className="h-6 gap-1.5 px-1.5 fs-ui-sm text-muted-foreground hover:text-foreground"
-              onClick={onOpenGuide}
+              variant="outline"
+              size="sm"
+              className="h-8 shrink-0 gap-1.5"
+              onClick={handlePickDefault}
             >
-              <BookOpen className="size-3.5" />
-              {t("settings.setupGuideLink")}
+              <FolderOpen className="size-3.5" />
+              {t("settings.choose")}
             </Button>
-          </section>
+          </div>
+        </Field>
 
-          <Separator />
+        <Field label={t("settings.model")} help={modelHelp}>
+          <Input
+            id="settings-model"
+            aria-label={t("settings.model")}
+            value={draft.model}
+            onChange={(event) => update("model", event.target.value)}
+            placeholder="provider/model#variant"
+            className="h-8 font-mono fs-ui"
+            spellCheck={false}
+          />
+        </Field>
 
-          <section className="space-y-2.5">
-            <h3 className="fs-ui font-medium">{t("settings.hotkeys")}</h3>
-            <div className="grid grid-cols-2 gap-3">
-              {(
-                [
-                  {
-                    field: "toggle" as const,
-                    label: t("settings.hotkeyToggle"),
-                    value: draft.hotkeyToggle,
-                  },
-                  {
-                    field: "screenshot" as const,
-                    label: t("settings.hotkeyScreenshot"),
-                    value: draft.hotkeyScreenshot,
-                  },
-                ]
-              ).map(({ field, label, value }) => {
-                const recording = recordingHotkey === field;
-                return (
-                  <div key={field} className="space-y-1">
-                    <span className="fs-ui-sm text-muted-foreground">
-                      {label}
-                    </span>
-                    <div className="flex items-stretch gap-1.5">
-                      <div
-                        aria-live="polite"
-                        className={cn(
-                          "flex h-8 min-w-0 flex-1 items-center rounded-md border px-2.5 font-mono fs-ui",
-                          recording
-                            ? "border-ring bg-muted/40 text-muted-foreground"
-                            : "border-input bg-transparent text-foreground",
-                        )}
-                      >
-                        <span className="truncate">
-                          {recording
-                            ? t("settings.hotkeyRecording")
-                            : prettyShortcut(value)}
-                        </span>
-                      </div>
-                      <Button
-                        type="button"
-                        variant={recording ? "secondary" : "outline"}
-                        size="sm"
-                        className="h-8 shrink-0 px-2.5 fs-ui"
-                        aria-label={
-                          recording
-                            ? t("settings.hotkeyCancelAria", { label })
-                            : t("settings.hotkeyAssignAria", { label })
-                        }
-                        onClick={(event) => {
-                          event.currentTarget.blur();
-                          setRecordingHotkey(recording ? null : field);
-                        }}
-                      >
-                        {recording
-                          ? t("common.cancel")
-                          : t("settings.hotkeyAssign")}
-                      </Button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            <p className="fs-ui-sm leading-relaxed text-muted-foreground">
-              {t("settings.hotkeyHint")}
+        <Field label={t("settings.flags")} help={t("settings.flagsHint")}>
+          <Input
+            id="settings-flags"
+            aria-label={t("settings.flags")}
+            value={draft.extraArgs}
+            onChange={(event) => update("extraArgs", event.target.value)}
+            placeholder="--auto --agent build"
+            className="h-8 font-mono fs-ui"
+            spellCheck={false}
+          />
+        </Field>
+
+        <Field label={t("settings.binary")} help={t("settings.binaryHint")}>
+          <div className="flex gap-1.5">
+            <Input
+              id="settings-binary"
+              aria-label={t("settings.binary")}
+              value={draft.opencodePath}
+              onChange={(event) => update("opencodePath", event.target.value)}
+              placeholder={t("settings.binaryPlaceholder")}
+              className="h-8 font-mono fs-ui"
+              spellCheck={false}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-8 shrink-0 gap-1.5"
+              onClick={handleCheck}
+              disabled={checking}
+            >
+              {checking ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <CheckCircle2 className="size-3.5" />
+              )}
+              {t("settings.check")}
+            </Button>
+          </div>
+          {binaryStatus && (
+            <p
+              className={cn(
+                "flex items-start gap-1.5 fs-ui-sm leading-relaxed",
+                binaryStatus.ok ? "text-muted-foreground" : "text-destructive",
+              )}
+            >
+              {binaryStatus.ok ? (
+                <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" />
+              ) : (
+                <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+              )}
+              <span className="break-all">
+                {binaryStatus.ok
+                  ? t("settings.found", { path: binaryStatus.path ?? "" })
+                  : binaryStatus.message}
+              </span>
             </p>
-          </section>
+          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="h-6 gap-1.5 px-0 fs-ui-sm text-muted-foreground hover:bg-transparent hover:text-foreground"
+            onClick={onOpenGuide}
+          >
+            <BookOpen className="size-3.5" />
+            {t("settings.setupGuideLink")}
+          </Button>
+        </Field>
 
-          <Separator />
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="fs-ui font-medium">
+              {t("settings.launchAtLogin")}
+            </span>
+            <HelpHint text={t("settings.launchAtLoginHelp")} />
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={draft.launchAtLogin}
+            aria-label={t("settings.launchAtLogin")}
+            onClick={() => update("launchAtLogin", !draft.launchAtLogin)}
+            className={cn(
+              "relative h-5 w-9 shrink-0 rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+              draft.launchAtLogin
+                ? "border-primary bg-primary"
+                : "border-input bg-muted",
+            )}
+          >
+            <span
+              className={cn(
+                "absolute top-0.5 size-3.5 rounded-full bg-background transition-transform",
+                draft.launchAtLogin
+                  ? "translate-x-[18px]"
+                  : "translate-x-0.5",
+              )}
+            />
+          </button>
+        </div>
 
-          <section className="space-y-2">
-            <h3 className="fs-ui font-medium">{t("settings.theme")}</h3>
-            <div
-              className="flex gap-1.5"
-              role="group"
-              aria-label={t("settings.theme")}
-            >
-              {THEMES.map((theme) => {
-                const Icon = theme.icon;
-                const active = draft.theme === theme.value;
-                return (
-                  <Button
-                    key={theme.value}
-                    type="button"
-                    variant={active ? "default" : "outline"}
-                    size="sm"
-                    aria-pressed={active}
-                    className="h-8 flex-1 gap-1.5"
-                    onClick={() => update("theme", theme.value)}
-                  >
-                    <Icon className="size-3.5" />
-                    {t(theme.labelKey)}
-                  </Button>
-                );
-              })}
-            </div>
-          </section>
-
-          <Separator />
-
-          <section className="space-y-2">
-            <h3 className="fs-ui font-medium">{t("settings.language")}</h3>
-            <div
-              className="flex gap-1.5"
-              role="group"
-              aria-label={t("settings.language")}
-            >
-              {LANGUAGES.map((language) => {
-                const active = draft.language === language.value;
-                return (
-                  <Button
-                    key={language.value}
-                    type="button"
-                    variant={active ? "default" : "outline"}
-                    size="sm"
-                    aria-pressed={active}
-                    className="h-8 flex-1"
-                    onClick={() => update("language", language.value)}
-                  >
-                    {language.label}
-                  </Button>
-                );
-              })}
-            </div>
-          </section>
-
-          <Separator />
-
-          <section className="space-y-2.5">
-            <h3 className="fs-ui font-medium">{t("settings.font")}</h3>
-            <div className="space-y-1.5">
-              <label
-                htmlFor="settings-font-size"
-                className="fs-ui-sm text-muted-foreground"
-              >
-                {t("settings.fontSize")}
-              </label>
-              <div className="flex items-center gap-1.5">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon-sm"
-                  className="size-8"
-                  aria-label={t("settings.decreaseAria")}
-                  onClick={() =>
-                    update("fontSize", clampFontSize(draft.fontSize - 1))
-                  }
-                >
-                  <Minus className="size-3.5" />
-                </Button>
-                <div className="relative">
-                  <Input
-                    id="settings-font-size"
-                    type="number"
-                    min={MIN_FONT_SIZE}
-                    max={MAX_FONT_SIZE}
-                    step={1}
-                    value={draft.fontSize}
-                    onChange={(event) => {
-                      const value = event.target.valueAsNumber;
-                      if (Number.isNaN(value)) return;
-                      update("fontSize", clampFontSize(value));
-                    }}
-                    className="h-8 w-[78px] pr-7 text-center fs-ui-md"
-                  />
-                  <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 fs-ui-sm text-muted-foreground">
-                    px
+        <Field label={t("settings.hotkeys")} help={t("settings.hotkeyHint")}>
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                {
+                  field: "toggle" as const,
+                  label: t("settings.hotkeyToggle"),
+                  value: draft.hotkeyToggle,
+                },
+                {
+                  field: "screenshot" as const,
+                  label: t("settings.hotkeyScreenshot"),
+                  value: draft.hotkeyScreenshot,
+                },
+              ]
+            ).map(({ field, label, value }) => {
+              const recording = recordingHotkey === field;
+              return (
+                <div key={field} className="space-y-1">
+                  <span className="fs-ui-sm text-muted-foreground">
+                    {label}
                   </span>
+                  <div className="flex items-stretch gap-1.5">
+                    <div
+                      aria-live="polite"
+                      className={cn(
+                        "flex h-8 min-w-0 flex-1 items-center rounded-md border px-2.5 font-mono fs-ui",
+                        recording
+                          ? "border-ring bg-muted/40 text-muted-foreground"
+                          : "border-input bg-transparent text-foreground",
+                      )}
+                    >
+                      <span className="truncate">
+                        {recording
+                          ? t("settings.hotkeyRecording")
+                          : prettyShortcut(value)}
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      variant={recording ? "secondary" : "outline"}
+                      size="sm"
+                      className="h-8 shrink-0 px-2.5 fs-ui"
+                      aria-label={
+                        recording
+                          ? t("settings.hotkeyCancelAria", { label })
+                          : t("settings.hotkeyAssignAria", { label })
+                      }
+                      onClick={(event) => {
+                        event.currentTarget.blur();
+                        setRecordingHotkey(recording ? null : field);
+                      }}
+                    >
+                      {recording
+                        ? t("common.cancel")
+                        : t("settings.hotkeyAssign")}
+                    </Button>
+                  </div>
                 </div>
+              );
+            })}
+          </div>
+        </Field>
+
+        <Field label={t("settings.theme")} help={t("settings.themeHelp")}>
+          <div
+            className="flex gap-1.5"
+            role="group"
+            aria-label={t("settings.theme")}
+          >
+            {THEMES.map((theme) => {
+              const Icon = theme.icon;
+              const active = draft.theme === theme.value;
+              return (
                 <Button
+                  key={theme.value}
                   type="button"
-                  variant="outline"
-                  size="icon-sm"
-                  className="size-8"
-                  aria-label={t("settings.increaseAria")}
-                  onClick={() =>
-                    update("fontSize", clampFontSize(draft.fontSize + 1))
-                  }
+                  variant={active ? "default" : "outline"}
+                  size="sm"
+                  aria-pressed={active}
+                  className="h-8 flex-1 gap-1.5"
+                  onClick={() => update("theme", theme.value)}
                 >
-                  <Plus className="size-3.5" />
+                  <Icon className="size-3.5" />
+                  {t(theme.labelKey)}
                 </Button>
-                <span className="fs-ui-sm text-muted-foreground">
-                  {t("settings.fontSizeDefault", { size: DEFAULT_FONT_SIZE })}
-                </span>
-              </div>
-              <p className="fs-ui-sm leading-relaxed text-muted-foreground">
-                {t("settings.fontSizeHint", {
+              );
+            })}
+          </div>
+        </Field>
+
+        <Field
+          label={t("settings.language")}
+          help={t("settings.languageHelp")}
+        >
+          <div
+            className="flex gap-1.5"
+            role="group"
+            aria-label={t("settings.language")}
+          >
+            {LANGUAGES.map((language) => {
+              const active = draft.language === language.value;
+              return (
+                <Button
+                  key={language.value}
+                  type="button"
+                  variant={active ? "default" : "outline"}
+                  size="sm"
+                  aria-pressed={active}
+                  className="h-8 flex-1"
+                  onClick={() => update("language", language.value)}
+                >
+                  {language.label}
+                </Button>
+              );
+            })}
+          </div>
+        </Field>
+
+        <Field
+          label={t("settings.font")}
+          help={t("settings.fontFamilyHint")}
+        >
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              className="size-8 shrink-0"
+              aria-label={t("settings.decreaseAria")}
+              onClick={() =>
+                update("fontSize", clampFontSize(draft.fontSize - 1))
+              }
+            >
+              <Minus className="size-3.5" />
+            </Button>
+            <div className="relative">
+              <Input
+                id="settings-font-size"
+                aria-label={t("settings.fontSize")}
+                type="number"
+                min={MIN_FONT_SIZE}
+                max={MAX_FONT_SIZE}
+                step={1}
+                value={draft.fontSize}
+                onChange={(event) => {
+                  const value = event.target.valueAsNumber;
+                  if (Number.isNaN(value)) return;
+                  update("fontSize", clampFontSize(value));
+                }}
+                className="h-8 w-[78px] pr-7 text-center fs-ui-md"
+              />
+              <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 fs-ui-sm text-muted-foreground">
+                px
+              </span>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-sm"
+              className="size-8 shrink-0"
+              aria-label={t("settings.increaseAria")}
+              onClick={() =>
+                update("fontSize", clampFontSize(draft.fontSize + 1))
+              }
+            >
+              <Plus className="size-3.5" />
+            </Button>
+            <span className="ml-1 flex items-center gap-1 fs-ui-sm text-muted-foreground">
+              {t("settings.fontSizeDefault", { size: DEFAULT_FONT_SIZE })}
+              <HelpHint
+                text={t("settings.fontSizeHint", {
                   min: MIN_FONT_SIZE,
                   max: MAX_FONT_SIZE,
                 })}
-              </p>
-            </div>
-            <div className="space-y-1.5">
-              <label
-                htmlFor="settings-font-family"
-                className="fs-ui-sm text-muted-foreground"
-              >
-                {t("settings.fontFamily")}
-              </label>
-              <Input
-                id="settings-font-family"
-                value={draft.fontFamily}
-                onChange={(event) => update("fontFamily", event.target.value)}
-                placeholder={DEFAULT_FONT_FAMILY}
-                className="h-8 fs-ui-md"
-                spellCheck={false}
               />
-              <p className="fs-ui-sm leading-relaxed text-muted-foreground">
-                {t("settings.fontFamilyHint")}
-              </p>
-            </div>
-          </section>
-
-          {visibleError && (
-            <div className="flex items-start gap-1.5 rounded-md bg-destructive/10 px-2.5 py-2 fs-ui-sm leading-relaxed text-destructive">
-              <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-              <span className="break-words">{visibleError}</span>
-            </div>
-          )}
-        </div>
-
-      <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border/60 bg-muted/35 px-5 py-3">
-        <div className="mr-auto flex min-w-0 flex-col gap-0.5">
-          <div className="flex items-center gap-2">
-            <span className="fs-ui-sm text-muted-foreground">
-              {t("settings.version", { version: __APP_VERSION__ })}
             </span>
-            {updateState.kind === "checking" && (
-              <span className="flex items-center gap-1 fs-ui-sm text-muted-foreground">
-                <Loader2 className="size-3 animate-spin" />
-                {t("settings.updateChecking")}
-              </span>
-            )}
-            {updateState.kind === "uptodate" && (
-              <span className="fs-ui-sm text-muted-foreground">
-                {t("settings.updateLatest")}
-              </span>
-            )}
-            {updateState.kind === "available" && (
-              <>
-                <span
-                  className="fs-ui-sm font-medium text-foreground"
-                  title={updateState.info.notes || undefined}
+          </div>
+          <Input
+            id="settings-font-family"
+            aria-label={t("settings.fontFamily")}
+            value={draft.fontFamily}
+            onChange={(event) => update("fontFamily", event.target.value)}
+            placeholder={DEFAULT_FONT_FAMILY}
+            className="mt-1.5 h-8 fs-ui-md"
+            spellCheck={false}
+          />
+        </Field>
+
+        {visibleError && (
+          <div className="flex items-start gap-1.5 rounded-md bg-destructive/10 px-2.5 py-2 fs-ui-sm leading-relaxed text-destructive">
+            <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+            <span className="break-words">{visibleError}</span>
+          </div>
+        )}
+      </div>
+
+      <div className="flex shrink-0 items-center gap-3 border-t border-border/60 px-5 py-3">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <span className="shrink-0 fs-ui-sm text-muted-foreground">
+            {t("settings.version", { version: __APP_VERSION__ })}
+          </span>
+          <div className="flex h-7 w-[240px] max-w-full items-center">
+            <div
+              className={cn(
+                "relative flex h-7 items-center overflow-hidden rounded-md transition-[width] duration-500 ease-out",
+                isDownloading ? "w-[240px]" : "w-[196px]",
+              )}
+            >
+              {isDownloading ? (
+                <div
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={progressPercent}
+                  className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-md border border-border bg-muted/40 fs-ui-sm"
                 >
-                  {t("settings.updateAvailable", {
-                    version: updateState.info.version,
-                  })}
-                </span>
+                  <div
+                    className="absolute inset-y-0 left-0 bg-primary/15 transition-[width] duration-200 ease-linear"
+                    style={{ width: `${progressPercent}%` }}
+                  />
+                  <span className="relative z-10 flex items-center gap-1.5 text-foreground">
+                    {updateState.total === null && (
+                      <Loader2 className="size-3 animate-spin" />
+                    )}
+                    {t("settings.updateDownloading", {
+                      percent:
+                        updateState.total === null
+                          ? "…"
+                          : progressPercent,
+                    })}
+                  </span>
+                </div>
+              ) : updateState.kind === "checking" ? (
                 <Button
                   type="button"
-                  size="xs"
-                  className="h-5 gap-1 px-1.5 fs-ui-sm"
-                  onClick={() => void installUpdate(updateState.info.version)}
+                  variant="outline"
+                  size="sm"
+                  disabled
+                  className={updateControlButtonClass}
                 >
-                  {t("settings.updateInstall")}
+                  <Loader2 className="size-3.5 animate-spin" />
+                  <span className="truncate">
+                    {t("settings.updateChecking")}
+                  </span>
                 </Button>
-              </>
-            )}
-            {updateState.kind === "downloading" && (
-              <span className="fs-ui-sm text-muted-foreground">
-                {t("settings.updateDownloading")}{" "}
-                {updateState.total
-                  ? `${Math.min(100, Math.round((updateState.downloaded / updateState.total) * 100))}%`
-                  : "…"}
-              </span>
-            )}
-            {updateState.kind === "installing" && (
-              <span className="fs-ui-sm text-muted-foreground">
-                {t("settings.updateInstalling")}
-              </span>
-            )}
-            {updateState.kind === "error" && (
-              <>
-                <span
-                  className="max-w-[220px] truncate fs-ui-sm text-destructive"
+              ) : updateState.kind === "ready" ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  className={updateControlButtonClass}
+                  onClick={() => void installUpdate(updateState.version)}
+                >
+                  <Download className="size-3.5 shrink-0" />
+                  <span className="truncate">
+                    {t("settings.updateReady", {
+                      version: updateState.version,
+                    })}
+                  </span>
+                </Button>
+              ) : updateState.kind === "installing" ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled
+                  className={updateControlButtonClass}
+                >
+                  <Loader2 className="size-3.5 animate-spin" />
+                  <span className="truncate">
+                    {t("settings.updateInstalling")}
+                  </span>
+                </Button>
+              ) : updateState.kind === "uptodate" ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className={updateControlButtonClass}
+                  onClick={() => void checkAndDownload()}
+                >
+                  <CheckCircle2 className="size-3.5 shrink-0" />
+                  <span className="truncate">
+                    {t("settings.updateLatest")}
+                  </span>
+                </Button>
+              ) : updateState.kind === "error" ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className={updateControlButtonClass}
                   title={updateState.message}
+                  onClick={() => void checkAndDownload()}
                 >
-                  {t("settings.updateFailed")}
-                </span>
+                  <AlertCircle className="size-3.5 shrink-0 text-destructive" />
+                  <span className="truncate">
+                    {t("settings.updateFailed")}
+                  </span>
+                </Button>
+              ) : (
                 <Button
                   type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="size-5 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                  aria-label={t("settings.updateRetryAria")}
-                  onClick={() => void checkUpdates()}
+                  variant="outline"
+                  size="sm"
+                  className={updateControlButtonClass}
+                  onClick={() => void checkAndDownload()}
                 >
-                  <RefreshCw className="size-3" />
+                  <RefreshCw className="size-3.5 shrink-0" />
+                  <span className="truncate">
+                    {t("settings.updateCheck")}
+                  </span>
                 </Button>
-              </>
-            )}
-            {(updateState.kind === "idle" ||
-              updateState.kind === "uptodate") && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="xs"
-                className="h-5 gap-1 px-1.5 fs-ui-sm text-muted-foreground hover:text-foreground"
-                onClick={() => void checkUpdates()}
-              >
-                <RefreshCw className="size-3" />
-                {t("settings.updateCheck")}
-              </Button>
-            )}
+              )}
+            </div>
           </div>
         </div>
         <Button

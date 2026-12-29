@@ -315,7 +315,9 @@ AppKit создавал основное окно уже в режиме accesso
 | `check_opencode` | `binary?: string` | `{ ok, path, message }` |
 | `check_opencode_auth` | `binary?: string` | `boolean` (есть ли подключения провайдеров) |
 | `check_update` | — | `{ version, notes, date } \| null` (через `tauri-plugin-updater`) |
-| `install_update` | — | скачивает и устанавливает обновление, перезапускает приложение |
+| `download_update` | — | скачивает обновление в `PendingUpdate`, шлёт `update-progress`, возвращает версию |
+| `install_update` | — | устанавливает скачанные байты и перезапускает приложение |
+| `set_autostart` / `get_autostart` | `enabled` / — | автозапуск через `tauri-plugin-autostart` (macOS `LaunchAgent`) |
 | `get_current_model` | `binary?, workspace?` | `string \| null` |
 | `list_opencode_models` | `binary?, workspace?` | `ModelOption[]` |
 | `get_opencode_palette` | `binary?, workspace?` | `{ commands: CommandOption[], skills: SkillOption[] }` |
@@ -443,8 +445,9 @@ type OpenCodeEvent =
   `tauri.conf.json`. Main-окно через 4 с после гидратации один раз вызывает
   `check_update` и при наличии версии показывает иконку в шапке;
   `SettingsDialog` при открытии проверяет обновления, показывает статус и
-  кнопку «Обновить» (`install_update`, прогресс через событие
-  `update-progress`, затем `app.restart()`). Пункт трея «Проверить
+  кнопку «Проверить обновления»: она превращается в прогресс-бар
+  (`download_update`, прогресс через `update-progress`), затем в кнопку
+  «Установить X.Y.Z» (`install_update`, затем `app.restart()`). Пункт трея «Проверить
   обновления…» открывает настройки. CI собирает universal-сборку, подписывает
   её (`TAURI_SIGNING_PRIVATE_KEY`) и генерирует `latest.json`.
 - **Окно настроек**: `openSettings` закрывает меню/палитру, подавляет

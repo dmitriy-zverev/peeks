@@ -36,6 +36,10 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         .setup(|app| {
             let path_env = login_path_env();
             let data_dir = app
@@ -43,6 +47,7 @@ pub fn run() {
                 .app_data_dir()
                 .unwrap_or_else(|_| std::env::temp_dir().join("com.dmitriy-zverev.snapcode"));
             app.manage(TaskState::new(path_env, data_dir));
+            app.manage(updater::PendingUpdate::default());
             tray::setup_tray(app)?;
             window::configure_main_overlay(app.handle());
 
@@ -52,7 +57,10 @@ pub fn run() {
             opencode::check_opencode,
             opencode::check_opencode_auth,
             updater::check_update,
+            updater::download_update,
             updater::install_update,
+            updater::set_autostart,
+            updater::get_autostart,
             opencode::get_current_model,
             opencode::list_opencode_models,
             opencode_api::get_opencode_palette,

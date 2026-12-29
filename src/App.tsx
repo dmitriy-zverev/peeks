@@ -1715,6 +1715,11 @@ export default function App() {
       settingsRef.current = merged;
       setSettings(merged);
       void refreshBinaryStatus(merged.opencodePath);
+      try {
+        await invoke("set_autostart", { enabled: merged.launchAtLogin });
+      } catch (err) {
+        return tr("app.autostartError", { error: describeError(err) });
+      }
 
       if (ws !== workspaceRef.current) {
         setWorkspace(ws);

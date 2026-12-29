@@ -1,6 +1,11 @@
+use std::sync::Mutex;
+
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_updater::UpdaterExt;
+
+#[derive(Default)]
+pub struct PendingUpdate(pub Mutex<Option<Vec<u8>>>);
 
 fn localized(ru: &str, en: &str) -> String {
     if crate::tray::is_english() {
@@ -52,7 +57,10 @@ pub async fn check_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> 
 }
 
 #[tauri::command]
-pub async fn install_update(app: AppHandle) -> Result<(), String> {
+pub async fn download_update(
+    app: AppHandle,
+    state: State<'_, PendingUpdate>,
+) -> Result<String, String> {
     let updater = app.updater().map_err(|err| {
         format!(
             "{}: {err}",
@@ -72,14 +80,14 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
         )
     })?
     else {
-        return Ok(());
+        return Err(localized("Обновлений нет", "No updates available"));
     };
 
     let progress_app = app.clone();
-    let mut downloaded = 0u64;
     let finished_app = app.clone();
-    update
-        .download_and_install(
+    let mut downloaded = 0u64;
+    let bytes = update
+        .download(
             move |chunk_length, content_length| {
                 downloaded += chunk_length as u64;
                 let _ = progress_app.emit(
@@ -106,12 +114,94 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
         .map_err(|err| {
             format!(
                 "{}: {err}",
-                localized(
-                    "Не удалось установить обновление",
-                    "Failed to install update"
-                )
+                localized("Не удалось скачать обновление", "Failed to download update")
             )
         })?;
 
+    *state
+        .0
+        .lock()
+        .map_err(|_| "Update state lock poisoned".to_string())? = Some(bytes);
+    Ok(update.version.clone())
+}
+
+#[tauri::command]
+pub async fn install_update(app: AppHandle, state: State<'_, PendingUpdate>) -> Result<(), String> {
+    let bytes = state
+        .0
+        .lock()
+        .map_err(|_| "Update state lock poisoned".to_string())?
+        .take()
+        .ok_or_else(|| {
+            localized(
+                "Обновление ещё не скачано",
+                "Update has not been downloaded yet",
+            )
+        })?;
+    let updater = app.updater().map_err(|err| {
+        format!(
+            "{}: {err}",
+            localized(
+                "Не удалось инициализировать обновления",
+                "Failed to initialize updater"
+            )
+        )
+    })?;
+    let Some(update) = updater.check().await.map_err(|err| {
+        format!(
+            "{}: {err}",
+            localized(
+                "Не удалось проверить обновления",
+                "Failed to check for updates"
+            )
+        )
+    })?
+    else {
+        return Err(localized("Обновлений нет", "No updates available"));
+    };
+
+    update.install(bytes).map_err(|err| {
+        format!(
+            "{}: {err}",
+            localized(
+                "Не удалось установить обновление",
+                "Failed to install update"
+            )
+        )
+    })?;
     app.restart();
+}
+
+#[tauri::command]
+pub fn set_autostart(app: AppHandle, enabled: bool) -> Result<(), String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let manager = app.autolaunch();
+    let result = if enabled {
+        manager.enable()
+    } else {
+        manager.disable()
+    };
+    result.map_err(|err| {
+        format!(
+            "{}: {err}",
+            localized(
+                "Не удалось изменить автозапуск",
+                "Failed to change launch at login"
+            )
+        )
+    })
+}
+
+#[tauri::command]
+pub fn get_autostart(app: AppHandle) -> Result<bool, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch().is_enabled().map_err(|err| {
+        format!(
+            "{}: {err}",
+            localized(
+                "Не удалось проверить автозапуск",
+                "Failed to check launch at login"
+            )
+        )
+    })
 }

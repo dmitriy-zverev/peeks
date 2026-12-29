@@ -213,10 +213,10 @@ export default function SettingsWindow() {
 
   if (!settings) {
     return (
-      <div className="h-screen w-screen overflow-hidden p-3">
+      <div className="h-screen w-screen overflow-hidden bg-card text-card-foreground">
         <div
           aria-busy="true"
-          className="spotlight-card flex h-full w-full flex-col overflow-hidden rounded-2xl"
+          className="flex h-full w-full flex-col overflow-hidden"
         >
           <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border/60 px-5 py-4">
             <div className="space-y-2">
@@ -248,7 +248,7 @@ export default function SettingsWindow() {
 
   return (
     <I18nProvider lang={language}>
-      <div className="h-screen w-screen overflow-hidden p-3">
+      <div className="h-screen w-screen overflow-hidden bg-card text-card-foreground">
         <SettingsDialog
         key={reloadKey}
         open={true}

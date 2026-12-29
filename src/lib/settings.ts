@@ -23,6 +23,7 @@ export interface Settings {
   fontSize: number;
   fontFamily: string;
   language: Language;
+  launchAtLogin: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -38,6 +39,7 @@ export const DEFAULT_SETTINGS: Settings = {
   fontSize: DEFAULT_FONT_SIZE,
   fontFamily: DEFAULT_FONT_FAMILY,
   language: "ru",
+  launchAtLogin: false,
 };
 
 export function clampFontSize(value: unknown): number {
@@ -105,6 +107,7 @@ export function sanitizeSettings(raw: unknown): Settings {
       asString(source.fontFamily, DEFAULT_FONT_FAMILY).trim() ||
       DEFAULT_FONT_FAMILY,
     language: source.language === "en" ? "en" : "ru",
+    launchAtLogin: source.launchAtLogin === true,
   };
 }
 

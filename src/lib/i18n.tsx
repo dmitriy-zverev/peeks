@@ -55,6 +55,7 @@ const en = {
   "app.stopped": "Task stopped.",
   "app.stoppedByUser": "Generation stopped by user.",
   "app.dropOverlay": "Drop image to attach",
+  "app.autostartError": "Failed to change launch at login: {error}",
 
   "settings.title": "Snapcode Settings",
   "settings.subtitle":
@@ -105,14 +106,23 @@ const en = {
   "settings.hotkeyRequired": "Set both hotkeys",
   "settings.version": "Version {version}",
   "settings.updateChecking": "Checking for updates…",
-  "settings.updateLatest": "· up to date",
+  "settings.updateLatest": "Up to date",
   "settings.updateAvailable": "· {version} available",
   "settings.updateInstall": "Update",
-  "settings.updateDownloading": "· downloading",
-  "settings.updateInstalling": "· installing, restarting…",
-  "settings.updateFailed": "· check failed",
+  "settings.updateDownloading": "Downloading… {percent}%",
+  "settings.updateInstalling": "Installing…",
+  "settings.updateFailed": "Update check failed",
   "settings.updateRetryAria": "Retry update check",
   "settings.updateCheck": "Check for updates",
+  "settings.updateReady": "Install {version}",
+  "settings.helpAria": "More info",
+  "settings.launchAtLogin": "Launch at login",
+  "settings.launchAtLoginHelp":
+    "Snapcode starts automatically in the background when you log in to macOS and lives in the menu bar.",
+  "settings.themeHelp":
+    "System follows the macOS appearance. All themes are monochrome: white, black and shades of gray.",
+  "settings.languageHelp":
+    "Language of the interface, tray menu, notifications and hotkey hints.",
   "settingsWindow.closedError": "Settings window closed",
   "settingsWindow.timeoutError": "Snapcode did not respond to saving settings",
   "settingsWindow.pickTitle": "Choose working directory",
@@ -256,6 +266,7 @@ const ru: Record<TranslationKey, string> = {
   "app.stopped": "Задача остановлена.",
   "app.stoppedByUser": "Генерация остановлена пользователем.",
   "app.dropOverlay": "Отпустите изображение, чтобы прикрепить",
+  "app.autostartError": "Не удалось изменить автозапуск: {error}",
 
   "settings.title": "Настройки Snapcode",
   "settings.subtitle":
@@ -306,14 +317,23 @@ const ru: Record<TranslationKey, string> = {
   "settings.hotkeyRequired": "Укажите обе горячие клавиши",
   "settings.version": "Версия {version}",
   "settings.updateChecking": "Проверяем обновления…",
-  "settings.updateLatest": "· последняя версия",
+  "settings.updateLatest": "Последняя версия",
   "settings.updateAvailable": "· доступно {version}",
   "settings.updateInstall": "Обновить",
-  "settings.updateDownloading": "· загрузка",
-  "settings.updateInstalling": "· установка, перезапуск…",
-  "settings.updateFailed": "· не удалось проверить",
+  "settings.updateDownloading": "Загрузка… {percent}%",
+  "settings.updateInstalling": "Установка…",
+  "settings.updateFailed": "Ошибка проверки обновлений",
   "settings.updateRetryAria": "Повторить проверку обновлений",
   "settings.updateCheck": "Проверить обновления",
+  "settings.updateReady": "Установить {version}",
+  "settings.helpAria": "Подробнее",
+  "settings.launchAtLogin": "Запускать при старте системы",
+  "settings.launchAtLoginHelp":
+    "Snapcode будет автоматически запускаться в фоне при входе в macOS и жить в строке меню.",
+  "settings.themeHelp":
+    "Системная следует настройке macOS. Все темы монохромные: белый, чёрный и оттенки серого.",
+  "settings.languageHelp":
+    "Язык интерфейса, меню трея, уведомлений и подсказок горячих клавиш.",
   "settingsWindow.closedError": "Окно настроек закрыто",
   "settingsWindow.timeoutError":
     "Snapcode не ответил на сохранение настроек",
