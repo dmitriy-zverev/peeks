@@ -1416,6 +1416,15 @@ export default function App() {
     displayError !== null ||
     displayCancelled ||
     displayRunning;
+  const liveCardExists = userPrompt.length > 0;
+  const cardTotal =
+    (historyCards?.length ?? 0) + (liveCardExists ? 1 : 0);
+  const cardCurrent =
+    viewedCardIndex !== null ? viewedCardIndex + 1 : cardTotal;
+  const cardPosition =
+    cardTotal > 1 && cardCurrent > 0
+      ? { current: cardCurrent, total: cardTotal }
+      : null;
   // Chat responses expand the window to 600px. Menus use their own anchored
   // layout (open_menu_space/close_menu_space) so the card never moves when a
   // dropdown is opened. Settings live in a separate modal window.
@@ -1709,6 +1718,12 @@ export default function App() {
   cardNavigateRef.current = (direction) => {
     void navigateCards(direction);
   };
+
+  React.useEffect(() => {
+    if (!hydrated || !workspace) return;
+    if (!userPrompt || historyCards !== null) return;
+    void loadSessionCards().catch(() => {});
+  }, [hydrated, workspace, userPrompt, historyCards, loadSessionCards]);
 
   React.useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -2556,6 +2571,7 @@ export default function App() {
                 onPaletteKeyDown={handlePaletteKeyDown}
                 onHistoryNavigate={handleHistoryNavigate}
                 onCardNavigate={(direction) => void navigateCards(direction)}
+                cardPosition={cardPosition}
               />
             </div>
           </PopoverAnchor>

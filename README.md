@@ -316,7 +316,9 @@ opencode service start     # start the service manually
   resets to normal cursor movement.
 - **`Shift+arrows`** (up/left older, down/right newer) flip through the session
   cards: previous prompts with their OpenCode answers, returning to the live
-  exchange at the end. Works even while the input has text.
+  exchange at the end. Works even while the input has text. When a session has
+  more than one card, a compact `5/9` counter appears next to the send button
+  showing the current position and the total number of cards.
 - The header shows the status ("Thinking…", "Running commands…") and a **"Stop"**
   button while a task is running. The input field stays available.
 - If no response starts within ~0.6 s, skeleton loading rows appear instead of

@@ -172,6 +172,8 @@ const en = {
   "input.placeholderMissing": "opencode not found. Open Settings",
   "input.placeholder": "Ask OpenCode… (/ for commands, @ for skills)",
   "input.textareaAria": "Prompt to OpenCode",
+  "input.cardPositionAria": "Card {current} of {total}",
+  "input.cardPositionTooltip": "Card {current} of {total}\nShift+arrows: switch",
   "input.sendAria": "Send",
   "input.sendBusyTooltip":
     "OpenCode is working. Wait for the response or press Stop",
@@ -393,6 +395,8 @@ const ru: Record<TranslationKey, string> = {
   "input.placeholderMissing": "opencode не найден. Откройте настройки",
   "input.placeholder": "Спросите OpenCode… (/ команды, @ скиллы)",
   "input.textareaAria": "Запрос к OpenCode",
+  "input.cardPositionAria": "Карточка {current} из {total}",
+  "input.cardPositionTooltip": "Карточка {current} из {total}\nShift+стрелки: переключение",
   "input.sendAria": "Отправить",
   "input.sendBusyTooltip":
     "OpenCode работает. Дождитесь ответа или нажмите «Стоп»",
