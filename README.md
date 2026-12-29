@@ -1,5 +1,12 @@
 # Snapcode
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-white.svg">
+    <img src="assets/brand/logo.svg" alt="Snapcode" width="320">
+  </picture>
+</p>
+
 **Snapcode** is a lightweight native macOS client for the local
 [OpenCode](https://opencode.ai) CLI agent, in the spirit of Spotlight / Raycast.
 
