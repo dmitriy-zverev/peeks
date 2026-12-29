@@ -2259,7 +2259,7 @@ export default function App() {
             distinguishable without labels. */}
         {hasResponse && userPrompt.length > 0 && (
           <div className="mt-1.5 flex shrink-0 justify-end px-2.5">
-            <div className="flex max-w-[88%] items-start gap-1.5 rounded-2xl rounded-br-md border border-border/60 bg-muted/60 px-2.5 py-1.5">
+            <div className="flex max-w-[88%] flex-col items-start gap-1 rounded-2xl rounded-br-md border border-border/60 bg-muted/60 px-2.5 py-1.5">
               <span className="line-clamp-2 min-w-0 break-words fs-ui leading-[1.45] text-foreground">
                 {userPrompt}
               </span>
