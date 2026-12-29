@@ -1395,7 +1395,7 @@ export default function App() {
         )}
       >
         {/* Header */}
-        <header className="flex h-6 shrink-0 items-center gap-1.5">
+        <header className="flex h-6 shrink-0 items-center gap-1.5 pl-2.5 pr-3">
           <Popover
             open={workspaceOpen}
             onOpenChange={(open) =>
