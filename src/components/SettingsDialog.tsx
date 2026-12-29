@@ -795,7 +795,7 @@ export function SettingsDialog({
             <div
               className={cn(
                 "relative flex h-7 items-center overflow-hidden rounded-md transition-[width] duration-500 ease-out",
-                isDownloading ? "w-[240px]" : "w-[196px]",
+                isDownloading ? "w-[240px]" : "w-[214px]",
               )}
             >
               {isDownloading ? (
