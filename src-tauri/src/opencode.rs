@@ -178,6 +178,19 @@ impl<'de> Deserialize<'de> for ChatEntry {
     }
 }
 
+impl ChatEntry {
+    /// Clear the stored exchange of the active tab while keeping its session
+    /// id, tabs and prompt history intact.
+    fn clear_exchange(&mut self) {
+        self.user_prompt.clear();
+        self.response.clear();
+        self.attachments = 0;
+        self.cancelled = false;
+        self.error = None;
+        self.active_run = None;
+    }
+}
+
 fn parse_session_tab(value: &Value) -> Option<SessionTab> {
     let object = value.as_object()?;
     let text = |key: &str| -> String {
@@ -527,12 +540,7 @@ impl TaskState {
                 if entry.active_tab != existing_id {
                     entry.active_tab = existing_id;
                     entry.session_id = session_id.to_string();
-                    entry.user_prompt.clear();
-                    entry.response.clear();
-                    entry.attachments = 0;
-                    entry.cancelled = false;
-                    entry.error = None;
-                    entry.active_run = None;
+                    entry.clear_exchange();
                 }
                 if !title.is_empty() {
                     entry.tabs[index].title = title.to_string();
@@ -639,6 +647,16 @@ impl TaskState {
         let _ = ensure_entry_tabs(&mut store, workspace);
         let entry = store.entries.get_mut(workspace).unwrap();
         let session_id = session_id.trim();
+        let active_id = entry.active_tab.clone();
+        let Some(active_index) = entry.tabs.iter().position(|tab| tab.id == active_id) else {
+            return;
+        };
+        // Never hijack an active tab that belongs to a different session.
+        let active_session = entry.tabs[active_index].session_id.trim();
+        let can_bind = active_session.is_empty() || active_session == session_id;
+        if !can_bind {
+            return;
+        }
         entry.session_id = session_id.to_string();
         entry.user_prompt = user_prompt.to_string();
         entry.response = response.to_string();
@@ -646,15 +664,13 @@ impl TaskState {
         entry.cancelled = false;
         entry.error = None;
         entry.active_run = None;
-        let active_id = entry.active_tab.clone();
-        if let Some(tab) = entry.tabs.iter_mut().find(|tab| tab.id == active_id) {
-            if !session_id.is_empty() {
-                tab.session_id = session_id.to_string();
-                tab.draft = false;
-            }
-            if tab.title.is_empty() && !entry.user_prompt.trim().is_empty() {
-                tab.title = derive_tab_title(&entry.user_prompt);
-            }
+        let tab = &mut entry.tabs[active_index];
+        if !session_id.is_empty() {
+            tab.session_id = session_id.to_string();
+            tab.draft = false;
+        }
+        if tab.title.is_empty() && !entry.user_prompt.trim().is_empty() {
+            tab.title = derive_tab_title(&entry.user_prompt);
         }
         save_chat_store(&store);
     }
@@ -687,12 +703,7 @@ impl TaskState {
             return;
         };
         entry.session_id.clear();
-        entry.user_prompt.clear();
-        entry.response.clear();
-        entry.attachments = 0;
-        entry.cancelled = false;
-        entry.error = None;
-        entry.active_run = None;
+        entry.clear_exchange();
         let draft = SessionTab::fresh_draft();
         entry.active_tab = draft.id.clone();
         entry.tabs = vec![draft];
@@ -747,17 +758,24 @@ impl TaskState {
         let mut store = self.chat.lock().unwrap();
         let _ = ensure_entry_tabs(&mut store, workspace);
         let entry = store.entries.get_mut(workspace).unwrap();
+        let active_id = entry.active_tab.clone();
+        let active_exchange_untouched = entry.user_prompt.trim().is_empty()
+            && entry.response.trim().is_empty()
+            && entry.error.is_none()
+            && !entry.cancelled
+            && entry.active_run.is_none();
         let target_index = if let Some(index) = entry
             .tabs
             .iter()
             .position(|tab| tab.session_id == session_id)
         {
             index
-        } else if let Some(index) = entry
-            .tabs
-            .iter()
-            .position(|tab| tab.draft && tab.session_id.is_empty() && tab.title.is_empty())
-        {
+        } else if let Some(index) = entry.tabs.iter().position(|tab| {
+            tab.draft
+                && tab.session_id.is_empty()
+                && tab.title.is_empty()
+                && (tab.id != active_id || active_exchange_untouched)
+        }) {
             index
         } else {
             entry.tabs.push(SessionTab {
@@ -823,12 +841,7 @@ impl TaskState {
         entry.active_tab = draft.id.clone();
         entry.tabs.push(draft);
         entry.session_id.clear();
-        entry.user_prompt.clear();
-        entry.response.clear();
-        entry.attachments = 0;
-        entry.cancelled = false;
-        entry.error = None;
-        entry.active_run = None;
+        entry.clear_exchange();
         save_chat_store(&store);
     }
 
@@ -859,12 +872,7 @@ impl TaskState {
         }
         entry.active_tab = tab_id.to_string();
         entry.session_id = target.session_id;
-        entry.user_prompt.clear();
-        entry.response.clear();
-        entry.attachments = 0;
-        entry.cancelled = false;
-        entry.error = None;
-        entry.active_run = None;
+        entry.clear_exchange();
         save_chat_store(&store);
         Ok(true)
     }
@@ -900,12 +908,7 @@ impl TaskState {
             let next = &entry.tabs[next_index];
             entry.active_tab = next.id.clone();
             entry.session_id = next.session_id.clone();
-            entry.user_prompt.clear();
-            entry.response.clear();
-            entry.attachments = 0;
-            entry.cancelled = false;
-            entry.error = None;
-            entry.active_run = None;
+            entry.clear_exchange();
         }
         save_chat_store(&store);
         CloseTabResult { active_changed }
@@ -3694,8 +3697,8 @@ mod tests {
         );
         assert_eq!(reloaded.chat_history("/tmp/ws-a"), vec!["first", "second"]);
 
-        reloaded.chat_set_exchange("/tmp/ws-a", "ses_b", "old prompt", "old response", 2);
-        assert_eq!(reloaded.chat_session("/tmp/ws-a").as_deref(), Some("ses_b"));
+        reloaded.chat_set_exchange("/tmp/ws-a", "ses_a", "old prompt", "old response", 2);
+        assert_eq!(reloaded.chat_session("/tmp/ws-a").as_deref(), Some("ses_a"));
         assert_eq!(
             reloaded.chat_view("/tmp/ws-a").unwrap().response,
             "old response"
@@ -4182,6 +4185,60 @@ mod tests {
         assert_eq!(after.tabs, switched.tabs);
         assert_eq!(after.active_tab, a);
         assert_eq!(after.state.unwrap().response, "external answer");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn set_exchange_does_not_hijack_tab_with_different_session() {
+        let dir = temp_state_dir("tabs_exchange_mismatch");
+        let state = TaskState::new(String::new(), dir.clone());
+        state.chat_open_session_tab("/tmp/ws", "ses_a", "A", "prompt a", "answer a", 0);
+        let before = state.tabs_view("/tmp/ws");
+
+        // A mismatched session id must leave the active tab and exchange intact.
+        state.chat_set_exchange("/tmp/ws", "ses_b", "prompt b", "answer b", 2);
+        let after = state.tabs_view("/tmp/ws");
+        assert_eq!(after.tabs, before.tabs);
+        assert_eq!(after.active_tab, before.active_tab);
+        assert_eq!(state.chat_session("/tmp/ws").as_deref(), Some("ses_a"));
+        let view = state.chat_view("/tmp/ws").unwrap();
+        assert_eq!(view.session_id, "ses_a");
+        assert_eq!(view.user_prompt, "prompt a");
+        assert_eq!(view.response, "answer a");
+        assert_eq!(view.attachments, 0);
+
+        // Matching the active tab still updates its exchange.
+        state.chat_set_exchange("/tmp/ws", "ses_a", "new prompt", "new answer", 1);
+        let view = state.chat_view("/tmp/ws").unwrap();
+        assert_eq!(view.session_id, "ses_a");
+        assert_eq!(view.user_prompt, "new prompt");
+        assert_eq!(view.response, "new answer");
+        assert_eq!(view.attachments, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_session_reuses_only_untouched_draft_tab() {
+        let dir = temp_state_dir("tabs_draft_reuse");
+        let state = TaskState::new(String::new(), dir.clone());
+        let draft_id = state.tabs_view("/tmp/ws").active_tab.clone();
+        // The active draft has an error, so it is no longer untouched.
+        state.chat_start_exchange("/tmp/ws", 1, "", 0);
+        state.chat_update_outcome("/tmp/ws", 1, String::new(), false, Some("boom".into()));
+        state.chat_open_session_tab("/tmp/ws", "ses_a", "A", "pa", "ra", 0);
+        let view = state.tabs_view("/tmp/ws");
+        assert_eq!(view.tabs.len(), 2);
+        assert_eq!(view.tabs[0].id, draft_id);
+        assert!(view.tabs[0].draft);
+        assert_eq!(view.tabs[1].session_id, "ses_a");
+
+        // An untouched inactive draft tab is still reused for a new session.
+        state.chat_open_session_tab("/tmp/ws", "ses_b", "B", "pb", "rb", 0);
+        let view = state.tabs_view("/tmp/ws");
+        assert_eq!(view.tabs.len(), 2);
+        assert_eq!(view.tabs[0].id, draft_id);
+        assert_eq!(view.tabs[0].session_id, "ses_b");
+        assert!(!view.tabs[0].draft);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

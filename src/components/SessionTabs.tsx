@@ -134,7 +134,7 @@ export function SessionTabs({
       onPointerCancel={endDrag}
       onClickCapture={handleClickCapture}
       className={cn(
-        "mt-1 flex h-7 w-full min-w-0 shrink-0 flex-nowrap items-center gap-1 overflow-x-auto overflow-y-hidden px-1 py-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+        "no-scrollbar mt-1 flex h-7 w-full min-w-0 shrink-0 flex-nowrap items-center gap-1 overflow-x-auto overflow-y-hidden px-1 py-0.5",
         dragging && "cursor-grabbing select-none",
       )}
     >
