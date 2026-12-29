@@ -93,6 +93,13 @@ const COMPACT_HEIGHT = 126;
 const EXPANDED_HEIGHT = 600;
 const ATTACHMENTS_EXTRA = 62;
 
+type MenuKind = "workspace" | "model" | "theme";
+const MENU_HEIGHTS: Record<MenuKind, number> = {
+  workspace: 430,
+  model: 540,
+  theme: 220,
+};
+
 const THEME_OPTIONS: {
   value: ThemeMode;
   label: string;
@@ -118,9 +125,9 @@ export default function App() {
   const [settings, setSettings] = React.useState<Settings>(DEFAULT_SETTINGS);
   const [homeDir, setHomeDir] = React.useState("");
   const [workspace, setWorkspace] = React.useState("");
-  const [workspaceOpen, setWorkspaceOpen] = React.useState(false);
-  const [modelOpen, setModelOpen] = React.useState(false);
-  const [themeMenuOpen, setThemeMenuOpen] = React.useState(false);
+  const [openMenu, setOpenMenu] = React.useState<MenuKind | null>(null);
+  const [menuFlipUp, setMenuFlipUp] = React.useState(false);
+  const [menuLift, setMenuLift] = React.useState(0);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [binaryStatus, setBinaryStatus] = React.useState<BinaryStatus | null>(
     null,
@@ -168,6 +175,20 @@ export default function App() {
   const modelsRef = React.useRef<ModelOption[]>([]);
   const modelsKeyRef = React.useRef<string | null>(null);
   const modelsInFlightRef = React.useRef<string | null>(null);
+
+  const workspaceOpen = openMenu === "workspace";
+  const modelOpen = openMenu === "model";
+  const themeMenuOpen = openMenu === "theme";
+  const openMenuRef = React.useRef<MenuKind | null>(openMenu);
+  openMenuRef.current = openMenu;
+  const menuLayoutRef = React.useRef<{ active: boolean; lift: number }>({
+    active: false,
+    lift: 0,
+  });
+  const menuSeqRef = React.useRef(0);
+  const closeOpenMenuRef = React.useRef<() => void>(() => {});
+  const chatExpandedRef = React.useRef(false);
+  const compactHeightRef = React.useRef(COMPACT_HEIGHT);
 
   const currentHeightRef = React.useRef(COMPACT_HEIGHT);
   const animationRef = React.useRef<number | null>(null);
@@ -251,11 +272,63 @@ export default function App() {
     [],
   );
 
-  const handleModelOpenChange = React.useCallback(
-    (open: boolean) => {
-      setModelOpen(open);
-      if (open && workspaceRef.current) {
-        void loadModels(workspaceRef.current, settingsRef.current.opencodePath);
+  /**
+   * Single entry point for opening/closing the workspace/model/theme menus.
+   * When the window is compact, opening a menu temporarily expands the window
+   * while keeping the card pinned at the same screen coordinates. The extra
+   * space goes below the card by default, or above it when there is not enough
+   * room below (the popover then opens upward).
+   */
+  const handleMenuOpenChange = React.useCallback(
+    async (kind: MenuKind, open: boolean) => {
+      const seq = ++menuSeqRef.current;
+      if (open) {
+        if (kind === "model" && workspaceRef.current) {
+          void loadModels(
+            workspaceRef.current,
+            settingsRef.current.opencodePath,
+          );
+        }
+        if (openMenuRef.current === kind) return;
+
+        if (!menuLayoutRef.current.active && !chatExpandedRef.current) {
+          let placement = { flip_up: false, lift: 0 };
+          try {
+            placement = await invoke<{ flip_up: boolean; lift: number }>(
+              "open_menu_space",
+              {
+                compactHeight: compactHeightRef.current,
+                menuHeight: MENU_HEIGHTS[kind],
+              },
+            );
+          } catch {
+            // If the window cannot be expanded, the popover still opens
+            // within the current window bounds.
+          }
+          if (menuSeqRef.current !== seq) return;
+          menuLayoutRef.current = {
+            active: true,
+            lift: placement.lift,
+          };
+          setMenuFlipUp(placement.flip_up);
+          setMenuLift(placement.lift);
+        }
+
+        if (menuSeqRef.current !== seq) return;
+        setOpenMenu(kind);
+      } else {
+        if (openMenuRef.current !== kind) return;
+        setOpenMenu(null);
+        if (menuLayoutRef.current.active) {
+          const { lift } = menuLayoutRef.current;
+          menuLayoutRef.current = { active: false, lift: 0 };
+          setMenuFlipUp(false);
+          setMenuLift(0);
+          void invoke("close_menu_space", {
+            compactHeight: compactHeightRef.current,
+            lift,
+          }).catch(() => {});
+        }
       }
     },
     [loadModels],
@@ -264,10 +337,15 @@ export default function App() {
   const selectModel = React.useCallback(
     (model: string) => {
       mutateSettings({ model });
-      setModelOpen(false);
+      void handleMenuOpenChange("model", false);
     },
-    [mutateSettings],
+    [handleMenuOpenChange, mutateSettings],
   );
+
+  closeOpenMenuRef.current = () => {
+    const kind = openMenuRef.current;
+    if (kind) void handleMenuOpenChange(kind, false);
+  };
 
   async function refreshBinaryStatus(path: string): Promise<BinaryStatus | null> {
     try {
@@ -711,7 +789,7 @@ export default function App() {
 
     add(
       listen("open-settings", () => {
-        setWorkspaceOpen(false);
+        closeOpenMenuRef.current();
         setSettingsOpen(true);
       }),
     );
@@ -719,6 +797,7 @@ export default function App() {
     add(
       getCurrentWindow().onFocusChanged(({ payload: focused }) => {
         if (!focused && Date.now() > suppressBlurUntilRef.current) {
+          closeOpenMenuRef.current();
           void invoke("hide_main_window").catch(() => {});
         }
       }),
@@ -783,24 +862,27 @@ export default function App() {
     error !== null ||
     cancelled ||
     running;
-  // Floating menus (popover/dropdown/dialog) need vertical room too, otherwise
-  // they are clipped by the compact window bounds.
-  const expanded =
-    hasResponse ||
-    settingsOpen ||
-    workspaceOpen ||
-    modelOpen ||
-    themeMenuOpen;
-  const cardFillsWindow = hasResponse || settingsOpen;
+  // Chat responses and the settings dialog expand the window to 600px. Menus
+  // use their own anchored layout (open_menu_space/close_menu_space) so the
+  // card never moves when a dropdown is opened.
+  const anyMenuOpen = openMenu !== null;
+  const chatExpanded = hasResponse || settingsOpen;
+  const cardFillsWindow = chatExpanded;
 
   const compactHeight =
     COMPACT_HEIGHT +
     (attachments.length > 0 ? ATTACHMENTS_EXTRA : 0) +
     Math.min(inputExtra, 110);
-  const targetHeight = expanded ? EXPANDED_HEIGHT : compactHeight;
+  const targetHeight = chatExpanded ? EXPANDED_HEIGHT : compactHeight;
+
+  chatExpandedRef.current = chatExpanded;
+  compactHeightRef.current = compactHeight;
 
   React.useEffect(() => {
     if (!hydrated) return;
+    // While a menu owns the anchored window layout, the regular centered
+    // resize animation must stay out of the way.
+    if (anyMenuOpen && !chatExpanded) return;
     if (animationRef.current) cancelAnimationFrame(animationRef.current);
     const start = currentHeightRef.current;
     if (start === targetHeight) {
@@ -833,7 +915,7 @@ export default function App() {
     return () => {
       if (animationRef.current) cancelAnimationFrame(animationRef.current);
     };
-  }, [targetHeight, hydrated]);
+  }, [targetHeight, hydrated, anyMenuOpen, chatExpanded]);
 
   const scrollResponseToTop = React.useCallback(() => {
     window.requestAnimationFrame(() => {
@@ -1013,7 +1095,10 @@ export default function App() {
   const phaseLabel = phase === "tools" ? "Выполняет команды…" : "Думает…";
 
   return (
-    <div className="relative h-screen w-screen overflow-hidden p-3">
+    <div
+      className="relative h-screen w-screen overflow-hidden p-3"
+      style={{ paddingTop: 12 + menuLift }}
+    >
       <div
         className={cn(
           "spotlight-card relative flex w-full flex-col overflow-hidden rounded-2xl p-2.5",
@@ -1023,7 +1108,12 @@ export default function App() {
       >
         {/* Header */}
         <header className="flex h-6 shrink-0 items-center gap-1.5">
-          <Popover open={workspaceOpen} onOpenChange={setWorkspaceOpen}>
+          <Popover
+            open={workspaceOpen}
+            onOpenChange={(open) =>
+              void handleMenuOpenChange("workspace", open)
+            }
+          >
             <PopoverTrigger asChild>
               <Button
                 type="button"
@@ -1039,7 +1129,8 @@ export default function App() {
             </PopoverTrigger>
             <PopoverContent
               align="start"
-              sideOffset={6}
+              side={menuFlipUp ? "top" : "bottom"}
+              sideOffset={menuFlipUp ? 16 : 6}
               className="w-[340px] gap-0 overflow-hidden p-0"
             >
               <Command>
@@ -1053,7 +1144,7 @@ export default function App() {
                           key={path}
                           value={`${basename(path)} ${path}`}
                           onSelect={() => {
-                            setWorkspaceOpen(false);
+                            void handleMenuOpenChange("workspace", false);
                             applyWorkspace(path);
                           }}
                         >
@@ -1078,7 +1169,7 @@ export default function App() {
                     <CommandItem
                       value="выбрать папку directory open"
                       onSelect={() => {
-                        setWorkspaceOpen(false);
+                        void handleMenuOpenChange("workspace", false);
                         void chooseWorkspace();
                       }}
                     >
@@ -1088,7 +1179,7 @@ export default function App() {
                     <CommandItem
                       value="директория по умолчанию reset default"
                       onSelect={() => {
-                        setWorkspaceOpen(false);
+                        void handleMenuOpenChange("workspace", false);
                         void resetToDefaultWorkspace();
                       }}
                     >
@@ -1106,7 +1197,10 @@ export default function App() {
               <span className="mx-0.5 h-3.5 w-px shrink-0 bg-border/80" />
               <ModelPicker
                 open={modelOpen}
-                onOpenChange={handleModelOpenChange}
+                onOpenChange={(open) =>
+                  void handleMenuOpenChange("model", open)
+                }
+                side={menuFlipUp ? "top" : "bottom"}
                 value={settings.model}
                 currentModel={currentModel}
                 models={models}
@@ -1189,7 +1283,10 @@ export default function App() {
               </>
             )}
 
-            <DropdownMenu open={themeMenuOpen} onOpenChange={setThemeMenuOpen}>
+            <DropdownMenu
+              open={themeMenuOpen}
+              onOpenChange={(open) => void handleMenuOpenChange("theme", open)}
+            >
               <Tooltip>
                 <TooltipTrigger asChild>
                   <DropdownMenuTrigger asChild>
@@ -1206,7 +1303,12 @@ export default function App() {
                 </TooltipTrigger>
                 <TooltipContent side="bottom">Тема</TooltipContent>
               </Tooltip>
-              <DropdownMenuContent align="end" className="w-40">
+              <DropdownMenuContent
+                align="end"
+                side={menuFlipUp ? "top" : "bottom"}
+                sideOffset={menuFlipUp ? 16 : 6}
+                className="w-40"
+              >
                 <DropdownMenuLabel className="fs-ui-sm text-muted-foreground">
                   Тема
                 </DropdownMenuLabel>
@@ -1268,7 +1370,7 @@ export default function App() {
         </header>
 
         {/* Last user prompt (collapsed to at most two lines) */}
-        {expanded && hasResponse && (
+        {hasResponse && (
           <div className="mt-1.5 flex shrink-0 items-start gap-1.5 rounded-lg bg-muted/45 px-2.5 py-1.5">
             <span className="mt-0.5 shrink-0 fs-ui-xs font-semibold uppercase tracking-wider text-muted-foreground">
               Вы

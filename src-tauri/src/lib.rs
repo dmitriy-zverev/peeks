@@ -57,6 +57,8 @@ pub fn run() {
             opencode::capture_screenshot,
             opencode::cleanup_temp_screenshots,
             window::set_window_height,
+            window::open_menu_space,
+            window::close_menu_space,
             window::show_main_window,
             window::hide_main_window,
             window::toggle_main_window,

@@ -61,6 +61,7 @@ function groupModels(models: ModelOption[]): [string, ModelOption[]][] {
 interface ModelPickerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  side?: "top" | "bottom";
   /** Explicit override stored in app settings; empty means "follow OpenCode". */
   value: string;
   /** Model resolved from the user's current OpenCode configuration. */
@@ -75,6 +76,7 @@ interface ModelPickerProps {
 export function ModelPicker({
   open,
   onOpenChange,
+  side = "bottom",
   value,
   currentModel,
   models,
@@ -114,7 +116,8 @@ export function ModelPicker({
       </PopoverTrigger>
       <PopoverContent
         align="start"
-        sideOffset={6}
+        side={side}
+        sideOffset={side === "top" ? 16 : 6}
         className="w-[380px] gap-0 overflow-hidden p-0"
       >
         <Command>
