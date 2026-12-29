@@ -17,17 +17,14 @@ import {
   AlertTriangle,
   Check,
   ChevronsUpDown,
-  Eraser,
   Folder,
   FolderOpen,
   Loader2,
-  Monitor,
-  Moon,
   RotateCcw,
-  Settings2,
+  Settings as SettingsIcon,
   Sparkles,
   Square,
-  Sun,
+  Trash2,
   Wrench,
 } from "lucide-react";
 
@@ -53,14 +50,6 @@ import {
   CommandList,
   CommandSeparator,
 } from "@/components/ui/command";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import {
   Popover,
   PopoverAnchor,
@@ -94,7 +83,6 @@ import {
   loadSettings,
   saveSettings,
   type Settings,
-  type ThemeMode,
 } from "@/lib/settings";
 import { cn, fileToDataUrl } from "@/lib/utils";
 
@@ -102,22 +90,11 @@ const COMPACT_HEIGHT = 126;
 const EXPANDED_HEIGHT = 600;
 const ATTACHMENTS_EXTRA = 62;
 
-type MenuKind = "workspace" | "model" | "theme";
+type MenuKind = "workspace" | "model";
 const MENU_HEIGHTS: Record<MenuKind, number> = {
   workspace: 430,
   model: 540,
-  theme: 220,
 };
-
-const THEME_OPTIONS: {
-  value: ThemeMode;
-  label: string;
-  icon: React.ElementType;
-}[] = [
-  { value: "system", label: "Системная", icon: Monitor },
-  { value: "dark", label: "Тёмная", icon: Moon },
-  { value: "light", label: "Светлая", icon: Sun },
-];
 
 function describeError(error: unknown): string {
   if (typeof error === "string") return error;
@@ -196,7 +173,6 @@ export default function App() {
 
   const workspaceOpen = openMenu === "workspace";
   const modelOpen = openMenu === "model";
-  const themeMenuOpen = openMenu === "theme";
   const openMenuRef = React.useRef<MenuKind | null>(openMenu);
   openMenuRef.current = openMenu;
   const menuLayoutRef = React.useRef<{ active: boolean; lift: number }>({
@@ -1372,13 +1348,6 @@ export default function App() {
       ? "~"
       : basename(workspace) || "Папка";
 
-  const ThemeIcon =
-    settings.theme === "dark"
-      ? Moon
-      : settings.theme === "light"
-        ? Sun
-        : Monitor;
-
   const binaryMissing = binaryStatus !== null && !binaryStatus.ok;
   const phaseLabel = phase === "tools" ? "Выполняет команды…" : "Думает…";
 
@@ -1571,58 +1540,6 @@ export default function App() {
               </>
             )}
 
-            <DropdownMenu
-              open={themeMenuOpen}
-              onOpenChange={(open) => void handleMenuOpenChange("theme", open)}
-            >
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      className="size-6 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                      aria-label="Тема"
-                    >
-                      <ThemeIcon className="size-3.5" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                </TooltipTrigger>
-                <TooltipContent side="bottom">Тема</TooltipContent>
-              </Tooltip>
-              <DropdownMenuContent
-                align="end"
-                side={menuFlipUp ? "top" : "bottom"}
-                sideOffset={menuFlipUp ? 16 : 6}
-                className="w-40"
-              >
-                <DropdownMenuLabel className="fs-ui-sm text-muted-foreground">
-                  Тема
-                </DropdownMenuLabel>
-                <DropdownMenuRadioGroup
-                  value={settings.theme}
-                  onValueChange={(value) =>
-                    mutateSettings({ theme: value as ThemeMode })
-                  }
-                >
-                  {THEME_OPTIONS.map((option) => {
-                    const Icon = option.icon;
-                    return (
-                      <DropdownMenuRadioItem
-                        key={option.value}
-                        value={option.value}
-                        className="gap-2 fs-ui"
-                      >
-                        <Icon className="size-3.5 text-muted-foreground" />
-                        {option.label}
-                      </DropdownMenuRadioItem>
-                    );
-                  })}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
@@ -1630,13 +1547,13 @@ export default function App() {
                   variant="ghost"
                   size="icon-sm"
                   className="size-6 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
-                  aria-label="Новый чат"
+                  aria-label="Очистить историю"
                   onClick={clearChat}
                 >
-                  <Eraser className="size-3.5" />
+                  <Trash2 className="size-3.5" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="bottom">Новый чат / Очистить</TooltipContent>
+              <TooltipContent side="bottom">Очистить историю</TooltipContent>
             </Tooltip>
 
             <Tooltip>
@@ -1649,7 +1566,7 @@ export default function App() {
                   aria-label="Настройки"
                   onClick={() => setSettingsOpen(true)}
                 >
-                  <Settings2 className="size-3.5" />
+                  <SettingsIcon className="size-3.5" />
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="bottom">Настройки</TooltipContent>
