@@ -72,6 +72,11 @@ const en = {
   "app.dropOverlay": "Drop image to attach",
   "app.autostartError": "Failed to change launch at login: {error}",
 
+  "tabs.listAria": "Open chats",
+  "tabs.newChat": "New chat",
+  "tabs.closeAria": "Close tab: {title}",
+  "tabs.runningAria": "Running",
+
   "settings.title": "Snapcode Settings",
   "settings.subtitle":
     "Working directory, model, hotkeys and appearance. Settings are saved to disk.",
@@ -321,6 +326,11 @@ const ru: Record<TranslationKey, string> = {
   "app.stoppedByUser": "Генерация остановлена пользователем.",
   "app.dropOverlay": "Отпустите изображение, чтобы прикрепить",
   "app.autostartError": "Не удалось изменить автозапуск: {error}",
+
+  "tabs.listAria": "Открытые чаты",
+  "tabs.newChat": "Новый чат",
+  "tabs.closeAria": "Закрыть вкладку: {title}",
+  "tabs.runningAria": "Выполняется",
 
   "settings.title": "Настройки Snapcode",
   "settings.subtitle":

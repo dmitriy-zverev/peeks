@@ -31,6 +31,7 @@ import {
 
 import { ChatHistoryMenu } from "@/components/ChatHistoryMenu";
 import { SessionSearchMenu } from "@/components/SessionSearchMenu";
+import { SessionTabs } from "@/components/SessionTabs";
 import { CopyButton } from "@/components/CopyButton";
 import { ModelPicker } from "@/components/ModelPicker";
 import { PromptInput } from "@/components/PromptInput";
@@ -75,12 +76,15 @@ import {
   type BinaryStatus,
   type ChatStateView,
   type ChatSyncView,
+  type CloseSessionTabView,
   type ModelOption,
   type OpenCodeEvent,
   type ChatCard,
   type Palette,
   type RunPhase,
   type SessionSummary,
+  type SessionTab,
+  type SessionTabsView,
   type UpdateInfo,
   type UsageInfo,
 } from "@/lib/opencode";
@@ -112,7 +116,7 @@ const Markdown = React.lazy(() =>
 
 const EMPTY_PALETTE: Palette = { commands: [], skills: [] };
 
-const COMPACT_HEIGHT = 126;
+const COMPACT_HEIGHT = 158;
 const EXPANDED_HEIGHT = 600;
 const ATTACHMENTS_EXTRA = 62;
 const MAX_PROMPT_HISTORY = 100;
@@ -182,6 +186,8 @@ export default function App() {
   );
   const [setupChecking, setSetupChecking] = React.useState(false);
   const [authOk, setAuthOk] = React.useState<boolean | null>(null);
+  const [tabs, setTabs] = React.useState<SessionTab[]>([]);
+  const [activeTab, setActiveTab] = React.useState("");
   const [sessions, setSessions] = React.useState<SessionSummary[]>([]);
   const [sessionsLoading, setSessionsLoading] = React.useState(false);
   const [sessionsError, setSessionsError] = React.useState<string | null>(null);
@@ -204,6 +210,9 @@ export default function App() {
   const historyIndexRef = React.useRef<number | null>(null);
   const historyDraftRef = React.useRef("");
   const sessionsSeqRef = React.useRef(0);
+  const tabsSeqRef = React.useRef(0);
+  const activeTabRef = React.useRef(activeTab);
+  activeTabRef.current = activeTab;
   const switchingSessionRef = React.useRef(false);
   const userPromptRef = React.useRef(userPrompt);
   userPromptRef.current = userPrompt;
@@ -321,6 +330,79 @@ export default function App() {
     setHistoryCards(null);
     viewedCardIndexRef.current = null;
     setViewedCardIndex(null);
+  }, []);
+
+  const scrollResponseToTop = React.useCallback(() => {
+    window.requestAnimationFrame(() => {
+      const viewport = document.querySelector<HTMLElement>(
+        '[data-slot="scroll-area-viewport"]',
+      );
+      if (viewport) viewport.scrollTop = 0;
+    });
+  }, []);
+
+  const refreshTabs = React.useCallback(async (ws: string) => {
+    if (!ws) return;
+    const seq = ++tabsSeqRef.current;
+    try {
+      const view = await invoke<SessionTabsView>("get_session_tabs", {
+        workspace: ws,
+      });
+      if (seq !== tabsSeqRef.current || workspaceRef.current !== ws) return;
+      setTabs(Array.isArray(view.tabs) ? view.tabs : []);
+      setActiveTab(view.active_tab ?? "");
+    } catch {
+      // Best-effort: keep the current strip if the workspace is unavailable.
+    }
+  }, []);
+
+  // Apply the exchange of the active tab to the chat UI.
+  const applyChatState = React.useCallback(
+    (state: ChatStateView | null) => {
+      setUserPrompt(state?.user_prompt ?? "");
+      setSentAttachmentCount(state?.attachments ?? 0);
+      replaceParts(
+        state?.response ? [{ id: "restored", text: state.response }] : [],
+      );
+      setError(state?.error ?? null);
+      setCancelled(Boolean(state?.cancelled));
+      setExternalRunning(false);
+      setStopping(false);
+      setPhase("idle");
+      setActiveTool(null);
+      historyIndexRef.current = null;
+      historyDraftRef.current = "";
+      resetCardNavigation();
+      scrollResponseToTop();
+    },
+    [replaceParts, resetCardNavigation, scrollResponseToTop],
+  );
+
+  const applyTabsView = React.useCallback(
+    (view: SessionTabsView, focus = false) => {
+      setTabs(Array.isArray(view.tabs) ? view.tabs : []);
+      setActiveTab(view.active_tab ?? "");
+      applyChatState(view.state ?? null);
+      if (focus) textareaRef.current?.focus();
+    },
+    [applyChatState],
+  );
+
+  // Stop a local run before switching away from/closing the active tab, the
+  // same way the session picker already does.
+  const stopLocalRunForSwitch = React.useCallback(async () => {
+    if (!runningRef.current) return;
+    ignoredRunIdRef.current = activeRunIdRef.current ?? lastRunIdRef.current;
+    activeRunIdRef.current = null;
+    try {
+      await invoke("stop_opencode");
+    } catch {
+      // Keep switching even if stopping failed.
+    }
+    setRunning(false);
+    setStopping(false);
+    setPhase("idle");
+    setActiveTool(null);
   }, []);
 
   const showToast = React.useCallback((message: string) => {
@@ -467,26 +549,7 @@ export default function App() {
         });
         if (cancelled || runningRef.current) return;
         if (workspaceRef.current !== workspace) return;
-        if (state) {
-          setUserPrompt(state.user_prompt ?? "");
-          setSentAttachmentCount(state.attachments ?? 0);
-          replaceParts(
-            state.response
-              ? [{ id: "restored", text: state.response }]
-              : [],
-          );
-          setError(state.error ?? null);
-          setCancelled(Boolean(state.cancelled));
-        } else {
-          setUserPrompt("");
-          setSentAttachmentCount(0);
-          replaceParts([]);
-          setError(null);
-          setCancelled(false);
-        }
-        setStopping(false);
-        setPhase("idle");
-        setActiveTool(null);
+        applyChatState(state ?? null);
       } catch {
         // History restoration is best-effort; keep the empty chat on failure.
       }
@@ -494,7 +557,19 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [hydrated, workspace, replaceParts]);
+  }, [hydrated, workspace, applyChatState]);
+
+  // Open session tabs for the current workspace: restored on startup and
+  // refreshed whenever the workspace changes.
+  React.useEffect(() => {
+    if (!hydrated || !workspace) {
+      tabsSeqRef.current += 1;
+      setTabs([]);
+      setActiveTab("");
+      return;
+    }
+    void refreshTabs(workspace);
+  }, [hydrated, workspace, refreshTabs]);
 
   // Sessions may be driven by another OpenCode client (TUI, Desktop, another
   // runner). OpenCode keeps them in its local storage, so refresh the last
@@ -1464,11 +1539,12 @@ export default function App() {
         setActiveTool(null);
         if (ev.cancelled) setCancelled(true);
         if (ev.error) setError((prev) => prev ?? ev.error);
+        if (workspaceRef.current) void refreshTabs(workspaceRef.current);
         break;
       default:
         break;
     }
-  }, [schedulePartsFlush]);
+  }, [schedulePartsFlush, refreshTabs]);
 
   // Flush buffered text when the window becomes visible again and clean up
   // the pending timer on unmount.
@@ -1875,15 +1951,6 @@ export default function App() {
     [closePromptPalette, placeCaretAtEnd],
   );
 
-  const scrollResponseToTop = React.useCallback(() => {
-    window.requestAnimationFrame(() => {
-      const viewport = document.querySelector<HTMLElement>(
-        '[data-slot="scroll-area-viewport"]',
-      );
-      if (viewport) viewport.scrollTop = 0;
-    });
-  }, []);
-
   const loadSessionCards = React.useCallback(async (): Promise<ChatCard[]> => {
     if (historyCardsRef.current !== null) return historyCardsRef.current;
     if (cardsLoadingRef.current) return cardsLoadingRef.current;
@@ -2163,9 +2230,10 @@ export default function App() {
         });
         manualWorkspaceRef.current = false;
         if (resolved === currentWorkspace) {
-          void invoke("clear_chat_state", { workspace: resolved }).catch(
+          await invoke("clear_chat_state", { workspace: resolved }).catch(
             () => {},
           );
+          await refreshTabs(resolved);
           return;
         }
         await invoke("clear_chat_state", { workspace: resolved }).catch(
@@ -2175,6 +2243,7 @@ export default function App() {
         workspaceRef.current = resolved;
         setWorkspace(resolved);
         mutateSettings({ lastWorkspace: resolved });
+        await refreshTabs(resolved);
       } catch {
         // Keep the current folder if the default one is unavailable.
       }
@@ -2216,6 +2285,7 @@ export default function App() {
     mutateSettings,
     replaceParts,
     resetCardNavigation,
+    refreshTabs,
   ]);
 
   const selectSession = React.useCallback(
@@ -2225,39 +2295,16 @@ export default function App() {
       switchingSessionRef.current = true;
       setSwitchingSessionId(session.id);
       closePromptPalette();
-      if (runningRef.current) {
-        ignoredRunIdRef.current =
-          activeRunIdRef.current ?? lastRunIdRef.current;
-        activeRunIdRef.current = null;
-        try {
-          await invoke("stop_opencode");
-        } catch {
-          // Keep switching even if stopping failed.
-        }
-        setRunning(false);
-        setStopping(false);
-        setPhase("idle");
-        setActiveTool(null);
-      }
+      await stopLocalRunForSwitch();
       try {
         const binary = settingsRef.current.opencodePath.trim();
-        const view = await invoke<ChatStateView>("select_chat_session", {
+        const view = await invoke<SessionTabsView>("open_session_tab", {
           binary: binary ? binary : null,
           workspace: workspaceRef.current,
           sessionId: session.id,
+          title: session.title || "",
         });
-        setUserPrompt(view.user_prompt ?? "");
-        setSentAttachmentCount(view.attachments ?? 0);
-        replaceParts(
-          view.response ? [{ id: "restored", text: view.response }] : [],
-        );
-        setError(view.error ?? null);
-        setCancelled(Boolean(view.cancelled));
-        historyIndexRef.current = null;
-        historyDraftRef.current = "";
-        resetCardNavigation();
-        scrollResponseToTop();
-        textareaRef.current?.focus();
+        applyTabsView(view, true);
       } catch (err) {
         showToast(describeError(err));
       } finally {
@@ -2266,13 +2313,76 @@ export default function App() {
       }
     },
     [
+      applyTabsView,
       closePromptPalette,
       handleMenuOpenChange,
-      replaceParts,
-      resetCardNavigation,
-      scrollResponseToTop,
       showToast,
+      stopLocalRunForSwitch,
     ],
+  );
+
+  const selectTab = React.useCallback(
+    async (tab: SessionTab) => {
+      if (switchingSessionRef.current) return;
+      if (tab.id === activeTabRef.current) {
+        textareaRef.current?.focus();
+        return;
+      }
+      switchingSessionRef.current = true;
+      closePromptPalette();
+      await stopLocalRunForSwitch();
+      try {
+        const binary = settingsRef.current.opencodePath.trim();
+        const view = await invoke<SessionTabsView>("switch_session_tab", {
+          binary: binary ? binary : null,
+          workspace: workspaceRef.current,
+          tabId: tab.id,
+        });
+        applyTabsView(view, true);
+      } catch (err) {
+        showToast(describeError(err));
+        if (workspaceRef.current) void refreshTabs(workspaceRef.current);
+      } finally {
+        switchingSessionRef.current = false;
+      }
+    },
+    [
+      applyTabsView,
+      closePromptPalette,
+      refreshTabs,
+      showToast,
+      stopLocalRunForSwitch,
+    ],
+  );
+
+  const closeTab = React.useCallback(
+    async (tab: SessionTab) => {
+      if (switchingSessionRef.current) return;
+      switchingSessionRef.current = true;
+      if (tab.id === activeTabRef.current) {
+        await stopLocalRunForSwitch();
+      }
+      try {
+        const binary = settingsRef.current.opencodePath.trim();
+        const result = await invoke<CloseSessionTabView>("close_session_tab", {
+          binary: binary ? binary : null,
+          workspace: workspaceRef.current,
+          tabId: tab.id,
+        });
+        if (result.active_changed) {
+          applyTabsView(result.tabs, true);
+        } else {
+          setTabs(Array.isArray(result.tabs.tabs) ? result.tabs.tabs : []);
+          setActiveTab(result.tabs.active_tab ?? "");
+        }
+      } catch (err) {
+        showToast(describeError(err));
+        if (workspaceRef.current) void refreshTabs(workspaceRef.current);
+      } finally {
+        switchingSessionRef.current = false;
+      }
+    },
+    [applyTabsView, refreshTabs, showToast, stopLocalRunForSwitch],
   );
 
   React.useEffect(() => {
@@ -2731,6 +2841,14 @@ export default function App() {
             </Tooltip>
           </div>
         </header>
+
+        <SessionTabs
+          tabs={tabs}
+          activeTab={activeTab}
+          running={running || externalRunning}
+          onSelect={(tab) => void selectTab(tab)}
+          onClose={(tab) => void closeTab(tab)}
+        />
 
         {setupGuideOpen ? (
           <SetupGuide

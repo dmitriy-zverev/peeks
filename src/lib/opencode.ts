@@ -83,6 +83,24 @@ export interface ChatSyncView {
   running: boolean;
 }
 
+export interface SessionTab {
+  id: string;
+  session_id: string;
+  title: string;
+  draft: boolean;
+}
+
+export interface SessionTabsView {
+  tabs: SessionTab[];
+  active_tab: string;
+  state: ChatStateView | null;
+}
+
+export interface CloseSessionTabView {
+  tabs: SessionTabsView;
+  active_changed: boolean;
+}
+
 export interface SessionSummary {
   id: string;
   title: string;
