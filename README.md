@@ -14,7 +14,7 @@
 `opencode` — Snapcode лишь даёт удобный, быстрый и минималистичный интерфейс
 поверх него.
 
-- Версия: `0.2.0`
+- Версия: `0.2.1`
 - Платформа: macOS 10.15+ (Apple Silicon и Intel)
 - Интерфейс: русский, монохромная тема (белый, чёрный и оттенки серого)
 - Подробное устройство: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
@@ -23,6 +23,7 @@
 
 ## Содержание
 
+- [Автообновление](#автообновление)
 - [Скриншоты](#скриншоты)
 - [Быстрый старт](#быстрый-старт)
 - [Возможности](#возможности)
@@ -45,6 +46,39 @@
 - [Разрешения macOS](#разрешения-macos)
 - [Устранение неполадок](#устранение-неполадок)
 - [Архитектура и разработка](#архитектура-и-разработка)
+
+---
+
+## Автообновление
+
+Snapcode обновляется сам через GitHub Releases (плагин
+`tauri-plugin-updater`, подписанные обновления minisign). Автообновление
+встроено начиная с версии **0.2.1**: если у вас 0.2.0, один раз обновитесь
+вручную, дальше обновления приходят автоматически.
+
+- При запуске приложение один раз тихо проверяет
+  `releases/latest/download/latest.json`. Если вышла новая версия, в шапке
+  появляется иконка загрузки с точкой — клик открывает настройки.
+- В настройках рядом с версией показывается статус («последняя версия» /
+  «доступно X.Y.Z»), кнопка **«Обновить»** скачивает обновление с прогрессом,
+  устанавливает его и перезапускает приложение.
+- Проверить вручную можно в настройках (кнопка «Проверить обновления») или
+  через меню трея → «Проверить обновления…».
+- Обновление проверяется по подписи: публичный ключ вшит в
+  `tauri.conf.json`, приватный ключ хранится только в GitHub Secrets
+  (`TAURI_SIGNING_PRIVATE_KEY`) и локально у мейнтейнера
+  (`~/.tauri/snapcode.key`, пароль пустой).
+
+**Как выпустить обновление:**
+
+1. Поднимите версию в `package.json`, `src-tauri/Cargo.toml`,
+   `src-tauri/Cargo.lock` и `src-tauri/tauri.conf.json`.
+2. Закоммитьте и поставьте тег `vX.Y.Z`, запушьте его.
+3. Workflow `.github/workflows/build.yml` соберёт universal-сборку macOS
+   (arm64 + x86_64), подпишет её, создаст `latest.json` с URL и подписью и
+   опубликует GitHub Release с DMG и `.app.tar.gz`.
+4. Пользователи со старыми версиями увидят обновление при следующем запуске
+   или проверке в настройках.
 
 ---
 
@@ -77,7 +111,7 @@
 
 2. **Скачайте Snapcode** из раздела
    [Releases](https://github.com/dmitriy-zverev/snapcode/releases) (файл
-   `Snapcode_0.2.0_*.dmg`) или соберите локально (см.
+   `Snapcode_0.2.1_*.dmg`) или соберите локально (см.
    [Сборка из исходников](#сборка-из-исходников)).
 
 3. **Откройте `Snapcode.app`** и перетащите иконку в `Applications`.
@@ -391,7 +425,7 @@ OpenCode с полным контекстом.
 | Шрифт | Размер 11–20 px (по умолчанию 14) и семейство шрифта (по умолчанию `JetBrainsMono Nerd Font`; если шрифта нет — системный моноширинный fallback). |
 
 В самом низу окна настроек указана версия приложения (например, `Версия
-0.2.0`).
+0.2.1`).
 
 ### Горячие клавиши
 
@@ -423,8 +457,8 @@ open src-tauri/target/release/bundle/macos/Snapcode.app
 
 Артефакты локальной сборки:
 
-- `src-tauri/target/release/bundle/macos/Snapcode.app`
-- `src-tauri/target/release/bundle/dmg/Snapcode_0.2.0_aarch64.dmg`
+- `src-tauri/target/universal-apple-darwin/release/bundle/macos/Snapcode.app`
+- `src-tauri/target/universal-apple-darwin/release/bundle/dmg/Snapcode_0.2.1_universal.dmg`
 
 ### Требования
 
@@ -439,7 +473,9 @@ open src-tauri/target/release/bundle/macos/Snapcode.app
 ```bash
 pnpm install
 pnpm tauri dev      # dev-режим (Vite + Rust)
-pnpm tauri build    # продакшен: .app и .dmg в src-tauri/target/release/bundle
+# локальная подписанная universal-сборка (нужен приватный ключ обновлений):
+TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/snapcode.key" pnpm tauri build --target universal-apple-darwin
+# продакшен: .app, .dmg, Snapcode.app.tar.gz и .sig в src-tauri/target/universal-apple-darwin/release/bundle
 ```
 
 Проверки перед коммитом:

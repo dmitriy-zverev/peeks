@@ -314,6 +314,8 @@ AppKit создавал основное окно уже в режиме accesso
 | --- | --- | --- |
 | `check_opencode` | `binary?: string` | `{ ok, path, message }` |
 | `check_opencode_auth` | `binary?: string` | `boolean` (есть ли подключения провайдеров) |
+| `check_update` | — | `{ version, notes, date } \| null` (через `tauri-plugin-updater`) |
+| `install_update` | — | скачивает и устанавливает обновление, перезапускает приложение |
 | `get_current_model` | `binary?, workspace?` | `string \| null` |
 | `list_opencode_models` | `binary?, workspace?` | `ModelOption[]` |
 | `get_opencode_palette` | `binary?, workspace?` | `{ commands: CommandOption[], skills: SkillOption[] }` |
@@ -347,6 +349,7 @@ AppKit создавал основное окно уже в режиме accesso
 | `window-shown` | `()` — окно показано; фронт фокусирует textarea |
 | `open-settings` | `()` — из трея; фронт открывает окно настроек |
 | `open-setup-guide` | `()` — из окна настроек; `main` открывает гайд настройки OpenCode |
+| `update-progress` | `{ downloaded, total, finished }` — прогресс загрузки обновления |
 | `settings-closed` | `()` — окно настроек закрыто; `main` возвращает фокус в textarea |
 | `settings-shown` | `()` — окно `settings` показано повторно; перечитывает настройки |
 | `take-screenshot` | `()` — из пункта трея «Скриншот в чат»; фронт запускает `capture_screenshot` |
@@ -421,6 +424,15 @@ type OpenCodeEvent =
   - анимация вызывает `set_window_height` на каждом кадре;
   - если открыто меню при компактном окне, анимация не запускается — layout
     меню управляется `open_menu_space`/`close_menu_space`.
+- **Автообновление**: `src-tauri/src/updater.rs` (`tauri-plugin-updater`):
+  endpoint — `releases/latest/download/latest.json` GitHub Releases, pubkey в
+  `tauri.conf.json`. Main-окно через 4 с после гидратации один раз вызывает
+  `check_update` и при наличии версии показывает иконку в шапке;
+  `SettingsDialog` при открытии проверяет обновления, показывает статус и
+  кнопку «Обновить» (`install_update`, прогресс через событие
+  `update-progress`, затем `app.restart()`). Пункт трея «Проверить
+  обновления…» открывает настройки. CI собирает universal-сборку, подписывает
+  её (`TAURI_SIGNING_PRIVATE_KEY`) и генерирует `latest.json`.
 - **Окно настроек**: `openSettings` закрывает меню/палитру, подавляет
   blur-hide на время открытия и вызывает `open_settings_window`. Пункт трея
   `open-settings` и кнопки в шапке используют этот же путь. Основное окно

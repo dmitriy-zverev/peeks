@@ -89,10 +89,11 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
         .build(app)?;
     let stop = MenuItemBuilder::with_id("stop", "Остановить текущую задачу").build(app)?;
     let settings = MenuItemBuilder::with_id("settings", "Настройки…").build(app)?;
+    let updates = MenuItemBuilder::with_id("updates", "Проверить обновления…").build(app)?;
     let quit = MenuItemBuilder::with_id("quit", "Выход").build(app)?;
 
     let menu = MenuBuilder::new(app)
-        .items(&[&toggle, &screenshot, &stop, &settings])
+        .items(&[&toggle, &screenshot, &stop, &settings, &updates])
         .separator()
         .item(&quit)
         .build()?;
@@ -119,6 +120,10 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
                 stop_task(&state);
             }
             "settings" => {
+                crate::window::show(app);
+                let _ = app.emit("open-settings", ());
+            }
+            "updates" => {
                 crate::window::show(app);
                 let _ = app.emit("open-settings", ());
             }

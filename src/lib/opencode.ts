@@ -50,6 +50,18 @@ export interface Palette {
   skills: SkillOption[];
 }
 
+export interface UpdateInfo {
+  version: string;
+  notes: string;
+  date: string;
+}
+
+export interface UpdateProgress {
+  downloaded: number;
+  total: number | null;
+  finished: boolean;
+}
+
 export interface ChatStateView {
   user_prompt: string;
   response: string;

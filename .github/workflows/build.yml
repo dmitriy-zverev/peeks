@@ -10,18 +10,14 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
 jobs:
   build-macos:
-    name: macOS (${{ matrix.arch }})
+    name: macOS (universal)
     runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            arch: aarch64
-          - target: x86_64-apple-darwin
-            arch: x64
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -40,28 +36,32 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Cache Rust
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
-          key: ${{ matrix.target }}
+          key: universal
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build production bundle
-        run: pnpm tauri build --target ${{ matrix.target }}
+      - name: Build production bundle (universal, signed)
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: pnpm tauri build --target universal-apple-darwin
 
-      - name: Upload app and dmg
+      - name: Upload app, dmg and updater artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Snapcode-${{ matrix.arch }}
+          name: Snapcode-universal
           if-no-files-found: error
           path: |
-            src-tauri/target/${{ matrix.target }}/release/bundle/macos/Snapcode.app
-            src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            src-tauri/target/universal-apple-darwin/release/bundle/macos/Snapcode.app
+            src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz
+            src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app.tar.gz.sig
+            src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
 
   release:
     name: GitHub Release
@@ -73,10 +73,53 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: dist
-          merge-multiple: true
+
+      - name: Prepare updater manifest (latest.json)
+        run: |
+          python3 - <<'PY'
+          import datetime, glob, json, os, shutil
+
+          tag = os.environ["GITHUB_REF_NAME"]
+          version = tag.lstrip("v")
+          repo = os.environ["GITHUB_REPOSITORY"]
+          base = f"https://github.com/{repo}/releases/download/{tag}"
+          out = "release-files"
+          os.makedirs(out, exist_ok=True)
+
+          tars = glob.glob("dist/**/*.app.tar.gz", recursive=True)
+          if not tars:
+              raise SystemExit("missing updater bundle (*.app.tar.gz)")
+          tar = tars[0]
+          sig = tar + ".sig"
+          if not os.path.exists(sig):
+              raise SystemExit("missing updater signature (*.sig)")
+
+          asset = f"Snapcode_{version}_universal.app.tar.gz"
+          shutil.copy(tar, f"{out}/{asset}")
+          signature = open(sig, encoding="utf-8").read().strip()
+          entry = {"signature": signature, "url": f"{base}/{asset}"}
+
+          manifest = {
+              "version": version,
+              "notes": f"Snapcode {version}",
+              "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime(
+                  "%Y-%m-%dT%H:%M:%SZ"
+              ),
+              "platforms": {
+                  "darwin-aarch64": entry,
+                  "darwin-x86_64": entry,
+              },
+          }
+          with open(f"{out}/latest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+          print(json.dumps(manifest, ensure_ascii=False, indent=2))
+          PY
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/**/*.dmg
+          files: |
+            dist/**/*.dmg
+            release-files/*.app.tar.gz
+            release-files/latest.json
           generate_release_notes: true

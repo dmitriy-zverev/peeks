@@ -1982,21 +1982,21 @@ mod tests {
     use serde_json::json;
 
     #[test]
-fn parses_auth_list_credentials() {
-    let empty = serde_json::json!([]);
-    assert!(!parse_auth_has_credentials(&empty));
-    let without = serde_json::json!([
-        {"id": "openai", "name": "OpenAI", "connections": []}
-    ]);
-    assert!(!parse_auth_has_credentials(&without));
-    let with = serde_json::json!([
-        {"id": "openai", "name": "OpenAI", "connections": [{"type": "credential", "id": "cred_1"}]}
-    ]);
-    assert!(parse_auth_has_credentials(&with));
-    assert!(!parse_auth_has_credentials(&serde_json::json!({})));
-}
+    fn parses_auth_list_credentials() {
+        let empty = serde_json::json!([]);
+        assert!(!parse_auth_has_credentials(&empty));
+        let without = serde_json::json!([
+            {"id": "openai", "name": "OpenAI", "connections": []}
+        ]);
+        assert!(!parse_auth_has_credentials(&without));
+        let with = serde_json::json!([
+            {"id": "openai", "name": "OpenAI", "connections": [{"type": "credential", "id": "cred_1"}]}
+        ]);
+        assert!(parse_auth_has_credentials(&with));
+        assert!(!parse_auth_has_credentials(&serde_json::json!({})));
+    }
 
-#[test]
+    #[test]
     fn splits_extra_flags() {
         assert_eq!(
             split_shell_words("--auto --agent 'build' \"my model\""),

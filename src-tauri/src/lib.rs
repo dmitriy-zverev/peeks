@@ -1,6 +1,7 @@
 mod opencode;
 mod opencode_api;
 mod tray;
+mod updater;
 mod window;
 
 use opencode::TaskState;
@@ -34,6 +35,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let path_env = login_path_env();
             let data_dir = app
@@ -49,6 +51,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             opencode::check_opencode,
             opencode::check_opencode_auth,
+            updater::check_update,
+            updater::install_update,
             opencode::get_current_model,
             opencode::list_opencode_models,
             opencode_api::get_opencode_palette,

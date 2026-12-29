@@ -18,6 +18,7 @@ import {
   BookOpen,
   Check,
   ChevronsUpDown,
+  Download,
   Folder,
   FolderOpen,
   Loader2,
@@ -74,6 +75,7 @@ import {
   type OpenCodeEvent,
   type Palette,
   type RunPhase,
+  type UpdateInfo,
 } from "@/lib/opencode";
 import {
   addRecentWorkspace,
@@ -153,6 +155,9 @@ export default function App() {
   const [dragging, setDragging] = React.useState(false);
   const [toast, setToast] = React.useState<string | null>(null);
   const [setupGuideOpen, setSetupGuideOpen] = React.useState(false);
+  const [updateAvailable, setUpdateAvailable] = React.useState<string | null>(
+    null,
+  );
   const [setupChecking, setSetupChecking] = React.useState(false);
   const [authOk, setAuthOk] = React.useState<boolean | null>(null);
 
@@ -1028,6 +1033,26 @@ export default function App() {
       window.clearTimeout(timer);
     };
   }, [hydrated, suppressBlur]);
+
+  // Silent update check once per launch (after the window has settled): if a
+  // newer signed release is published on GitHub Releases, show a small badge
+  // in the header that opens Settings, where the update can be installed.
+  React.useEffect(() => {
+    if (!hydrated) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const info = await invoke<UpdateInfo | null>("check_update");
+        if (!cancelled && info) setUpdateAvailable(info.version);
+      } catch {
+        // Offline or updater endpoint unavailable — ignore silently.
+      }
+    }, 4000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [hydrated]);
 
   // ---------------------------------------------------------------------------
   // OpenCode events + window/tray/webview listeners
@@ -1909,6 +1934,27 @@ export default function App() {
                   {stopping ? "Стоп…" : "Стоп"}
                 </Button>
               </>
+            )}
+
+            {updateAvailable && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="relative size-6 rounded-md text-foreground hover:bg-muted/60"
+                    aria-label={`Доступно обновление ${updateAvailable}`}
+                    onClick={openSettings}
+                  >
+                    <Download className="size-3.5" />
+                    <span className="absolute right-1 top-1 size-1.5 rounded-full bg-primary" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">
+                  Доступно обновление {updateAvailable} — откройте настройки
+                </TooltipContent>
+              </Tooltip>
             )}
 
             <Tooltip>

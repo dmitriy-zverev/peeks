@@ -1,4 +1,6 @@
 import * as React from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import {
   AlertCircle,
   BookOpen,
@@ -9,6 +11,7 @@ import {
   Monitor,
   Moon,
   Plus,
+  RefreshCw,
   Sun,
   X,
 } from "lucide-react";
@@ -16,7 +19,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
-import type { BinaryStatus } from "@/lib/opencode";
+import type {
+  BinaryStatus,
+  UpdateInfo,
+  UpdateProgress,
+} from "@/lib/opencode";
 import {
   clampFontSize,
   DEFAULT_FONT_FAMILY,
@@ -27,6 +34,30 @@ import {
   type ThemeMode,
 } from "@/lib/settings";
 import { cn, prettyShortcut } from "@/lib/utils";
+
+function describeError(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return String(error);
+  }
+}
+
+type UpdateState =
+  | { kind: "idle" }
+  | { kind: "checking" }
+  | { kind: "uptodate" }
+  | { kind: "available"; info: UpdateInfo }
+  | {
+      kind: "downloading";
+      version: string;
+      downloaded: number;
+      total: number | null;
+    }
+  | { kind: "installing"; version: string }
+  | { kind: "error"; message: string };
 
 interface SettingsDialogProps {
   open: boolean;
@@ -64,6 +95,76 @@ export function SettingsDialog({
   const [binaryStatus, setBinaryStatus] = React.useState<BinaryStatus | null>(
     null,
   );
+  const [updateState, setUpdateState] = React.useState<UpdateState>({
+    kind: "idle",
+  });
+  const updateBusyRef = React.useRef(false);
+
+  const checkUpdates = React.useCallback(async () => {
+    if (updateBusyRef.current) return;
+    updateBusyRef.current = true;
+    setUpdateState({ kind: "checking" });
+    try {
+      const info = await invoke<UpdateInfo | null>("check_update");
+      setUpdateState(info ? { kind: "available", info } : { kind: "uptodate" });
+    } catch (err) {
+      setUpdateState({ kind: "error", message: describeError(err) });
+    } finally {
+      updateBusyRef.current = false;
+    }
+  }, []);
+
+  const installUpdate = React.useCallback(async (version: string) => {
+    if (updateBusyRef.current) return;
+    updateBusyRef.current = true;
+    setUpdateState({
+      kind: "downloading",
+      version,
+      downloaded: 0,
+      total: null,
+    });
+    try {
+      await invoke("install_update");
+      setUpdateState({ kind: "idle" });
+    } catch (err) {
+      setUpdateState({ kind: "error", message: describeError(err) });
+    } finally {
+      updateBusyRef.current = false;
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (!open) return;
+    let disposed = false;
+    let unlisten: UnlistenFn | null = null;
+    listen<UpdateProgress>("update-progress", (event) => {
+      const payload = event.payload;
+      setUpdateState((prev) => {
+        if (prev.kind !== "downloading") return prev;
+        if (payload.finished) return { kind: "installing", version: prev.version };
+        return {
+          ...prev,
+          downloaded: payload.downloaded,
+          total: payload.total,
+        };
+      });
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      if (unlisten) unlisten();
+    };
+  }, [open]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    setUpdateState({ kind: "idle" });
+    void checkUpdates();
+  }, [open, checkUpdates]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -488,9 +589,88 @@ export function SettingsDialog({
         </div>
 
       <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border/60 bg-muted/35 px-5 py-3">
-        <span className="mr-auto fs-ui-sm text-muted-foreground">
-          Версия {__APP_VERSION__}
-        </span>
+        <div className="mr-auto flex min-w-0 flex-col gap-0.5">
+          <div className="flex items-center gap-2">
+            <span className="fs-ui-sm text-muted-foreground">
+              Версия {__APP_VERSION__}
+            </span>
+            {updateState.kind === "checking" && (
+              <span className="flex items-center gap-1 fs-ui-sm text-muted-foreground">
+                <Loader2 className="size-3 animate-spin" />
+                Проверяем обновления…
+              </span>
+            )}
+            {updateState.kind === "uptodate" && (
+              <span className="fs-ui-sm text-muted-foreground">
+                · последняя версия
+              </span>
+            )}
+            {updateState.kind === "available" && (
+              <>
+                <span
+                  className="fs-ui-sm font-medium text-foreground"
+                  title={updateState.info.notes || undefined}
+                >
+                  · доступно {updateState.info.version}
+                </span>
+                <Button
+                  type="button"
+                  size="xs"
+                  className="h-5 gap-1 px-1.5 fs-ui-sm"
+                  onClick={() => void installUpdate(updateState.info.version)}
+                >
+                  Обновить
+                </Button>
+              </>
+            )}
+            {updateState.kind === "downloading" && (
+              <span className="fs-ui-sm text-muted-foreground">
+                · загрузка{" "}
+                {updateState.total
+                  ? `${Math.min(100, Math.round((updateState.downloaded / updateState.total) * 100))}%`
+                  : "…"}
+              </span>
+            )}
+            {updateState.kind === "installing" && (
+              <span className="fs-ui-sm text-muted-foreground">
+                · установка, перезапуск…
+              </span>
+            )}
+            {updateState.kind === "error" && (
+              <>
+                <span
+                  className="max-w-[220px] truncate fs-ui-sm text-destructive"
+                  title={updateState.message}
+                >
+                  · не удалось проверить
+                </span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-5 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                  aria-label="Повторить проверку обновлений"
+                  onClick={() => void checkUpdates()}
+                >
+                  <RefreshCw className="size-3" />
+                </Button>
+              </>
+            )}
+            {(updateState.kind === "idle" ||
+              updateState.kind === "uptodate") && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                className="h-5 gap-1 px-1.5 fs-ui-sm text-muted-foreground hover:text-foreground"
+                onClick={() => void checkUpdates()}
+              >
+                <RefreshCw className="size-3" />
+                Проверить обновления
+              </Button>
+            )}
+          </div>
+        </div>
         <Button
           type="button"
           variant="outline"
