@@ -351,6 +351,12 @@ AppKit создавал основное окно уже в режиме accesso
 | `open-setup-guide` | `()` — из окна настроек; `main` открывает гайд настройки OpenCode |
 | `update-progress` | `{ downloaded, total, finished }` — прогресс загрузки обновления |
 
+| `settings-closed` | `()` — окно настроек закрыто; `main` возвращает фокус в textarea |
+| `settings-shown` | `()` — окно `settings` показано повторно; перечитывает настройки |
+| `take-screenshot` | `()` — из пункта трея «Скриншот в чат»; фронт запускает `capture_screenshot` |
+| `settings-save-request` | `{ id, settings }` — `settings` → `main`; `main` сохраняет и применяет |
+| `settings-save-result` | `{ id, error }` — `main` → `settings`; результат сохранения |
+
 ### Локализация
 
 - `src/lib/i18n.tsx` — словари `ru`/`en` с типизированными ключами,
@@ -363,11 +369,6 @@ AppKit создавал основное окно уже в режиме accesso
 - `set_app_language` (Rust) обновляет подписи трея (`TrayMenuItems`), tooltip
   и заголовок окна `settings`, а также флаг `LANG_EN`, который используют
   уведомления `opencode.rs` и ошибки `updater.rs`.
-| `settings-closed` | `()` — окно настроек закрыто; `main` возвращает фокус в textarea |
-| `settings-shown` | `()` — окно `settings` показано повторно; перечитывает настройки |
-| `take-screenshot` | `()` — из пункта трея «Скриншот в чат»; фронт запускает `capture_screenshot` |
-| `settings-save-request` | `{ id, settings }` — `settings` → `main`; `main` сохраняет и применяет |
-| `settings-save-result` | `{ id, error }` — `main` → `settings`; результат сохранения |
 
 `OpenCodeEvent` — serde-тег `kind` в snake_case:
 

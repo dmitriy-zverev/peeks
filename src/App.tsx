@@ -1853,7 +1853,7 @@ export default function App() {
                   <CommandSeparator />
                   <CommandGroup heading={t("app.groupActions")}>
                     <CommandItem
-                      value="выбрать папку directory open"
+                      value={`${t("app.chooseFolder")} directory open`}
                       onSelect={() => {
                         void handleMenuOpenChange("workspace", false);
                         void chooseWorkspace();
@@ -1863,7 +1863,7 @@ export default function App() {
                       <span>{t("app.chooseFolder")}</span>
                     </CommandItem>
                     <CommandItem
-                      value="как настроить opencode гайд setup guide помощь"
+                      value={`${t("app.setupGuideItem")} setup guide`}
                       onSelect={() => {
                         void handleMenuOpenChange("workspace", false);
                         openSetupGuide();
@@ -1873,7 +1873,7 @@ export default function App() {
                       <span>{t("app.setupGuideItem")}</span>
                     </CommandItem>
                     <CommandItem
-                      value="директория по умолчанию reset default"
+                      value={`${t("app.defaultWorkspaceItem")} reset default`}
                       onSelect={() => {
                         void handleMenuOpenChange("workspace", false);
                         void resetToDefaultWorkspace();
@@ -2040,6 +2040,7 @@ export default function App() {
         {setupGuideOpen ? (
           <SetupGuide
             binaryOk={binaryStatus ? binaryStatus.ok : null}
+            binaryMessage={binaryStatus?.message ?? null}
             binaryPath={binaryStatus?.path ?? null}
             authOk={authOk}
             currentModel={currentModel}

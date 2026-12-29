@@ -719,7 +719,10 @@ export function SettingsDialog({
                 </span>
               </div>
               <p className="fs-ui-sm leading-relaxed text-muted-foreground">
-                {t("settings.fontSizeHint")}
+                {t("settings.fontSizeHint", {
+                  min: MIN_FONT_SIZE,
+                  max: MAX_FONT_SIZE,
+                })}
               </p>
             </div>
             <div className="space-y-1.5">

@@ -12,6 +12,7 @@ import { useT } from "@/lib/i18n";
 
 interface SetupGuideProps {
   binaryOk: boolean | null;
+  binaryMessage: string | null;
   binaryPath: string | null;
   authOk: boolean | null;
   currentModel: string | null;
@@ -67,6 +68,7 @@ function StatusRow({
 
 export function SetupGuide({
   binaryOk,
+  binaryMessage,
   binaryPath,
   authOk,
   currentModel,
@@ -156,7 +158,7 @@ export function SetupGuide({
                       ? t("setup.checking")
                       : binaryOk
                         ? (binaryPath ?? t("setup.foundShort"))
-                        : t("setup.notFoundShort")
+                        : (binaryMessage ?? t("setup.notFoundShort"))
                   }
                 />
                 <StatusRow
