@@ -132,14 +132,14 @@ export function PromptInput({
         </div>
       )}
 
-      <div className="flex items-end gap-1 rounded-xl border border-border/70 bg-background/55 p-1 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)] transition-colors focus-within:border-ring/70 focus-within:bg-background/75 dark:bg-input/25 dark:focus-within:bg-input/40">
+      <div className="flex items-start gap-1 rounded-xl border border-border/70 bg-background/55 p-1 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)] transition-colors focus-within:border-ring/70 focus-within:bg-background/75 dark:bg-input/25 dark:focus-within:bg-input/40">
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
               type="button"
               variant="ghost"
               size="icon-sm"
-              className="mb-0.5 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
+              className="prompt-tool-btn shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
               onClick={onScreenshot}
               aria-label="Скриншот области"
             >
@@ -155,7 +155,7 @@ export function PromptInput({
               type="button"
               variant="ghost"
               size="icon-sm"
-              className="mb-0.5 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
+              className="prompt-tool-btn shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
               onClick={onPickImages}
               aria-label="Прикрепить изображение"
             >
@@ -192,7 +192,7 @@ export function PromptInput({
               variant={canSend ? "default" : "ghost"}
               size="icon-sm"
               className={cn(
-                "mb-0.5 shrink-0 rounded-lg",
+                "prompt-tool-btn shrink-0 rounded-lg",
                 !canSend && "text-muted-foreground/50",
               )}
               disabled={!canSend}

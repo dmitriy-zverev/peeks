@@ -211,6 +211,12 @@ body {
   font-size: calc(var(--app-font-size) - 2px);
 }
 
+/* Align 28px icon buttons with the center of the textarea's first line:
+   padding-top (8px) + line-height/2 (0.725 * font-size) - button center (14px). */
+.prompt-tool-btn {
+  margin-top: calc(var(--app-font-size) * 0.725 - 6px);
+}
+
 /* -------------------------------------------------------------------------- */
 /* Spotlight-style glass surface                                              */
 /* -------------------------------------------------------------------------- */
