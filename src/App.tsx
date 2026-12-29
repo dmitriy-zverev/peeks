@@ -659,10 +659,16 @@ export default function App() {
 
   React.useEffect(() => {
     if (!hydrated) return;
+    const current = settingsRef.current;
     void registerShortcuts(
-      settingsRef.current.hotkeyToggle,
-      settingsRef.current.hotkeyScreenshot,
-    );
+      current.hotkeyToggle,
+      current.hotkeyScreenshot,
+    ).then(() => {
+      void invoke("update_tray_shortcuts", {
+        toggle: current.hotkeyToggle,
+        screenshot: current.hotkeyScreenshot,
+      }).catch(() => {});
+    });
   }, [hydrated, registerShortcuts]);
 
   // Resolve the user's current OpenCode model and prefetch available models
@@ -784,6 +790,12 @@ export default function App() {
         window.requestAnimationFrame(() => {
           if (!settingsOpenRef.current) textareaRef.current?.focus();
         });
+      }),
+    );
+
+    add(
+      listen("take-screenshot", () => {
+        void screenshotFlowRef.current();
       }),
     );
 
@@ -1069,7 +1081,15 @@ export default function App() {
         }
       }
 
-      return registerShortcuts(merged.hotkeyToggle, merged.hotkeyScreenshot);
+      const shortcutResult = await registerShortcuts(
+        merged.hotkeyToggle,
+        merged.hotkeyScreenshot,
+      );
+      void invoke("update_tray_shortcuts", {
+        toggle: merged.hotkeyToggle,
+        screenshot: merged.hotkeyScreenshot,
+      }).catch(() => {});
+      return shortcutResult;
     },
     [registerShortcuts],
   );
@@ -1485,6 +1505,7 @@ export default function App() {
             textareaRef={textareaRef}
             onExtraHeight={setInputExtra}
             binaryMissing={binaryMissing}
+            screenshotShortcut={settings.hotkeyScreenshot}
           />
         </div>
 

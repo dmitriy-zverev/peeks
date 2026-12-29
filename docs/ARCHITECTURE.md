@@ -148,10 +148,19 @@
 
 - `TrayIconBuilder::with_id("main-tray")` с template-иконкой
   `icons/tray-idle.png` (`.icon_templated(...)`) и меню:
-  - `toggle` — «Открыть / Скрыть» (показ/скрытие окна);
+  - `toggle` — «Открыть / Скрыть» (показ/скрытие окна), акселератор
+    `CommandOrControl+Shift+Space` — отображается как подсказка хоткея;
+  - `screenshot` — «Скриншот в чат», акселератор `CommandOrControl+Shift+S`;
+    отправляет фронтенду событие `take-screenshot`, и он запускает тот же
+    сценарий, что и глобальный хоткей;
   - `stop` — «Остановить текущую задачу» (`opencode::stop_task`);
   - `settings` — показать окно и отправить событие `open-settings`;
   - `quit` — остановить задачу, удалить временные файлы, `app.exit(0)`.
+- `update_tray_shortcuts(toggle, screenshot)` — команда синхронизации:
+  обновляет акселераторы пунктов `toggle`/`screenshot` (хранятся в
+  `TrayMenuItems`), «красивую» строку хоткея (`⌘⇧Space`) в tooltip трея
+  (форматирование `pretty_shortcut`) и текущий tooltip. Вызывается фронтом
+  после первичной регистрации хоткеев и после сохранения настроек.
 - Левый клик по иконке — показать/сфокусировать окно (клик по status item
   уже снимает фокус с окна и скрывает его по blur, поэтому toggle привёл бы
   к гонке).
@@ -214,6 +223,7 @@
 | `read_image_data_url` | `path` | data URL |
 | `capture_screenshot` | — | путь или `null` |
 | `cleanup_temp_screenshots` | `paths?` | — |
+| `update_tray_shortcuts` | `toggle, screenshot` | — |
 | `set_window_height` | `height` | — |
 | `open_menu_space` | `compactHeight, menuHeight` | `{ flip_up, lift }` |
 | `close_menu_space` | `compactHeight, lift` | — |
@@ -230,6 +240,7 @@
 | `opencode-stream` | сырая строка NDJSON из stdout (для отладки/совместимости) |
 | `window-shown` | `()` — окно показано; фронт фокусирует textarea |
 | `open-settings` | `()` — из трея; фронт открывает настройки |
+| `take-screenshot` | `()` — из пункта трея «Скриншот в чат»; фронт запускает `capture_screenshot` |
 
 `OpenCodeEvent` — serde-тег `kind` в snake_case:
 

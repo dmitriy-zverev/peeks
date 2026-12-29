@@ -56,6 +56,7 @@ pub fn run() {
             opencode::read_image_data_url,
             opencode::capture_screenshot,
             opencode::cleanup_temp_screenshots,
+            tray::update_tray_shortcuts,
             window::set_window_height,
             window::open_menu_space,
             window::close_menu_space,

@@ -14,7 +14,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import type { Attachment } from "@/lib/opencode";
-import { cn } from "@/lib/utils";
+import { cn, prettyShortcut } from "@/lib/utils";
 
 const BASE_TEXTAREA_HEIGHT = 40;
 const MAX_TEXTAREA_HEIGHT = 140;
@@ -33,6 +33,7 @@ interface PromptInputProps {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   onExtraHeight: (extra: number) => void;
   binaryMissing: boolean;
+  screenshotShortcut: string;
 }
 
 export function PromptInput({
@@ -49,6 +50,7 @@ export function PromptInput({
   textareaRef,
   onExtraHeight,
   binaryMissing,
+  screenshotShortcut,
 }: PromptInputProps) {
   const resize = React.useCallback(() => {
     const el = textareaRef.current;
@@ -146,7 +148,9 @@ export function PromptInput({
               <Camera className="size-4" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="bottom">Скриншот области</TooltipContent>
+          <TooltipContent side="bottom">
+            Скриншот области · {prettyShortcut(screenshotShortcut)}
+          </TooltipContent>
         </Tooltip>
 
         <Tooltip>
@@ -206,10 +210,10 @@ export function PromptInput({
               )}
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="bottom">
+          <TooltipContent side="bottom" className="whitespace-pre-line">
             {running
               ? "OpenCode работает — дождитесь ответа или нажмите «Стоп»"
-              : "Отправить (Enter), перенос строки — Shift+Enter"}
+              : "Отправить · Enter\nПеренос строки — Shift+Enter"}
           </TooltipContent>
         </Tooltip>
       </div>

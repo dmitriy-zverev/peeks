@@ -32,7 +32,7 @@ import {
   type Settings,
   type ThemeMode,
 } from "@/lib/settings";
-import { cn } from "@/lib/utils";
+import { cn, prettyShortcut } from "@/lib/utils";
 
 interface SettingsDialogProps {
   open: boolean;
@@ -303,12 +303,17 @@ export function SettingsDialog({
             <h3 className="fs-ui font-medium">Горячие клавиши</h3>
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <label
-                  htmlFor="settings-hotkey-toggle"
-                  className="fs-ui-sm text-muted-foreground"
-                >
-                  Быстрый вызов окна
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="settings-hotkey-toggle"
+                    className="fs-ui-sm text-muted-foreground"
+                  >
+                    Быстрый вызов окна
+                  </label>
+                  <span className="fs-ui-sm font-medium text-foreground/75">
+                    {prettyShortcut(draft.hotkeyToggle)}
+                  </span>
+                </div>
                 <Input
                   id="settings-hotkey-toggle"
                   value={draft.hotkeyToggle}
@@ -321,12 +326,17 @@ export function SettingsDialog({
                 />
               </div>
               <div className="space-y-1">
-                <label
-                  htmlFor="settings-hotkey-shot"
-                  className="fs-ui-sm text-muted-foreground"
-                >
-                  Скриншот в чат
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="settings-hotkey-shot"
+                    className="fs-ui-sm text-muted-foreground"
+                  >
+                    Скриншот в чат
+                  </label>
+                  <span className="fs-ui-sm font-medium text-foreground/75">
+                    {prettyShortcut(draft.hotkeyScreenshot)}
+                  </span>
+                </div>
                 <Input
                   id="settings-hotkey-shot"
                   value={draft.hotkeyScreenshot}

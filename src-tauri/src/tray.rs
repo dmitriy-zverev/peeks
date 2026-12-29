@@ -1,43 +1,119 @@
 use std::{
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex, OnceLock,
+    },
     thread,
     time::Duration,
 };
 
 use tauri::{
-    menu::{MenuBuilder, MenuItemBuilder},
+    menu::{MenuBuilder, MenuItem, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    App, AppHandle, Emitter, Manager,
+    App, AppHandle, Emitter, Manager, Wry,
 };
 
 use crate::opencode::{cleanup_all_temp_screenshots, stop_task, TaskState};
 
 static WORKING: AtomicBool = AtomicBool::new(false);
 static PULSE_RUNNING: AtomicBool = AtomicBool::new(false);
+static TOGGLE_DISPLAY: OnceLock<Mutex<String>> = OnceLock::new();
 
 const TRAY_ID: &str = "main-tray";
-const IDLE_TOOLTIP: &str = "Snapcode — готов";
-const WORKING_TOOLTIP: &str = "Snapcode — работает в фоне";
+const DEFAULT_TOGGLE_ACCELERATOR: &str = "CommandOrControl+Shift+Space";
+const DEFAULT_SCREENSHOT_ACCELERATOR: &str = "CommandOrControl+Shift+S";
+
+/// Tray menu items whose second column shows the user's hotkeys.
+pub struct TrayMenuItems {
+    toggle: MenuItem<Wry>,
+    screenshot: MenuItem<Wry>,
+}
+
+fn pretty_shortcut(shortcut: &str) -> String {
+    let mut out = String::new();
+    for raw in shortcut.split('+') {
+        let token = raw.trim();
+        if token.is_empty() {
+            continue;
+        }
+        let upper = token.to_uppercase();
+        let mapped = match upper.as_str() {
+            "COMMANDORCONTROL" | "COMMANDORCTRL" | "CMDORCTRL" | "CMDORCONTROL" | "COMMAND"
+            | "CMD" | "SUPER" | "META" => Some("⌘"),
+            "SHIFT" => Some("⇧"),
+            "ALT" | "OPTION" => Some("⌥"),
+            "CONTROL" | "CTRL" => Some("⌃"),
+            "SPACE" => Some("Space"),
+            "ENTER" | "RETURN" => Some("Enter"),
+            "BACKSPACE" => Some("⌫"),
+            "DELETE" => Some("⌦"),
+            "ESCAPE" | "ESC" => Some("Esc"),
+            "TAB" => Some("⇥"),
+            _ => None,
+        };
+        match mapped {
+            Some(part) => out.push_str(part),
+            None => out.push_str(token),
+        }
+    }
+    if out.is_empty() {
+        shortcut.to_string()
+    } else {
+        out
+    }
+}
+
+fn toggle_display() -> String {
+    TOGGLE_DISPLAY
+        .get_or_init(|| Mutex::new(pretty_shortcut(DEFAULT_TOGGLE_ACCELERATOR)))
+        .lock()
+        .map(|display| display.clone())
+        .unwrap_or_else(|_| "⌘⇧Space".to_string())
+}
+
+fn tooltip_for(working: bool) -> String {
+    let hotkey = toggle_display();
+    if working {
+        format!("Snapcode — работает в фоне · {hotkey}")
+    } else {
+        format!("Snapcode — готов · {hotkey}")
+    }
+}
 
 pub fn setup_tray(app: &App) -> tauri::Result<()> {
-    let toggle = MenuItemBuilder::with_id("toggle", "Открыть / Скрыть").build(app)?;
+    let toggle = MenuItemBuilder::with_id("toggle", "Открыть / Скрыть")
+        .accelerator(DEFAULT_TOGGLE_ACCELERATOR)
+        .build(app)?;
+    let screenshot = MenuItemBuilder::with_id("screenshot", "Скриншот в чат")
+        .accelerator(DEFAULT_SCREENSHOT_ACCELERATOR)
+        .build(app)?;
     let stop = MenuItemBuilder::with_id("stop", "Остановить текущую задачу").build(app)?;
     let settings = MenuItemBuilder::with_id("settings", "Настройки…").build(app)?;
     let quit = MenuItemBuilder::with_id("quit", "Выход").build(app)?;
 
     let menu = MenuBuilder::new(app)
-        .items(&[&toggle, &stop, &settings])
+        .items(&[&toggle, &screenshot, &stop, &settings])
         .separator()
         .item(&quit)
         .build()?;
+
+    app.manage(TrayMenuItems {
+        toggle: toggle.clone(),
+        screenshot: screenshot.clone(),
+    });
 
     TrayIconBuilder::with_id(TRAY_ID)
         .icon_templated(tauri::include_image!("./icons/tray-idle.png"))
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .tooltip(IDLE_TOOLTIP)
+        .tooltip(tooltip_for(false))
         .on_menu_event(|app, event| match event.id().as_ref() {
             "toggle" => crate::window::toggle(app),
+            "screenshot" => {
+                // The frontend runs the interactive capture and attaches the
+                // result to the prompt, exactly like the global hotkey does.
+                let _ = app.emit("take-screenshot", ());
+            }
             "stop" => {
                 let state = app.state::<TaskState>();
                 stop_task(&state);
@@ -72,6 +148,28 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Sync the hotkey hints shown in the tray menu and tooltip with the user's
+/// configured shortcuts.
+#[tauri::command]
+pub fn update_tray_shortcuts(app: AppHandle, toggle: String, screenshot: String) {
+    let toggle = toggle.trim().to_string();
+    let screenshot = screenshot.trim().to_string();
+
+    if let Some(items) = app.try_state::<TrayMenuItems>() {
+        let _ = items.toggle.set_accelerator(Some(toggle.as_str()));
+        let _ = items.screenshot.set_accelerator(Some(screenshot.as_str()));
+    }
+    if let Ok(mut display) = TOGGLE_DISPLAY
+        .get_or_init(|| Mutex::new(pretty_shortcut(DEFAULT_TOGGLE_ACCELERATOR)))
+        .lock()
+    {
+        *display = pretty_shortcut(&toggle);
+    }
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_tooltip(Some(tooltip_for(WORKING.load(Ordering::SeqCst))));
+    }
+}
+
 /// Switch the tray icon between idle and a pulsing "working in background" state.
 pub fn set_tray_working(app: &AppHandle, working: bool) {
     WORKING.store(working, Ordering::SeqCst);
@@ -84,12 +182,12 @@ pub fn set_tray_working(app: &AppHandle, working: bool) {
     // setter so macOS tints the icon like the system status items.
     if !working {
         let _ = tray.set_icon_templated(Some(tauri::include_image!("./icons/tray-idle.png")));
-        let _ = tray.set_tooltip(Some(IDLE_TOOLTIP));
+        let _ = tray.set_tooltip(Some(tooltip_for(false)));
         return;
     }
 
     let _ = tray.set_icon_templated(Some(tauri::include_image!("./icons/tray-working.png")));
-    let _ = tray.set_tooltip(Some(WORKING_TOOLTIP));
+    let _ = tray.set_tooltip(Some(tooltip_for(true)));
 
     if PULSE_RUNNING.swap(true, Ordering::SeqCst) {
         return;
@@ -112,7 +210,7 @@ pub fn set_tray_working(app: &AppHandle, working: bool) {
         }
         if let Some(tray) = app.tray_by_id(TRAY_ID) {
             let _ = tray.set_icon_templated(Some(tauri::include_image!("./icons/tray-idle.png")));
-            let _ = tray.set_tooltip(Some(IDLE_TOOLTIP));
+            let _ = tray.set_tooltip(Some(tooltip_for(false)));
         }
         PULSE_RUNNING.store(false, Ordering::SeqCst);
     });
