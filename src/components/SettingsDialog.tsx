@@ -45,6 +45,87 @@ function describeError(error: unknown): string {
   }
 }
 
+type HotkeyField = "toggle" | "screenshot";
+
+const MODIFIER_CODES = new Set([
+  "MetaLeft",
+  "MetaRight",
+  "ControlLeft",
+  "ControlRight",
+  "AltLeft",
+  "AltRight",
+  "ShiftLeft",
+  "ShiftRight",
+  "CapsLock",
+  "Fn",
+]);
+
+const KEY_CODE_MAP: Record<string, string> = {
+  Space: "Space",
+  Enter: "Enter",
+  NumpadEnter: "NumpadEnter",
+  Tab: "Tab",
+  Backspace: "Backspace",
+  Delete: "Delete",
+  Insert: "Insert",
+  Home: "Home",
+  End: "End",
+  PageUp: "PageUp",
+  PageDown: "PageDown",
+  ArrowUp: "Up",
+  ArrowDown: "Down",
+  ArrowLeft: "Left",
+  ArrowRight: "Right",
+  Minus: "Minus",
+  Equal: "Equal",
+  BracketLeft: "BracketLeft",
+  BracketRight: "BracketRight",
+  Backslash: "Backslash",
+  Semicolon: "Semicolon",
+  Quote: "Quote",
+  Comma: "Comma",
+  Period: "Period",
+  Slash: "Slash",
+  Backquote: "Backquote",
+  NumpadAdd: "NumpadAdd",
+  NumpadSubtract: "NumpadSubtract",
+  NumpadMultiply: "NumpadMultiply",
+  NumpadDivide: "NumpadDivide",
+  NumpadDecimal: "NumpadDecimal",
+  NumpadEqual: "NumpadEqual",
+};
+
+/** Convert a keydown event into a Tauri accelerator string, or null when the
+ * key is only a modifier / unsupported. */
+function hotkeyFromKeyboardEvent(event: KeyboardEvent): string | null {
+  const code = event.code;
+  if (!code || MODIFIER_CODES.has(code)) return null;
+  let key: string | null = null;
+  if (/^Key[A-Z]$/.test(code)) {
+    key = code.slice(3);
+  } else if (/^Digit[0-9]$/.test(code)) {
+    key = code.slice(5);
+  } else if (/^Numpad[0-9]$/.test(code)) {
+    key = `Numpad${code.slice(6)}`;
+  } else if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) {
+    key = code;
+  } else if (KEY_CODE_MAP[code]) {
+    key = KEY_CODE_MAP[code];
+  }
+  if (!key) return null;
+
+  const parts: string[] = [];
+  if (event.metaKey) parts.push("CommandOrControl");
+  if (event.ctrlKey) parts.push("Control");
+  if (event.altKey) parts.push("Alt");
+  if (event.shiftKey) parts.push("Shift");
+  if (parts.length === 0 && !/^F([1-9]|1[0-9]|2[0-4])$/.test(key)) {
+    return null;
+  }
+  parts.push(key);
+  return parts.join("+");
+}
+
 type UpdateState =
   | { kind: "idle" }
   | { kind: "checking" }
@@ -99,6 +180,37 @@ export function SettingsDialog({
     kind: "idle",
   });
   const updateBusyRef = React.useRef(false);
+  const [recordingHotkey, setRecordingHotkey] =
+    React.useState<HotkeyField | null>(null);
+
+  // Capture the next key combination while a hotkey field is in recording mode.
+  React.useEffect(() => {
+    if (!recordingHotkey) return;
+    const handler = (event: KeyboardEvent) => {
+      if (event.repeat) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.code === "Escape") {
+        setRecordingHotkey(null);
+        return;
+      }
+      const combo = hotkeyFromKeyboardEvent(event);
+      if (!combo) return;
+      setDraft((prev) => ({
+        ...prev,
+        [recordingHotkey === "toggle" ? "hotkeyToggle" : "hotkeyScreenshot"]:
+          combo,
+      }));
+      setRecordingHotkey(null);
+    };
+    window.addEventListener("keydown", handler, true);
+    return () => window.removeEventListener("keydown", handler, true);
+  }, [recordingHotkey]);
+
+  // Cancel recording when the dialog closes.
+  React.useEffect(() => {
+    if (!open) setRecordingHotkey(null);
+  }, [open]);
 
   const checkUpdates = React.useCallback(async () => {
     if (updateBusyRef.current) return;
@@ -415,56 +527,68 @@ export function SettingsDialog({
           <section className="space-y-2.5">
             <h3 className="fs-ui font-medium">Горячие клавиши</h3>
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="settings-hotkey-toggle"
-                    className="fs-ui-sm text-muted-foreground"
-                  >
-                    Быстрый вызов окна
-                  </label>
-                  <span className="fs-ui-sm font-medium text-foreground/75">
-                    {prettyShortcut(draft.hotkeyToggle)}
-                  </span>
-                </div>
-                <Input
-                  id="settings-hotkey-toggle"
-                  value={draft.hotkeyToggle}
-                  onChange={(event) =>
-                    update("hotkeyToggle", event.target.value)
-                  }
-                  placeholder="CommandOrControl+Shift+Space"
-                  className="h-8 font-mono fs-ui"
-                  spellCheck={false}
-                />
-              </div>
-              <div className="space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <label
-                    htmlFor="settings-hotkey-shot"
-                    className="fs-ui-sm text-muted-foreground"
-                  >
-                    Скриншот в чат
-                  </label>
-                  <span className="fs-ui-sm font-medium text-foreground/75">
-                    {prettyShortcut(draft.hotkeyScreenshot)}
-                  </span>
-                </div>
-                <Input
-                  id="settings-hotkey-shot"
-                  value={draft.hotkeyScreenshot}
-                  onChange={(event) =>
-                    update("hotkeyScreenshot", event.target.value)
-                  }
-                  placeholder="CommandOrControl+Shift+S"
-                  className="h-8 font-mono fs-ui"
-                  spellCheck={false}
-                />
-              </div>
+              {(
+                [
+                  {
+                    field: "toggle" as const,
+                    label: "Быстрый вызов окна",
+                    value: draft.hotkeyToggle,
+                  },
+                  {
+                    field: "screenshot" as const,
+                    label: "Скриншот в чат",
+                    value: draft.hotkeyScreenshot,
+                  },
+                ]
+              ).map(({ field, label, value }) => {
+                const recording = recordingHotkey === field;
+                return (
+                  <div key={field} className="space-y-1">
+                    <span className="fs-ui-sm text-muted-foreground">
+                      {label}
+                    </span>
+                    <div className="flex items-stretch gap-1.5">
+                      <div
+                        aria-live="polite"
+                        className={cn(
+                          "flex h-8 min-w-0 flex-1 items-center rounded-md border px-2.5 font-mono fs-ui",
+                          recording
+                            ? "border-ring bg-muted/40 text-muted-foreground"
+                            : "border-input bg-transparent text-foreground",
+                        )}
+                      >
+                        <span className="truncate">
+                          {recording
+                            ? "Нажмите сочетание…"
+                            : prettyShortcut(value)}
+                        </span>
+                      </div>
+                      <Button
+                        type="button"
+                        variant={recording ? "secondary" : "outline"}
+                        size="sm"
+                        className="h-8 shrink-0 px-2.5 fs-ui"
+                        aria-label={
+                          recording
+                            ? `Отменить назначение: ${label}`
+                            : `Назначить горячую клавишу: ${label}`
+                        }
+                        onClick={(event) => {
+                          event.currentTarget.blur();
+                          setRecordingHotkey(recording ? null : field);
+                        }}
+                      >
+                        {recording ? "Отмена" : "Назначить"}
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
             <p className="fs-ui-sm leading-relaxed text-muted-foreground">
-              Формат: <code>CommandOrControl+Shift+Space</code>.{" "}
-              <code>CommandOrControl</code> — это ⌘ на macOS.
+              Нажмите «Назначить» и введите сочетание клавиш (например,{" "}
+              <code>⌘⇧Space</code>). <code>Esc</code> отменяет запись.
+              Сочетания вызова окна и скриншота должны различаться.
             </p>
           </section>
 
