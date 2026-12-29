@@ -23,7 +23,6 @@ Snapcode is just a fast, convenient, minimalist interface on top of it.
 ## Table of contents
 
 - [Auto-update](#auto-update)
-- [Screenshots](#screenshots)
 - [Quick start](#quick-start)
 - [Features](#features)
 - [Use cases](#use-cases)
@@ -78,20 +77,6 @@ automatically.
    and publishes a GitHub Release with the DMG and `.app.tar.gz`.
 4. Users on older versions see the update on next launch or when checking in
    settings.
-
----
-
-## Screenshots
-
-| Compact window | Chat: prompt bubble, Markdown and code |
-| --- | --- |
-| ![Snapcode compact window](docs/screenshots/01-compact.png) | ![OpenCode response in chat](docs/screenshots/02-chat.png) |
-| **`/` commands** | **Model selection** |
-| ![OpenCode command palette](docs/screenshots/03-commands.png) | ![Model picker in the header](docs/screenshots/04-models.png) |
-| **Settings (version at the bottom)** | **Dark theme** |
-| ![Settings window](docs/screenshots/05-settings.png) | ![Dark theme](docs/screenshots/06-dark.png) |
-| **First-launch setup guide** | |
-| ![OpenCode setup guide](docs/screenshots/07-setup-guide.png) | |
 
 ---
 
@@ -215,6 +200,9 @@ a step-by-step guide with commands and a "Check again" button (it can be closed
 and reopened later: folder menu in the header → "How to set up OpenCode", or
 Settings → "How to set up OpenCode").
 
+![OpenCode setup guide on first launch](docs/screenshots/07-setup-guide.png)
+
+
 ### 1. Install the OpenCode CLI
 
 ```bash
@@ -316,6 +304,8 @@ opencode service start     # start the service manually
   expanding to 600 px when a response is shown or generating.
 - The Menu Bar icon: left click shows/hides, right click opens the tray menu.
 
+![Snapcode compact window](docs/screenshots/01-compact.png)
+
 ### Prompt and response
 
 - **`Enter`** sends, **`Shift+Enter`** inserts a newline.
@@ -341,6 +331,8 @@ opencode service start     # start the service manually
   deletes temporary screenshots, resets the working folder to the default
   directory and starts a new OpenCode session. Saved past OpenCode chats and
   sent-message history are kept.
+
+![Chat: prompt bubble, Markdown and code](docs/screenshots/02-chat.png)
 
 ### Current session and chat history
 
@@ -395,6 +387,8 @@ continues the same OpenCode session with full context.
 - The command and skill list is fetched lazily — when the palette opens or a
   `/`-prefixed prompt is sent — and cached for the current folder.
 
+![OpenCode command palette](docs/screenshots/03-commands.png)
+
 ### Attachments and screenshots
 
 - **Camera** in the input or the **`⌘⇧S`** hotkey — an interactive region
@@ -416,6 +410,8 @@ continues the same OpenCode session with full context.
 - A specific model is saved in settings and passed as
   `--model provider/model`.
 - The default model can also be typed manually in settings.
+
+![Model picker in the header](docs/screenshots/04-models.png)
 
 ### Working directories
 
@@ -461,6 +457,12 @@ long descriptions are removed from the fields.
 
 At the very bottom of the settings window the app version is shown (e.g.,
 `Version 0.2.3`).
+
+![Settings window](docs/screenshots/05-settings.png)
+
+*Dark theme:*
+
+![Dark theme](docs/screenshots/06-dark.png)
 
 ### Hotkeys
 
