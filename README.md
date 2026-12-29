@@ -143,7 +143,9 @@ automatically.
 - **External session sync**: if the current session is continued in another
   OpenCode client, Snapcode refreshes the prompt, working indicator and response
   from OpenCode storage — even runs started elsewhere show their result here.
-- **Session cards and history**: `Shift+arrows` flip through the session cards
+- **Session tabs**: a horizontal strip under the header keeps open sessions one
+  click away; `Shift+←/→` switch to the previous/next tab without wrapping.
+- **Session cards and history**: `Shift+↑/↓` flip through the session cards
   (previous prompt and its answer) like a feed; `↑/↓` in an empty input cycles
   through sent prompts for the folder, the history icon opens past OpenCode
   sessions, and the search icon finds them with typo-tolerant fuzzy search.
@@ -330,8 +332,10 @@ opencode service start     # start the service manually
 - **`↑/↓` in an empty input** cycles the sent-prompt history for the current
   folder (up to 100): `↑` is older, `↓` returns toward the latest draft; typing
   resets to normal cursor movement.
-- **`Shift+arrows`** (up/left older, down/right newer) flip through the session
-  cards: previous prompts with their OpenCode answers, returning to the live
+- **`Shift+←/→`** switch to the previous/next session tab, clamping at the
+  first and last tab.
+- **`Shift+↑/↓`** (up older, down newer) flip through the session cards:
+  previous prompts with their OpenCode answers, returning to the live
   exchange at the end. Works even while the input has text. When a session has
   more than one card, a compact `5/9` counter appears next to the send button
   showing the current position and the total number of cards.
@@ -384,7 +388,7 @@ conversation** instead of starting a new one on every prompt.
   grep-like scan of user prompts and assistant answers stored by OpenCode in
   `opencode.db`. Matching sessions show a snippet from the prompt or answer;
   results are ranked by match quality and last update time.
-- **Session cards**: `Shift+arrows` navigate past exchanges of the current
+- **Session cards**: `Shift+↑/↓` navigate past exchanges of the current
   session (`get_session_cards` reads `/api/session/{id}/message` on demand).
 - **Prompt history**: sent prompts are stored per folder (up to 100) and cycled
   with `↑/↓` in an empty input.
