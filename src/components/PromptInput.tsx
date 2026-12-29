@@ -38,6 +38,7 @@ interface PromptInputProps {
   paletteActive: boolean;
   onPaletteKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => boolean;
   onHistoryNavigate?: (direction: "older" | "newer") => boolean;
+  onCardNavigate?: (direction: "older" | "newer") => void;
 }
 
 export function PromptInput({
@@ -58,6 +59,7 @@ export function PromptInput({
   paletteActive,
   onPaletteKeyDown,
   onHistoryNavigate,
+  onCardNavigate,
 }: PromptInputProps) {
   const t = useT();
   const resize = React.useCallback(() => {
@@ -78,11 +80,29 @@ export function PromptInput({
   }, [value, resize]);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    const historyKey =
+    const modified = event.metaKey || event.ctrlKey || event.altKey;
+    if (
+      onCardNavigate &&
       event.shiftKey &&
-      !event.metaKey &&
-      !event.ctrlKey &&
-      !event.altKey &&
+      !modified &&
+      !event.nativeEvent.isComposing &&
+      (event.key === "ArrowUp" ||
+        event.key === "ArrowDown" ||
+        event.key === "ArrowLeft" ||
+        event.key === "ArrowRight")
+    ) {
+      event.preventDefault();
+      onCardNavigate(
+        event.key === "ArrowUp" || event.key === "ArrowLeft"
+          ? "older"
+          : "newer",
+      );
+      return;
+    }
+    if (paletteActive && onPaletteKeyDown?.(event)) return;
+    const historyKey =
+      !event.shiftKey &&
+      !modified &&
       !event.nativeEvent.isComposing &&
       (event.key === "ArrowUp" || event.key === "ArrowDown");
     if (historyKey) {
@@ -94,7 +114,6 @@ export function PromptInput({
         return;
       }
     }
-    if (paletteActive && onPaletteKeyDown?.(event)) return;
     if (
       event.key === "Enter" &&
       !event.shiftKey &&

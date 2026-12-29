@@ -83,6 +83,15 @@ pub struct SessionSummary {
     pub active: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct ChatCard {
+    pub id: String,
+    pub user_prompt: String,
+    pub response: String,
+    pub attachments: u32,
+    pub created: i64,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct ChatStoreFile {
     #[serde(default)]
@@ -2059,6 +2068,128 @@ pub async fn list_opencode_sessions(
     Ok(sessions)
 }
 
+fn append_cards_from_messages(value: &Value, cards: &mut Vec<ChatCard>) {
+    let Some(items) = value.get("data").and_then(Value::as_array) else {
+        return;
+    };
+    for message in items {
+        match message.get("type").and_then(Value::as_str) {
+            Some("user") => {
+                let text = message
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let attachments = message
+                    .get("files")
+                    .and_then(Value::as_array)
+                    .map(|files| files.len() as u32)
+                    .unwrap_or(0);
+                if text.trim().is_empty() && attachments == 0 {
+                    continue;
+                }
+                let id = message
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let created = message
+                    .pointer("/time/created")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
+                cards.push(ChatCard {
+                    id,
+                    user_prompt: text,
+                    response: String::new(),
+                    attachments,
+                    created,
+                });
+            }
+            Some("assistant") => {
+                let Some(card) = cards.last_mut() else {
+                    continue;
+                };
+                let Some(content) = message.get("content").and_then(Value::as_array) else {
+                    continue;
+                };
+                for item in content {
+                    if item.get("type").and_then(Value::as_str) != Some("text") {
+                        continue;
+                    }
+                    let text = item
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    if !card.response.is_empty() {
+                        card.response.push_str("\n\n");
+                    }
+                    card.response.push_str(text);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn get_session_cards(
+    app: AppHandle,
+    binary: Option<String>,
+    workspace: Option<String>,
+) -> Result<Vec<ChatCard>, String> {
+    let state = app.state::<TaskState>().inner().clone();
+    let path_env = state.path_env();
+    let binary_path = resolve_binary(binary.as_deref().unwrap_or(""), &path_env)?;
+    let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
+    let Some(session_id) = state.chat_session(&cwd) else {
+        return Ok(Vec::new());
+    };
+    let service = tauri::async_runtime::spawn_blocking(move || {
+        opencode_api::ensure_service(&binary_path, &path_env)
+    })
+    .await
+    .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
+    let client = opencode_api::http_client()?;
+    let mut cards: Vec<ChatCard> = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..20 {
+        let mut params: Vec<(&str, &str)> = vec![("limit", "100")];
+        if let Some(current) = cursor.as_deref() {
+            params.push(("cursor", current));
+        } else {
+            params.push(("order", "asc"));
+        }
+        let value = match opencode_api::fetch_json_query(
+            &client,
+            &service,
+            &format!("/api/session/{session_id}/message"),
+            &cwd,
+            &params,
+        )
+        .await
+        {
+            Ok(value) => value,
+            Err(err) if err.contains("HTTP 404") => return Ok(Vec::new()),
+            Err(err) => return Err(err),
+        };
+        append_cards_from_messages(&value, &mut cards);
+        let next = value
+            .pointer("/cursor/next")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+        match next {
+            Some(next) => cursor = Some(next),
+            None => break,
+        }
+    }
+    Ok(cards)
+}
+
 #[tauri::command]
 pub async fn select_chat_session(
     app: AppHandle,
@@ -2379,6 +2510,34 @@ mod tests {
         assert_eq!(exchange.0, "What number?");
         assert_eq!(exchange.1, "8371");
         assert_eq!(exchange.2, 1);
+    }
+
+    #[test]
+    fn collects_session_cards_in_order() {
+        let mut cards = Vec::new();
+        append_cards_from_messages(
+            &json!({
+                "data": [
+                    { "id": "u1", "type": "user", "text": "First", "time": { "created": 10 } },
+                    { "id": "a1", "type": "assistant", "content": [
+                        { "type": "reasoning", "text": "hidden" },
+                        { "type": "text", "text": "One" },
+                        { "type": "text", "text": "Two" }
+                    ] },
+                    { "id": "i1", "type": "idle" },
+                    { "id": "u2", "type": "user", "text": "Second", "files": [{ "uri": "file:///a.png" }], "time": { "created": 20 } },
+                    { "id": "a2", "type": "assistant", "content": [{ "type": "text", "text": "Reply" }] }
+                ]
+            }),
+            &mut cards,
+        );
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].id, "u1");
+        assert_eq!(cards[0].response, "One\n\nTwo");
+        assert_eq!(cards[1].user_prompt, "Second");
+        assert_eq!(cards[1].response, "Reply");
+        assert_eq!(cards[1].attachments, 1);
+        assert_eq!(cards[1].created, 20);
     }
 
     #[test]

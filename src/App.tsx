@@ -75,6 +75,7 @@ import {
   type ChatStateView,
   type ModelOption,
   type OpenCodeEvent,
+  type ChatCard,
   type Palette,
   type RunPhase,
   type SessionSummary,
@@ -179,6 +180,12 @@ export default function App() {
   const [switchingSessionId, setSwitchingSessionId] = React.useState<
     string | null
   >(null);
+  const [historyCards, setHistoryCards] = React.useState<ChatCard[] | null>(
+    null,
+  );
+  const [viewedCardIndex, setViewedCardIndex] = React.useState<number | null>(
+    null,
+  );
 
   const inputRef = React.useRef(input);
   inputRef.current = input;
@@ -187,6 +194,17 @@ export default function App() {
   const historyDraftRef = React.useRef("");
   const sessionsSeqRef = React.useRef(0);
   const switchingSessionRef = React.useRef(false);
+  const userPromptRef = React.useRef(userPrompt);
+  userPromptRef.current = userPrompt;
+  const historyCardsRef = React.useRef<ChatCard[] | null>(null);
+  historyCardsRef.current = historyCards;
+  const viewedCardIndexRef = React.useRef<number | null>(viewedCardIndex);
+  viewedCardIndexRef.current = viewedCardIndex;
+  const cardsLoadSeqRef = React.useRef(0);
+  const cardsLoadingRef = React.useRef<Promise<ChatCard[]> | null>(null);
+  const cardNavigateRef = React.useRef<(direction: "older" | "newer") => void>(
+    () => {},
+  );
   const settingsRef = React.useRef(settings);
   settingsRef.current = settings;
   const workspaceRef = React.useRef(workspace);
@@ -276,6 +294,15 @@ export default function App() {
     },
     [],
   );
+
+  const resetCardNavigation = React.useCallback(() => {
+    cardsLoadSeqRef.current += 1;
+    cardsLoadingRef.current = null;
+    historyCardsRef.current = null;
+    setHistoryCards(null);
+    viewedCardIndexRef.current = null;
+    setViewedCardIndex(null);
+  }, []);
 
   const showToast = React.useCallback((message: string) => {
     setToast(message);
@@ -400,6 +427,10 @@ export default function App() {
       cancelled = true;
     };
   }, [hydrated, workspace]);
+
+  React.useEffect(() => {
+    resetCardNavigation();
+  }, [workspace, resetCardNavigation]);
 
   // Commands/skills are fetched lazily: only when the palette opens or the
   // user submits something that looks like `/command` or `@skill`. This keeps
@@ -1361,18 +1392,30 @@ export default function App() {
   // ---------------------------------------------------------------------------
 
   const responseText = React.useMemo(() => joinParts(parts), [parts]);
+  const viewedCard =
+    viewedCardIndex !== null && historyCards !== null
+      ? (historyCards[viewedCardIndex] ?? null)
+      : null;
+  const displayUserPrompt = viewedCard ? viewedCard.user_prompt : userPrompt;
+  const displayResponseText = viewedCard ? viewedCard.response : responseText;
+  const displayAttachments = viewedCard
+    ? viewedCard.attachments
+    : sentAttachmentCount;
+  const displayError = viewedCard ? null : error;
+  const displayCancelled = viewedCard ? false : cancelled;
+  const displayRunning = viewedCard ? false : running;
   // Skeleton appears only when the first response takes noticeably long, then
   // hands off to the streamed Markdown as soon as the first text arrives.
   const showResponseSkeleton = useDelayedFlag(
-    running && responseText.length === 0,
+    displayRunning && displayResponseText.length === 0,
     600,
   );
   const hasResponse =
-    userPrompt.length > 0 ||
-    parts.length > 0 ||
-    error !== null ||
-    cancelled ||
-    running;
+    displayUserPrompt.length > 0 ||
+    displayResponseText.length > 0 ||
+    displayError !== null ||
+    displayCancelled ||
+    displayRunning;
   // Chat responses expand the window to 600px. Menus use their own anchored
   // layout (open_menu_space/close_menu_space) so the card never moves when a
   // dropdown is opened. Settings live in a separate modal window.
@@ -1558,6 +1601,7 @@ export default function App() {
       const cursor = historyIndexRef.current;
       if (direction === "older") {
         if (cursor === null) {
+          if (inputRef.current.length > 0) return false;
           historyDraftRef.current = inputRef.current;
           historyIndexRef.current = list.length - 1;
           setInput(list[list.length - 1]);
@@ -1589,6 +1633,110 @@ export default function App() {
       );
       if (viewport) viewport.scrollTop = 0;
     });
+  }, []);
+
+  const loadSessionCards = React.useCallback(async (): Promise<ChatCard[]> => {
+    if (historyCardsRef.current !== null) return historyCardsRef.current;
+    if (cardsLoadingRef.current) return cardsLoadingRef.current;
+    const seq = cardsLoadSeqRef.current;
+    const ws = workspaceRef.current;
+    const binary = settingsRef.current.opencodePath.trim();
+    const promise = invoke<ChatCard[]>("get_session_cards", {
+      binary: binary ? binary : null,
+      workspace: ws,
+    }).then((list) => {
+      if (seq !== cardsLoadSeqRef.current || workspaceRef.current !== ws) {
+        return [];
+      }
+      let cards = Array.isArray(list) ? list : [];
+      const livePrompt = userPromptRef.current.trim();
+      if (
+        cards.length > 0 &&
+        livePrompt &&
+        cards[cards.length - 1].user_prompt.trim() === livePrompt
+      ) {
+        cards = cards.slice(0, -1);
+      }
+      historyCardsRef.current = cards;
+      setHistoryCards(cards);
+      return cards;
+    });
+    cardsLoadingRef.current = promise;
+    try {
+      return await promise;
+    } finally {
+      if (cardsLoadingRef.current === promise) {
+        cardsLoadingRef.current = null;
+      }
+    }
+  }, []);
+
+  const navigateCards = React.useCallback(
+    async (direction: "older" | "newer") => {
+      closePromptPalette();
+      if (viewedCardIndexRef.current === null) {
+        if (direction === "newer") return;
+        let cards: ChatCard[];
+        try {
+          cards = await loadSessionCards();
+        } catch (err) {
+          showToast(describeError(err));
+          return;
+        }
+        if (cards.length === 0 || historyCardsRef.current !== cards) return;
+        viewedCardIndexRef.current = cards.length - 1;
+        setViewedCardIndex(cards.length - 1);
+        scrollResponseToTop();
+        return;
+      }
+      const index = viewedCardIndexRef.current;
+      const cards = historyCardsRef.current ?? [];
+      if (direction === "older") {
+        if (index <= 0) return;
+        viewedCardIndexRef.current = index - 1;
+        setViewedCardIndex(index - 1);
+      } else if (index >= cards.length - 1) {
+        viewedCardIndexRef.current = null;
+        setViewedCardIndex(null);
+      } else {
+        viewedCardIndexRef.current = index + 1;
+        setViewedCardIndex(index + 1);
+      }
+      scrollResponseToTop();
+    },
+    [closePromptPalette, loadSessionCards, scrollResponseToTop, showToast],
+  );
+  cardNavigateRef.current = (direction) => {
+    void navigateCards(direction);
+  };
+
+  React.useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (
+        !event.shiftKey ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      const direction =
+        event.key === "ArrowUp" || event.key === "ArrowLeft"
+          ? "older"
+          : event.key === "ArrowDown" || event.key === "ArrowRight"
+            ? "newer"
+            : null;
+      if (!direction) return;
+      const overlay = document.querySelector(
+        '[data-slot="dialog-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="tooltip-content"]',
+      );
+      if (overlay) return;
+      event.preventDefault();
+      cardNavigateRef.current(direction);
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
   }, []);
 
   // ---------------------------------------------------------------------------
@@ -1654,6 +1802,7 @@ export default function App() {
 
     activeRunIdRef.current = null;
     ignoredRunIdRef.current = null;
+    resetCardNavigation();
 
     setUserPrompt(prompt);
     setSentAttachmentCount(attachmentCount);
@@ -1724,6 +1873,7 @@ export default function App() {
     openSettings,
     loadPaletteData,
     replaceParts,
+    resetCardNavigation,
   ]);
 
   const stopTask = React.useCallback(async () => {
@@ -1789,6 +1939,7 @@ export default function App() {
     attachmentsRef.current = [];
     historyIndexRef.current = null;
     historyDraftRef.current = "";
+    resetCardNavigation();
     setAttachments([]);
     setInput("");
     setInputExtra(0);
@@ -1809,6 +1960,7 @@ export default function App() {
     closePromptPalette,
     mutateSettings,
     replaceParts,
+    resetCardNavigation,
   ]);
 
   const selectSession = React.useCallback(
@@ -1848,6 +2000,7 @@ export default function App() {
         setCancelled(Boolean(view.cancelled));
         historyIndexRef.current = null;
         historyDraftRef.current = "";
+        resetCardNavigation();
         scrollResponseToTop();
         textareaRef.current?.focus();
       } catch (err) {
@@ -1861,6 +2014,7 @@ export default function App() {
       closePromptPalette,
       handleMenuOpenChange,
       replaceParts,
+      resetCardNavigation,
       scrollResponseToTop,
       showToast,
     ],
@@ -2257,18 +2411,18 @@ export default function App() {
           <>
         {/* Last user prompt: a right-aligned bubble so user vs model text is
             distinguishable without labels. */}
-        {hasResponse && userPrompt.length > 0 && (
+        {hasResponse && displayUserPrompt.length > 0 && (
           <div className="mt-1.5 flex shrink-0 justify-end px-2.5">
             <div className="flex max-w-[88%] flex-col items-start gap-1 rounded-2xl rounded-br-md border border-border/60 bg-muted/60 px-2.5 py-1.5">
               <span className="line-clamp-2 min-w-0 break-words fs-ui leading-[1.45] text-foreground">
-                {userPrompt}
+                {displayUserPrompt}
               </span>
-              {sentAttachmentCount > 0 && (
+              {displayAttachments > 0 && (
                 <Badge
                   variant="outline"
                   className="h-4 shrink-0 px-1 fs-ui-xs text-muted-foreground"
                 >
-                  {t("app.photoBadge", { count: sentAttachmentCount })}
+                  {t("app.photoBadge", { count: displayAttachments })}
                 </Badge>
               )}
             </div>
@@ -2281,28 +2435,28 @@ export default function App() {
             <div className="relative min-h-0 flex-1">
               <ScrollArea className="h-full">
                 <div className="space-y-2 px-2.5 pb-1 pt-0.5">
-                  {error && (
+                  {displayError && (
                     <div className="flex select-text items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/10 px-2.5 py-2 fs-ui leading-relaxed text-destructive">
                       <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
                       <span className="break-words whitespace-pre-wrap">
-                        {error}
+                        {displayError}
                       </span>
                     </div>
                   )}
 
-                  {responseText.length > 0 && (
+                  {displayResponseText.length > 0 && (
                     <React.Suspense
                       fallback={
                         <div className="markdown select-text whitespace-pre-wrap">
-                          {responseText}
+                          {displayResponseText}
                         </div>
                       }
                     >
-                      <Markdown>{responseText}</Markdown>
+                      <Markdown>{displayResponseText}</Markdown>
                     </React.Suspense>
                   )}
 
-                  {running && responseText.length === 0 && (
+                  {displayRunning && displayResponseText.length === 0 && (
                     <div className="space-y-2.5 py-1">
                       <div className="flex items-center gap-2 fs-ui-md text-muted-foreground">
                         <Loader2 className="size-3.5 animate-spin text-primary" />
@@ -2322,7 +2476,7 @@ export default function App() {
                     </div>
                   )}
 
-                  {running && phase === "tools" && activeTool && (
+                  {!viewedCard && running && phase === "tools" && activeTool && (
                     <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/35 px-2.5 py-1.5 fs-ui-sm text-muted-foreground">
                       <Wrench className="size-3 shrink-0 text-primary" />
                       <span className="shrink-0">{t("app.toolCommands")}</span>
@@ -2332,37 +2486,39 @@ export default function App() {
                     </div>
                   )}
 
-                  {!running &&
-                    !responseText &&
-                    !error &&
-                    !cancelled &&
-                    userPrompt.length > 0 && (
+                  {!displayRunning &&
+                    !displayResponseText &&
+                    !displayError &&
+                    !displayCancelled &&
+                    displayUserPrompt.length > 0 && (
                       <p className="py-2 fs-ui-md text-muted-foreground">
                         {t("app.noTextResponse")}
                       </p>
                     )}
 
-                  {!running &&
-                    !responseText &&
-                    !error &&
-                    cancelled && (
+                  {!displayRunning &&
+                    !displayResponseText &&
+                    !displayError &&
+                    displayCancelled && (
                       <p className="py-2 fs-ui-md text-muted-foreground">
                         {t("app.stopped")}
                       </p>
                     )}
 
-                  {!running && cancelled && responseText.length > 0 && (
-                    <p className="fs-ui-sm text-muted-foreground">
-                      {t("app.stoppedByUser")}
-                    </p>
-                  )}
+                  {!displayRunning &&
+                    displayCancelled &&
+                    displayResponseText.length > 0 && (
+                      <p className="fs-ui-sm text-muted-foreground">
+                        {t("app.stoppedByUser")}
+                      </p>
+                    )}
                 </div>
               </ScrollArea>
             </div>
-            {responseText.length > 0 && (
+            {displayResponseText.length > 0 && (
               <div className="mt-1 flex shrink-0 justify-end px-2.5">
                 <CopyButton
-                  text={responseText}
+                  text={displayResponseText}
                   label={t("common.copyAnswer")}
                   copiedLabel={t("common.answerCopied")}
                   className="-mr-1.5 h-5 px-1.5"
@@ -2399,6 +2555,7 @@ export default function App() {
                 paletteActive={promptPalette !== null}
                 onPaletteKeyDown={handlePaletteKeyDown}
                 onHistoryNavigate={handleHistoryNavigate}
+                onCardNavigate={(direction) => void navigateCards(direction)}
               />
             </div>
           </PopoverAnchor>

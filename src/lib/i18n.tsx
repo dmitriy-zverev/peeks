@@ -176,7 +176,7 @@ const en = {
   "input.sendBusyTooltip":
     "OpenCode is working. Wait for the response or press Stop",
   "input.sendTooltip":
-    "Send: Enter\nNew line: Shift+Enter\nMessage history: Shift+↑/↓",
+    "Send: Enter\nNew line: Shift+Enter\nPrompt history: ↑/↓ in empty input\nSession cards: Shift+arrows",
   "input.stopping": "Stopping task…",
 
   "palette.commandsTitle": "OpenCode commands",
@@ -397,7 +397,7 @@ const ru: Record<TranslationKey, string> = {
   "input.sendBusyTooltip":
     "OpenCode работает. Дождитесь ответа или нажмите «Стоп»",
   "input.sendTooltip":
-    "Отправить: Enter\nПеренос строки: Shift+Enter\nИстория сообщений: Shift+↑/↓",
+    "Отправить: Enter\nПеренос строки: Shift+Enter\nИстория промптов: ↑/↓ в пустом поле\nКарточки сессии: Shift+стрелки",
   "input.stopping": "Останавливаем задачу…",
 
   "palette.commandsTitle": "Команды OpenCode",

@@ -146,9 +146,10 @@ automatically.
   prompts, commands and app restarts. Snapcode remembers the last working folder,
   the last prompt, response and session id. A new chat starts only via the
   **`+`** button in the header.
-- **Message history and past chats**: `Shift+↑/↓` in the input cycles through
-  sent messages (the draft is preserved), and the history icon next to `+` opens
-  the list of past OpenCode sessions with search and quick switching.
+- **Session cards and history**: `Shift+arrows` flip through the session cards
+  (previous prompt and its answer) like a feed; `↑/↓` in an empty input cycles
+  through sent prompts for the folder, and the history icon next to `+` opens
+  past OpenCode sessions with search and quick switching.
 - **Markdown** with GFM, monochrome syntax highlighting, "Copy code" and "Copy
   response" buttons; external links open in the browser.
 - **Attachments**: region screenshot, image picker, paste from clipboard
@@ -318,9 +319,12 @@ opencode service start     # start the service manually
 ### Prompt and response
 
 - **`Enter`** sends, **`Shift+Enter`** inserts a newline.
-- **`Shift+↑/↓`** in the input cycles the sent-message history for the current
-  folder (up to 100): `↑` is older, `↓` returns toward the latest draft. Plain
-  arrow keys still move the cursor while editing.
+- **`↑/↓` in an empty input** cycles the sent-prompt history for the current
+  folder (up to 100): `↑` is older, `↓` returns toward the latest draft; typing
+  resets to normal cursor movement.
+- **`Shift+arrows`** (up/left older, down/right newer) flip through the session
+  cards: previous prompts with their OpenCode answers, returning to the live
+  exchange at the end. Works even while the input has text.
 - The header shows the status ("Thinking…", "Running commands…") and a **"Stop"**
   button while a task is running. The input field stays available.
 - If no response starts within ~0.6 s, skeleton loading rows appear instead of
@@ -357,8 +361,10 @@ conversation** instead of starting a new one on every prompt.
   the API (`/api/session`) and shows them with search. Picking a chat loads its
   last prompt/response via `/api/session/{id}/message` and makes that session
   current for the folder — the next question continues the chosen conversation.
-- **Message history**: sent prompts are stored per folder (up to 100) and cycled
-  in the input with `Shift+↑/↓`.
+- **Session cards**: `Shift+arrows` navigate past exchanges of the current
+  session (`get_session_cards` reads `/api/session/{id}/message` on demand).
+- **Prompt history**: sent prompts are stored per folder (up to 100) and cycled
+  with `↑/↓` in an empty input.
 - **New chat** starts only via the **`+`** button: it clears the saved session
   id and the last exchange, resets the folder to the default directory, but
   keeps the sent-message history.

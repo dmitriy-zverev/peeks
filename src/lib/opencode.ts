@@ -86,6 +86,14 @@ export interface SessionSummary {
   active: boolean;
 }
 
+export interface ChatCard {
+  id: string;
+  user_prompt: string;
+  response: string;
+  attachments: number;
+  created: number;
+}
+
 export interface Attachment {
   path: string;
   name: string;

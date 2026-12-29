@@ -343,6 +343,7 @@ AppKit создавал основное окно уже в режиме accesso
 | `get_prompt_history` | `workspace` | `string[]` |
 | `list_opencode_sessions` | `binary?, workspace?` | `SessionSummary[]` |
 | `select_chat_session` | `binary?, workspace?, sessionId` | `ChatStateView` |
+| `get_session_cards` | `binary?, workspace?` | `ChatCard[]` (все обмены сессии) |
 | `save_temp_image` | `data, extension?` | путь в `/tmp` |
 | `read_image_data_url` | `path` | data URL |
 | `capture_screenshot` | — | путь или `null` |
@@ -440,13 +441,20 @@ type OpenCodeEvent =
   Смена workspace подхватывает сохранённый чат этой директории. В `submit` в
   `run_opencode` передаётся `displayPrompt` (исходная строка пользователя,
   например `/quick …`).
-- **История сообщений**: эффект на `hydrated / workspace` вызывает
+- **История промптов**: эффект на `hydrated / workspace` вызывает
   `get_prompt_history(workspace)` в `promptHistoryRef`; успешный `submit`
   дописывает запрос в ref (до 100, без подряд идущих дублей). В `PromptInput`
-  `Shift+↑/↓` вызывает `handleHistoryNavigate`: `↑` листает историю назад,
-  `↓` — вперёд до сохранённого черновика; обычные стрелки и `Shift+стрелки`
-  без истории не перехватываются. При активной палитре `/`/`@` shift-стрелки
-  не перехватываются самой палитрой.
+  `↑/↓` в пустом input (или пока идёт листание истории) вызывает
+  `handleHistoryNavigate`: `↑` листает историю назад, `↓` — вперёд до
+  сохранённого черновика; при непустом вводе стрелки двигают курсор.
+- **Карточки сессии**: `Shift+стрелки` (up/left — старее, down/right — новее)
+  переключают карточки «промпт + ответ» внутри текущей сессии через
+  `navigateCards`/`get_session_cards` (`/api/session/{id}/message` с
+  пагинацией, кеш до следующего `submit`/смены чата). `viewedCardIndex = null`
+  показывает live-состояние; последняя карточка API, совпадающая с текущим
+  `userPrompt`, исключается из истории, чтобы не дублировать live-обмен.
+  Клавиши работают и при фокусе в textarea, и глобально через window-listener
+  (если нет открытых overlay).
 - **Прошлые чаты**: `ChatHistoryMenu` в шапке справа от `+` открывается как
   ещё один anchored-menu (`MenuKind = "history"`), при открытии вызывает
   `list_opencode_sessions`; выбор сессии закрывает меню, останавливает
@@ -561,8 +569,9 @@ type OpenCodeEvent =
   загрузки и ошибка с «Повторить».
 - `PromptInput.tsx` — превью вложений, кнопки камеры/скрепки, textarea с
   автоувеличением (40–140 px), отправка `Enter` / `Shift+Enter`, вставка
-  изображений из буфера, навигация по истории сообщений `Shift+↑/↓`
-  (`onHistoryNavigate`). Иконки и textarea выровнены по первой строке
+  изображений из буфера, история промптов `↑/↓` в пустом поле
+  (`onHistoryNavigate`), карточки сессии `Shift+стрелки` (`onCardNavigate`).
+  Иконки и textarea выровнены по первой строке
   (`items-start` + `.prompt-tool-btn` с отступом
   `calc(font-size * 0.725 - 6px)`). При `paletteActive` получает клавиши
   палитры команд/скиллов. Placeholder подсказывает `/` и `@`.

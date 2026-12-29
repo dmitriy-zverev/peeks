@@ -125,11 +125,23 @@ pub(crate) async fn fetch_json(
     path: &str,
     cwd: &str,
 ) -> Result<Value, String> {
+    fetch_json_query(client, service, path, cwd, &[]).await
+}
+
+pub(crate) async fn fetch_json_query(
+    client: &reqwest::Client,
+    service: &ServiceInfo,
+    path: &str,
+    cwd: &str,
+    extra: &[(&str, &str)],
+) -> Result<Value, String> {
     let url = format!("{}{}", service.url.trim_end_matches('/'), path);
+    let mut params: Vec<(&str, &str)> = vec![("location[directory]", cwd)];
+    params.extend_from_slice(extra);
     let response = client
         .get(&url)
         .basic_auth("opencode", Some(&service.password))
-        .query(&[("location[directory]", cwd)])
+        .query(&params)
         .send()
         .await
         .map_err(|err| format!("OpenCode API {path}: {err}"))?;
