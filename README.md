@@ -356,10 +356,9 @@ opencode service start     # start the service manually
 - **Search icon** between `+` and history: smart typo-tolerant search across
   session titles and folders. The matcher tolerates typos and letter swaps
   (Damerau-Levenshtein) and ranks matching sessions by relevance and recency.
-- **`+` (New chat)** in the header: stops the active task, clears the screen,
-  deletes temporary screenshots, resets the working folder to the default
-  directory and starts a new OpenCode session. Saved past OpenCode chats and
-  sent-message history are kept.
+- **`+` / `⌘T` (New chat)**: opens a fresh draft tab without discarding other
+  open tabs. The first prompt starts a new OpenCode session bound to that tab.
+  Saved past OpenCode chats and sent-message history are kept.
 
 ![Chat: prompt bubble, Markdown and code](docs/screenshots/02-chat.png)
 
@@ -392,9 +391,9 @@ conversation** instead of starting a new one on every prompt.
   session (`get_session_cards` reads `/api/session/{id}/message` on demand).
 - **Prompt history**: sent prompts are stored per folder (up to 100) and cycled
   with `↑/↓` in an empty input.
-- **New chat** starts only via the **`+`** button: it clears the saved session
-  id and the last exchange, resets the folder to the default directory, but
-  keeps the sent-message history.
+- **New chat** starts via the **`+`** button or **`⌘T`**: it creates a new
+  draft tab in the current folder, keeping other open tabs and the
+  sent-message history.
 - State lives in
   `~/Library/Application Support/com.dmitriy-zverev.snapcode/chat-state.json`
   (`session_id`, the last exchange and `history` per folder). Deleting the file
@@ -508,7 +507,7 @@ At the very bottom of the settings window the app version is shown (e.g.,
 | Screenshot to chat | `⌘⇧S` | Settings → Hotkeys |
 
 In-app shortcuts while the Snapcode window is focused: `⌘F` opens session
-search, `⌘N` starts a new chat, `⌘H` opens chat history.
+search, `⌘T` starts a new chat in a new tab, `⌘H` opens chat history.
 
 You don't need to type a string in settings: click the shortcut block with the
 pencil icon, then press a key combo (e.g., `⌘⇧K`) — Snapcode records it in

@@ -2453,7 +2453,7 @@ export default function App() {
         }
         return;
       }
-      if (key === "n") {
+      if (key === "t" || key === "n") {
         event.preventDefault();
         closeOpenMenuRef.current();
         void newChat();
