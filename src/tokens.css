@@ -41,8 +41,8 @@
   --spotlight-bg: color-mix(in oklch, oklch(0.995 0 0) 90%, transparent);
   --spotlight-border: oklch(0 0 0 / 0.08);
   --spotlight-shadow:
-    0 24px 60px -14px oklch(0 0 0 / 0.38),
-    0 8px 20px -8px oklch(0 0 0 / 0.22),
+    0 0 12px 0 oklch(0 0 0 / 0.08),
+    0 4px 14px -6px oklch(0 0 0 / 0.14),
     inset 0 0 0 1px var(--spotlight-border),
     inset 0 1px 0 0 oklch(1 0 0 / 0.65);
   --prompt-highlight: oklch(1 0 0 / 0.04);
@@ -94,8 +94,8 @@
   --spotlight-bg: color-mix(in oklch, oklch(0.165 0 0) 88%, transparent);
   --spotlight-border: oklch(1 0 0 / 0.11);
   --spotlight-shadow:
-    0 28px 70px -14px oklch(0 0 0 / 0.68),
-    0 10px 24px -10px oklch(0 0 0 / 0.45),
+    0 0 14px 0 oklch(0 0 0 / 0.3),
+    0 4px 16px -6px oklch(0 0 0 / 0.36),
     inset 0 0 0 1px var(--spotlight-border),
     inset 0 1px 0 0 oklch(1 0 0 / 0.07);
   --prompt-highlight: oklch(1 0 0 / 0.04);
