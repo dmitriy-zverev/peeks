@@ -130,17 +130,21 @@ function CardsCounter({
 function MeterArc({
   top,
   percent,
+  width,
 }: {
   top: boolean;
   percent: number;
+  width: number;
 }) {
   const radius = 17;
-  const length = Math.PI * radius;
+  const right = width - 3;
+  const straight = Math.max(0, width - 6 - radius * 2);
+  const length = Math.PI * radius + straight;
   const remaining = 1 - clampPercent(percent) / 100;
   const dash = length * remaining;
   const path = top
-    ? "M 3 20 A 17 17 0 0 1 37 20"
-    : "M 3 20 A 17 17 0 0 0 37 20";
+    ? `M 3 20 A 17 17 0 0 1 20 3 L ${20 + straight} 3 A 17 17 0 0 1 ${right} 20`
+    : `M 3 20 A 17 17 0 0 0 20 37 L ${20 + straight} 37 A 17 17 0 0 0 ${right} 20`;
   return (
     <>
       <path
@@ -337,10 +341,11 @@ export function UsageIndicator({
       : "";
     const counterTextClass =
       counterLabel.length >= 7
-        ? "text-[8px]"
+        ? "text-[9px]"
         : counterLabel.length === 6
-          ? "text-[9px]"
-          : "text-[10px]";
+          ? "text-[10px]"
+          : "text-[11px]";
+    const ringWidth = hasCounter ? 58 : 40;
     return (
       <Tooltip>
         <TooltipTrigger asChild>
@@ -350,15 +355,20 @@ export function UsageIndicator({
               rolling: rollingPercent,
               weekly: weeklyPercent,
             })}
-            className="relative inline-flex size-10 shrink-0 items-center justify-center text-muted-foreground"
+            className="relative inline-flex h-10 shrink-0 items-center justify-center text-muted-foreground"
+            style={{ width: ringWidth }}
           >
             <svg
-              viewBox="0 0 40 40"
+              viewBox={`0 0 ${ringWidth} 40`}
               aria-hidden="true"
               className="absolute inset-0 size-full"
             >
-              <MeterArc top percent={go.rolling.percent} />
-              <MeterArc top={false} percent={go.weekly.percent} />
+              <MeterArc top percent={go.rolling.percent} width={ringWidth} />
+              <MeterArc
+                top={false}
+                percent={go.weekly.percent}
+                width={ringWidth}
+              />
             </svg>
             {hasCounter && (
               <span
@@ -374,6 +384,7 @@ export function UsageIndicator({
         </TooltipTrigger>
         <TooltipContent
           side="bottom"
+          align="end"
           className="flex max-w-[260px] flex-col items-start px-2.5 py-2 text-left"
         >
           <GoUsageTooltip go={go} showCardsHint={hasCounter} />
@@ -402,6 +413,7 @@ export function UsageIndicator({
         </TooltipTrigger>
         <TooltipContent
           side="bottom"
+          align="end"
           className="flex max-w-[260px] flex-col items-start px-2.5 py-2 text-left"
         >
           <SpendTooltip session={session} total={total} />
