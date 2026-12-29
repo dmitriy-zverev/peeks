@@ -555,6 +555,34 @@ impl TaskState {
         save_chat_store(&store);
     }
 
+    /// Update tab titles from freshly fetched OpenCode session summaries.
+    /// Empty titles are ignored so a resolved title is never erased.
+    fn chat_refresh_tab_titles(&self, workspace: &str, titles: &[(String, String)]) -> bool {
+        let mut store = self.chat.lock().unwrap();
+        let _ = ensure_entry_tabs(&mut store, workspace);
+        let Some(entry) = store.entries.get_mut(workspace) else {
+            return false;
+        };
+        let mut changed = false;
+        for (session_id, title) in titles {
+            let session_id = session_id.trim();
+            let title = title.trim();
+            if session_id.is_empty() || title.is_empty() {
+                continue;
+            }
+            for tab in entry.tabs.iter_mut() {
+                if tab.session_id == session_id && tab.title != title {
+                    tab.title = title.to_string();
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            save_chat_store(&store);
+        }
+        changed
+    }
+
     fn chat_start_exchange(
         &self,
         workspace: &str,
@@ -2656,6 +2684,45 @@ pub fn bind_session_tab(
     Ok(state.tabs_view(&cwd))
 }
 
+/// Refresh titles of open session tabs from OpenCode session summaries. Does
+/// not touch OpenCode when the workspace only has draft tabs.
+#[tauri::command]
+pub async fn refresh_session_tab_titles(
+    app: AppHandle,
+    binary: Option<String>,
+    workspace: Option<String>,
+) -> Result<SessionTabsView, String> {
+    let state = app.state::<TaskState>().inner().clone();
+    let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
+    let view = state.tabs_view(&cwd);
+    if !view.tabs.iter().any(|tab| !tab.session_id.trim().is_empty()) {
+        return Ok(view);
+    }
+    let path_env = state.path_env();
+    let binary_path = resolve_binary(binary.as_deref().unwrap_or(""), &path_env)?;
+    let cwd_owned = cwd.clone();
+    let service = tauri::async_runtime::spawn_blocking(move || {
+        opencode_api::ensure_service(&binary_path, &path_env)
+    })
+    .await
+    .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
+    let client = opencode_api::http_client()?;
+    let value = opencode_api::fetch_json(
+        &client,
+        &service,
+        "/api/session?parentID=null&archived=false&order=desc&limit=200",
+        &cwd_owned,
+    )
+    .await?;
+    let titles: Vec<(String, String)> = parse_sessions(&value)
+        .into_iter()
+        .filter(|session| !session.title.trim().is_empty())
+        .map(|session| (session.id, session.title))
+        .collect();
+    state.chat_refresh_tab_titles(&cwd, &titles);
+    Ok(state.tabs_view(&cwd))
+}
+
 struct StoredExchange {
     user_prompt: String,
     response: String,
@@ -3891,6 +3958,197 @@ mod tests {
         assert_eq!(tab.session_id, "ses_cli");
         assert!(!tab.draft);
         assert_eq!(tab.title, "Second prompt");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn create_draft_replaces_untouched_draft_but_not_used_draft() {
+        let dir = temp_state_dir("tabs_draft_dedupe");
+        let state = TaskState::new(String::new(), dir.clone());
+        let initial = state.tabs_view("/tmp/ws");
+        let first_id = initial.active_tab.clone();
+
+        // Pressing + on an untouched draft focuses it instead of adding another.
+        state.chat_create_draft("/tmp/ws");
+        let same = state.tabs_view("/tmp/ws");
+        assert_eq!(same.tabs.len(), 1);
+        assert_eq!(same.active_tab, first_id);
+
+        // A draft that already has a prompt is no longer untouched.
+        state.chat_start_exchange("/tmp/ws", 1, "First prompt", 0);
+        state.chat_create_draft("/tmp/ws");
+        let view = state.tabs_view("/tmp/ws");
+        assert_eq!(view.tabs.len(), 2);
+        assert_eq!(view.tabs[0].id, first_id);
+        assert_eq!(view.tabs[0].title, "First prompt");
+        assert_ne!(view.active_tab, first_id);
+        let second_id = view.active_tab.clone();
+
+        // Repeated + on the new untouched draft keeps it as the only active draft.
+        state.chat_create_draft("/tmp/ws");
+        let again = state.tabs_view("/tmp/ws");
+        assert_eq!(again.tabs.len(), 2);
+        assert_eq!(again.active_tab, second_id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn closing_drafts_keeps_other_tabs_and_resets_only_draft() {
+        let dir = temp_state_dir("tabs_close_draft");
+        let state = TaskState::new(String::new(), dir.clone());
+        state.chat_open_session_tab("/tmp/ws", "ses_a", "A", "pa", "ra", 0);
+        state.chat_open_session_tab("/tmp/ws", "ses_b", "B", "pb", "rb", 0);
+        let two = state.tabs_view("/tmp/ws");
+        let a_id = two.tabs[0].id.clone();
+        let b_id = two.tabs[1].id.clone();
+
+        // Closing the active draft picks the left neighbor and keeps sessions.
+        state.chat_create_draft("/tmp/ws");
+        let draft_view = state.tabs_view("/tmp/ws");
+        assert_eq!(draft_view.tabs.len(), 3);
+        let draft_id = draft_view.active_tab.clone();
+        let closed = state.chat_close_tab("/tmp/ws", &draft_id);
+        assert!(closed.active_changed);
+        let after = state.tabs_view("/tmp/ws");
+        assert_eq!(after.tabs.len(), 2);
+        assert!(after.tabs.iter().all(|tab| !tab.draft));
+        assert_eq!(after.tabs.iter().filter(|t| t.session_id == "ses_a").count(), 1);
+        assert_eq!(after.tabs.iter().filter(|t| t.session_id == "ses_b").count(), 1);
+        assert_eq!(after.active_tab, b_id);
+        assert_eq!(state.chat_session("/tmp/ws").as_deref(), Some("ses_b"));
+
+        // Closing an inactive draft discards only that draft.
+        state.chat_create_draft("/tmp/ws");
+        let draft2 = state.tabs_view("/tmp/ws").active_tab.clone();
+        state.chat_switch_tab("/tmp/ws", &a_id).unwrap();
+        let closed = state.chat_close_tab("/tmp/ws", &draft2);
+        assert!(!closed.active_changed);
+        let after2 = state.tabs_view("/tmp/ws");
+        assert_eq!(after2.tabs.len(), 2);
+        assert_eq!(after2.active_tab, a_id);
+        assert!(after2.tabs.iter().all(|tab| tab.id != draft2));
+        assert_eq!(state.chat_session("/tmp/ws").as_deref(), Some("ses_a"));
+
+        // Closing the only draft falls back to a fresh draft tab.
+        let only = state.tabs_view("/tmp/ws-only");
+        assert_eq!(only.tabs.len(), 1);
+        assert!(only.tabs[0].draft);
+        let old_id = only.active_tab.clone();
+        let closed = state.chat_close_tab("/tmp/ws-only", &old_id);
+        assert!(closed.active_changed);
+        let fresh = state.tabs_view("/tmp/ws-only");
+        assert_eq!(fresh.tabs.len(), 1);
+        assert!(fresh.tabs[0].draft);
+        assert_eq!(fresh.tabs[0].session_id, "");
+        assert_ne!(fresh.active_tab, old_id);
+        assert_eq!(fresh.active_tab, fresh.tabs[0].id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn draft_tabs_persist_across_restart_without_opencode_sessions() {
+        let dir = temp_state_dir("tabs_draft_persist");
+        let state = TaskState::new(String::new(), dir.clone());
+        let initial = state.tabs_view("/tmp/ws");
+        let draft_id = initial.tabs[0].id.clone();
+        assert!(initial.tabs[0].draft);
+        assert_eq!(initial.tabs[0].session_id, "");
+        assert_eq!(state.chat_session("/tmp/ws"), None);
+        assert!(state.chat_view("/tmp/ws").is_none());
+
+        drop(state);
+        let reloaded = TaskState::new(String::new(), dir.clone());
+        let after = reloaded.tabs_view("/tmp/ws");
+        assert_eq!(after.tabs.len(), 1);
+        assert_eq!(after.tabs[0].id, draft_id);
+        assert!(after.tabs[0].draft);
+        assert_eq!(after.tabs[0].session_id, "");
+        assert_eq!(after.active_tab, draft_id);
+        assert_eq!(reloaded.chat_session("/tmp/ws"), None);
+
+        // A second tab (saved session + active draft) also survives a restart.
+        reloaded.chat_open_session_tab("/tmp/ws", "ses_a", "Saved", "p", "r", 0);
+        reloaded.chat_create_draft("/tmp/ws");
+        let before = reloaded.tabs_view("/tmp/ws");
+        let draft2 = before.active_tab.clone();
+        assert_eq!(before.tabs.len(), 2);
+        drop(reloaded);
+        let again = TaskState::new(String::new(), dir.clone());
+        let after2 = again.tabs_view("/tmp/ws");
+        assert_eq!(after2.tabs.len(), 2);
+        assert_eq!(after2.active_tab, draft2);
+        let tab = after2.tabs.iter().find(|t| t.id == draft2).unwrap();
+        assert!(tab.draft);
+        assert_eq!(tab.session_id, "");
+        assert_eq!(again.chat_session("/tmp/ws"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refreshes_tab_titles_from_opencode_session_metadata() {
+        let dir = temp_state_dir("tabs_title");
+        let state = TaskState::new(String::new(), dir.clone());
+        state.chat_open_session_tab("/tmp/ws", "ses_a", "History title", "pa", "ra", 0);
+        state.chat_create_draft("/tmp/ws");
+        let draft_id = state.tabs_view("/tmp/ws").active_tab.clone();
+        state.chat_start_exchange("/tmp/ws", 1, "Prompt-derived title\nmore", 0);
+        state.chat_set_session("/tmp/ws", "ses_new");
+        let bound = state.tabs_view("/tmp/ws");
+        let tab = bound.tabs.iter().find(|t| t.id == draft_id).unwrap();
+        assert_eq!(tab.session_id, "ses_new");
+        assert!(!tab.draft);
+        assert_eq!(tab.title, "Prompt-derived title");
+
+        // Empty or unknown session entries never erase a resolved title.
+        let changed = state.chat_refresh_tab_titles(
+            "/tmp/ws",
+            &[
+                ("ses_new".to_string(), "Real OpenCode title".to_string()),
+                ("ses_a".to_string(), String::new()),
+                ("missing".to_string(), "Nope".to_string()),
+            ],
+        );
+        assert!(changed);
+        let view = state.tabs_view("/tmp/ws");
+        assert_eq!(
+            view.tabs.iter().find(|t| t.session_id == "ses_new").unwrap().title,
+            "Real OpenCode title"
+        );
+        assert_eq!(
+            view.tabs.iter().find(|t| t.session_id == "ses_a").unwrap().title,
+            "History title"
+        );
+        assert!(!state.chat_refresh_tab_titles(
+            "/tmp/ws",
+            &[("ses_new".to_string(), "Real OpenCode title".to_string())]
+        ));
+
+        // Binding with an explicit title overrides the derived title too.
+        state.chat_bind_session("/tmp/ws", "ses_new", "Bind title");
+        assert_eq!(
+            state
+                .tabs_view("/tmp/ws")
+                .tabs
+                .iter()
+                .find(|t| t.session_id == "ses_new")
+                .unwrap()
+                .title,
+            "Bind title"
+        );
+
+        // The resolved title persists across restart.
+        drop(state);
+        let reloaded = TaskState::new(String::new(), dir.clone());
+        assert_eq!(
+            reloaded
+                .tabs_view("/tmp/ws")
+                .tabs
+                .iter()
+                .find(|t| t.session_id == "ses_new")
+                .unwrap()
+                .title,
+            "Bind title"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Loader2, X } from "lucide-react";
+import { Loader2, Pencil, X } from "lucide-react";
 
 import { useT } from "@/lib/i18n";
 import type { SessionTab } from "@/lib/opencode";
@@ -77,6 +77,7 @@ export function SessionTabs({
               active
                 ? "border-border bg-muted text-foreground"
                 : "border-transparent text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+              tab.draft && "border-dashed",
             )}
           >
             <button
@@ -88,14 +89,18 @@ export function SessionTabs({
               onClick={() => onSelect(tab)}
               className="flex h-full min-w-0 flex-1 items-center gap-1.5 truncate rounded-sm bg-transparent text-left fs-ui-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              {showRunning && (
+              {showRunning ? (
                 <Loader2
                   role="status"
                   aria-label={t("tabs.runningAria")}
                   className="size-3 shrink-0 animate-spin text-primary"
                 />
-              )}
-              <span className="truncate">{label}</span>
+              ) : tab.draft ? (
+                <Pencil className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+              ) : null}
+              <span className={cn("truncate", tab.draft && "italic")}>
+                {label}
+              </span>
             </button>
             <button
               type="button"

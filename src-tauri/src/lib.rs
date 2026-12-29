@@ -133,6 +133,7 @@ pub fn run() {
             opencode::close_session_tab,
             opencode::create_draft_tab,
             opencode::bind_session_tab,
+            opencode::refresh_session_tab_titles,
             opencode::sync_chat_state,
             opencode::clear_chat_state,
             opencode::get_prompt_history,

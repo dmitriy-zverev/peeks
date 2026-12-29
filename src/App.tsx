@@ -211,6 +211,8 @@ export default function App() {
   const historyDraftRef = React.useRef("");
   const sessionsSeqRef = React.useRef(0);
   const tabsSeqRef = React.useRef(0);
+  const tabsRef = React.useRef(tabs);
+  tabsRef.current = tabs;
   const activeTabRef = React.useRef(activeTab);
   activeTabRef.current = activeTab;
   const switchingSessionRef = React.useRef(false);
@@ -356,6 +358,25 @@ export default function App() {
     }
   }, []);
 
+  // Refresh titles of open session tabs from OpenCode session summaries once
+  // after a run completes; failures keep the current titles.
+  const refreshTabTitles = React.useCallback(async (ws: string) => {
+    if (!ws) return;
+    const seq = ++tabsSeqRef.current;
+    try {
+      const binary = settingsRef.current.opencodePath.trim();
+      const view = await invoke<SessionTabsView>("refresh_session_tab_titles", {
+        binary: binary ? binary : null,
+        workspace: ws,
+      });
+      if (seq !== tabsSeqRef.current || ws !== workspaceRef.current) return;
+      setTabs(Array.isArray(view.tabs) ? view.tabs : []);
+      setActiveTab(view.active_tab ?? "");
+    } catch {
+      // Best-effort: keep the current strip if titles cannot be resolved.
+    }
+  }, []);
+
   // Apply the exchange of the active tab to the chat UI.
   const applyChatState = React.useCallback(
     (state: ChatStateView | null) => {
@@ -380,6 +401,7 @@ export default function App() {
 
   const applyTabsView = React.useCallback(
     (view: SessionTabsView, focus = false) => {
+      tabsSeqRef.current += 1;
       setTabs(Array.isArray(view.tabs) ? view.tabs : []);
       setActiveTab(view.active_tab ?? "");
       applyChatState(view.state ?? null);
@@ -1539,12 +1561,18 @@ export default function App() {
         setActiveTool(null);
         if (ev.cancelled) setCancelled(true);
         if (ev.error) setError((prev) => prev ?? ev.error);
-        if (workspaceRef.current) void refreshTabs(workspaceRef.current);
+        if (workspaceRef.current) {
+          const ws = workspaceRef.current;
+          void (async () => {
+            await refreshTabs(ws);
+            await refreshTabTitles(ws);
+          })();
+        }
         break;
       default:
         break;
     }
-  }, [schedulePartsFlush, refreshTabs]);
+  }, [schedulePartsFlush, refreshTabs, refreshTabTitles]);
 
   // Flush buffered text when the window becomes visible again and clean up
   // the pending timer on unmount.
@@ -2209,83 +2237,66 @@ export default function App() {
     }
   }, [running, stopping, showToast]);
 
-  const clearChat = React.useCallback(() => {
+  const newChat = React.useCallback(async () => {
     closePromptPalette();
-    if (running) {
-      void invoke("stop_opencode").catch(() => {});
+    if (switchingSessionRef.current) return;
+    const ws = workspaceRef.current;
+    if (!ws) return;
+    const previousTabId = activeTabRef.current;
+    const previousTab = tabsRef.current.find((tab) => tab.id === previousTabId);
+    const previousIsUntouchedDraft =
+      Boolean(previousTab) &&
+      previousTab!.draft &&
+      !previousTab!.session_id &&
+      !userPromptRef.current &&
+      partsRef.current.length === 0;
+    if (!previousIsUntouchedDraft) {
+      await stopLocalRunForSwitch();
     }
-    // Ignore any trailing events from the cancelled run.
-    ignoredRunIdRef.current = activeRunIdRef.current ?? lastRunIdRef.current;
-    activeRunIdRef.current = null;
-    const currentWorkspace = workspaceRef.current;
-    void invoke("clear_chat_state", {
-      workspace: currentWorkspace,
-    }).catch(() => {});
-    // Start a new chat in the default folder: reset the workspace and clear
-    // its stored session so nothing from previous chats is restored.
-    void (async () => {
-      try {
-        const resolved = await invoke<string>("resolve_workspace", {
-          path: settingsRef.current.defaultWorkspace || "",
-        });
-        manualWorkspaceRef.current = false;
-        if (resolved === currentWorkspace) {
-          await invoke("clear_chat_state", { workspace: resolved }).catch(
-            () => {},
-          );
-          await refreshTabs(resolved);
-          return;
-        }
-        await invoke("clear_chat_state", { workspace: resolved }).catch(
-          () => {},
-        );
-        skipRestoreRef.current = resolved;
-        workspaceRef.current = resolved;
-        setWorkspace(resolved);
-        mutateSettings({ lastWorkspace: resolved });
-        await refreshTabs(resolved);
-      } catch {
-        // Keep the current folder if the default one is unavailable.
+    switchingSessionRef.current = true;
+    try {
+      const view = await invoke<SessionTabsView>("create_draft_tab", {
+        workspace: ws,
+      });
+      if (workspaceRef.current !== ws) return;
+      const sameDraft =
+        view.active_tab === previousTabId && previousIsUntouchedDraft;
+      applyTabsView(view, false);
+      if (sameDraft) {
+        textareaRef.current?.focus();
+        return;
       }
-    })();
 
-    const tempPaths = new Set<string>(createdTempRef.current);
-    for (const attachment of attachmentsRef.current) {
-      if (attachment.temp) tempPaths.add(attachment.path);
-    }
-    createdTempRef.current.clear();
-    if (tempPaths.size > 0) {
-      void invoke("cleanup_temp_screenshots", {
-        paths: Array.from(tempPaths),
-      }).catch(() => {});
-    }
+      const tempPaths = new Set<string>(createdTempRef.current);
+      for (const attachment of attachmentsRef.current) {
+        if (attachment.temp) tempPaths.add(attachment.path);
+      }
+      createdTempRef.current.clear();
+      if (tempPaths.size > 0) {
+        void invoke("cleanup_temp_screenshots", {
+          paths: Array.from(tempPaths),
+        }).catch(() => {});
+      }
 
-    attachmentsRef.current = [];
-    historyIndexRef.current = null;
-    historyDraftRef.current = "";
-    resetCardNavigation();
-    setAttachments([]);
-    setInput("");
-    setInputExtra(0);
-    setUserPrompt("");
-    setSentAttachmentCount(0);
-    replaceParts([]);
-    setError(null);
-    setCancelled(false);
-    setStopping(false);
-    setRunning(false);
-    setPhase("idle");
-    setActiveTool(null);
-    scrollResponseToTop();
-    textareaRef.current?.focus();
+      attachmentsRef.current = [];
+      historyIndexRef.current = null;
+      historyDraftRef.current = "";
+      setAttachments([]);
+      setInput("");
+      setInputExtra(0);
+      textareaRef.current?.focus();
+    } catch (err) {
+      showToast(describeError(err));
+      if (workspaceRef.current) void refreshTabs(workspaceRef.current);
+    } finally {
+      switchingSessionRef.current = false;
+    }
   }, [
-    running,
-    scrollResponseToTop,
+    applyTabsView,
     closePromptPalette,
-    mutateSettings,
-    replaceParts,
-    resetCardNavigation,
     refreshTabs,
+    showToast,
+    stopLocalRunForSwitch,
   ]);
 
   const selectSession = React.useCallback(
@@ -2419,7 +2430,7 @@ export default function App() {
       if (key === "n") {
         event.preventDefault();
         closeOpenMenuRef.current();
-        clearChat();
+        void newChat();
         return;
       }
       if (key === "h") {
@@ -2434,7 +2445,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [clearChat, closePromptPalette, handleMenuOpenChange]);
+  }, [newChat, closePromptPalette, handleMenuOpenChange]);
 
   const handleSaveSettings = React.useCallback(
     async (next: Settings): Promise<string | null> => {
@@ -2774,7 +2785,7 @@ export default function App() {
                   size="icon-sm"
                   className="icon-hit size-6 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
                   aria-label={t("app.newChatAria")}
-                  onClick={clearChat}
+                  onClick={() => void newChat()}
                 >
                   <Plus className="size-3.5" />
                 </Button>
