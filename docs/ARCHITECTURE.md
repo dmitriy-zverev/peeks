@@ -82,6 +82,7 @@ AppKit создавал основное окно уже в режиме accesso
 | `running`, `cancelled`, `exited` | атомарные флаги состояния задачи |
 | `run_counter` | генератор `run_id` для фильтрации событий на фронте |
 | `models_cache` | кэш `Vec<ModelOption>` по ключу `binary|cwd` |
+| `chat: Mutex<ChatStore>` | текущие сессии/последний обмен по workspace + путь `chat-state.json` |
 
 #### Запуск задачи
 
@@ -129,6 +130,36 @@ AppKit создавал основное окно уже в режиме accesso
 
 `translate_event` превращает их в события фронтенда; неизвестные типы
 игнорируются, не-JSON строки отправляются как `Log`.
+
+#### Текущая сессия и история чата
+
+- `TaskState::new(path_env, data_dir)` загружает `data_dir/chat-state.json`:
+  `ChatEntry` на каждый canonical workspace (`session_id`, `user_prompt`,
+  `response`, `attachments`, `cancelled`, `error`; служебный `active_run`
+  не сериализуется). Запись атомарная (tmp + rename).
+- `run_opencode` для обычного запроса читает `session_id` для `cwd` и
+  передаёт его в `opencode run --session <id>` (`build_args`); если сессии
+  ещё нет, OpenCode создаёт новую, а stdout-ридер сохраняет `sessionID` из
+  первой NDJSON-строки (`chat_set_session`). После успешного `spawn`
+  вызывается `chat_start_exchange` (сохраняет отображаемый prompt
+  `displayPrompt`, число вложений и `active_run = run_id`), а waiter по
+  завершении собирает текст из частей (`text`-события) и вызывает
+  `chat_update_outcome` (response, cancelled, error).
+- Команды через API используют сохранённый `session_id`: `POST /api/session`
+  получает `id = session_id` (если сессия существует — возвращается она же;
+  при ошибке выполняется fallback без `id`), затем `session.command` идёт в
+  эту же сессию. После успешного `POST .../command` вызывается
+  `chat_start_exchange`; по завершении SSE-потока response собирается из
+  накопленных текстовых частей и сохраняется `chat_update_outcome`.
+- `chat_update_outcome` применяется только если `entry.active_run == run_id`:
+  это защищает от гонки «остановить/очистить → сразу новый запрос».
+- `clear_chat_state(workspace)` удаляет запись workspace (и файл сессии для
+  следующего запуска): следующий запрос создаёт новую сессию OpenCode.
+  `get_chat_state(workspace)` отдаёт `ChatStateView` для восстановления
+  последнего запроса/ответа на фронте.
+- При выходе из приложения активная задача останавливается; уже
+  зафиксированные `session_id` и последний завершённый обмен остаются на
+  диске.
 
 #### Команды OpenCode (`opencode_api.rs` + API-ветка `opencode.rs`)
 
@@ -284,8 +315,10 @@ AppKit создавал основное окно уже в режиме accesso
 | `get_home_dir` | — | домашняя директория (canonical) |
 | `resolve_workspace` | `path` | canonical путь (пусто → home) |
 | `frontend_ready` | — | показать окно при первом запуске |
-| `run_opencode` | `prompt, cwd, files?, model?, extraArgs?, binary?, command?, skills?` | `runId` |
+| `run_opencode` | `prompt, displayPrompt?, cwd, files?, model?, extraArgs?, binary?, command?, skills?` | `runId` |
 | `stop_opencode` | — | — |
+| `get_chat_state` | `workspace` | `ChatStateView \| null` |
+| `clear_chat_state` | `workspace` | — |
 | `save_temp_image` | `data, extension?` | путь в `/tmp` |
 | `read_image_data_url` | `path` | data URL |
 | `capture_screenshot` | — | путь или `null` |
@@ -351,6 +384,14 @@ type OpenCodeEvent =
   резолвит рабочую директорию (defaultWorkspace → home), проверяет
   `opencode`, показывает окно через `frontend_ready`. После этого запрашивает
   разрешение уведомлений (подавляя blur-hide на время системного диалога).
+- **Восстановление чата**: эффект на `hydrated / workspace` (если задача не
+  выполняется) вызывает `get_chat_state(workspace)` и восстанавливает
+  `userPrompt`, `response` (как одну part), `sentAttachmentCount`, `error` и
+  `cancelled`; окно разворачивается до 600 px, как при обычном ответе.
+  `clearChat` вызывает `clear_chat_state(workspace)` и очищает UI; смена
+  workspace подхватывает сохранённый чат этой директории. В `submit` в
+  `run_opencode` передаётся `displayPrompt` (исходная строка пользователя,
+  например `/quick …`).
 - **Blur-hide**: `getCurrentWindow().onFocusChanged` — при потере фокуса
   (если не активен `suppressBlurUntil`) закрывает открытое меню и вызывает
   `hide_main_window`. Флаг `suppressBlurUntilRef` подавляет скрытие на время
@@ -502,10 +543,11 @@ interface Settings {
 
 ## Тесты и проверка
 
-- `cargo test` — 14 unit-тестов: сборка аргументов, разбор флагов, перевод
-  NDJSON-событий (`text`, `tool`, unknown), `expand_tilde`, парсинг
-  `opencode debug config` (build-агент, fallback на top-level model),
-  `opencode models`, парсеры палитры команд/скиллов, `file://` URL и ошибок API.
+- `cargo test` — 16 unit-тестов: сборка аргументов (включая `--session`),
+  разбор флагов, перевод NDJSON-событий (`text`, `tool`, unknown),
+  `expand_tilde`, парсинг `opencode debug config` (build-агент, fallback на
+  top-level model), `opencode models`, парсеры палитры команд/скиллов,
+  `file://` URL, ошибки API и сохранение/загрузку/очистку `chat-state.json`.
 - `cargo test real_opencode_smoke -- --ignored` — реальный `opencode run`
   с запросом «Say OK and nothing else» и проверкой текста в событиях.
 - `cargo test real_models_smoke -- --ignored` — реальные `debug config` /

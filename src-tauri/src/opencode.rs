@@ -14,7 +14,7 @@ use std::{
 
 use base64::Engine as _;
 use futures_util::StreamExt;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_notification::NotificationExt;
@@ -31,6 +31,7 @@ pub struct TaskState {
     exited: Arc<AtomicBool>,
     run_counter: Arc<AtomicU64>,
     models_cache: Arc<Mutex<Option<(String, Vec<ModelOption>)>>>,
+    chat: Arc<Mutex<ChatStore>>,
 }
 
 struct TaskInner {
@@ -40,8 +41,70 @@ struct TaskInner {
     run_id: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct ChatEntry {
+    #[serde(default)]
+    session_id: String,
+    #[serde(default)]
+    user_prompt: String,
+    #[serde(default)]
+    response: String,
+    #[serde(default)]
+    attachments: u32,
+    #[serde(default)]
+    cancelled: bool,
+    #[serde(default)]
+    error: Option<String>,
+    #[serde(skip)]
+    active_run: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ChatStateView {
+    pub user_prompt: String,
+    pub response: String,
+    pub attachments: u32,
+    pub cancelled: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct ChatStoreFile {
+    #[serde(default)]
+    entries: HashMap<String, ChatEntry>,
+}
+
+struct ChatStore {
+    path: Option<PathBuf>,
+    entries: HashMap<String, ChatEntry>,
+}
+
+fn save_chat_store(store: &ChatStore) {
+    let Some(path) = &store.path else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let file = ChatStoreFile {
+        entries: store.entries.clone(),
+    };
+    if let Ok(json) = serde_json::to_string_pretty(&file) {
+        let tmp = path.with_extension("json.tmp");
+        if fs::write(&tmp, json).is_ok() {
+            let _ = fs::rename(&tmp, path);
+        }
+    }
+}
+
 impl TaskState {
-    pub fn new(path_env: String) -> Self {
+    pub fn new(path_env: String, data_dir: PathBuf) -> Self {
+        let chat_path = data_dir.join("chat-state.json");
+        let entries = fs::read_to_string(&chat_path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<ChatStoreFile>(&text).ok())
+            .map(|file| file.entries)
+            .unwrap_or_default();
         Self {
             inner: Arc::new(Mutex::new(TaskInner {
                 pid: None,
@@ -54,6 +117,10 @@ impl TaskState {
             exited: Arc::new(AtomicBool::new(true)),
             run_counter: Arc::new(AtomicU64::new(0)),
             models_cache: Arc::new(Mutex::new(None)),
+            chat: Arc::new(Mutex::new(ChatStore {
+                path: Some(chat_path),
+                entries,
+            })),
         }
     }
 
@@ -67,6 +134,95 @@ impl TaskState {
 
     fn is_running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
+    }
+
+    fn chat_session(&self, workspace: &str) -> Option<String> {
+        let store = self.chat.lock().unwrap();
+        store
+            .entries
+            .get(workspace)
+            .map(|entry| entry.session_id.trim().to_string())
+            .filter(|id| !id.is_empty())
+    }
+
+    fn chat_set_session(&self, workspace: &str, session_id: &str) {
+        let session_id = session_id.trim();
+        if session_id.is_empty() {
+            return;
+        }
+        let mut store = self.chat.lock().unwrap();
+        let entry = store.entries.entry(workspace.to_string()).or_default();
+        if entry.session_id != session_id {
+            entry.session_id = session_id.to_string();
+            save_chat_store(&store);
+        }
+    }
+
+    fn chat_start_exchange(
+        &self,
+        workspace: &str,
+        run_id: u64,
+        user_prompt: &str,
+        attachments: usize,
+    ) {
+        let mut store = self.chat.lock().unwrap();
+        let entry = store.entries.entry(workspace.to_string()).or_default();
+        entry.user_prompt = user_prompt.to_string();
+        entry.response.clear();
+        entry.attachments = attachments as u32;
+        entry.cancelled = false;
+        entry.error = None;
+        entry.active_run = Some(run_id);
+        save_chat_store(&store);
+    }
+
+    fn chat_update_outcome(
+        &self,
+        workspace: &str,
+        run_id: u64,
+        response: String,
+        cancelled: bool,
+        error: Option<String>,
+    ) {
+        let mut store = self.chat.lock().unwrap();
+        let Some(entry) = store.entries.get_mut(workspace) else {
+            return;
+        };
+        if entry.active_run != Some(run_id) {
+            return;
+        }
+        entry.response = response;
+        entry.cancelled = cancelled;
+        entry.error = error;
+        entry.active_run = None;
+        save_chat_store(&store);
+    }
+
+    fn chat_clear(&self, workspace: &str) {
+        let mut store = self.chat.lock().unwrap();
+        if store.entries.remove(workspace).is_some() {
+            save_chat_store(&store);
+        }
+    }
+
+    fn chat_view(&self, workspace: &str) -> Option<ChatStateView> {
+        let store = self.chat.lock().unwrap();
+        let entry = store.entries.get(workspace)?;
+        let has_state = !entry.session_id.trim().is_empty()
+            || !entry.user_prompt.is_empty()
+            || !entry.response.is_empty()
+            || entry.error.is_some()
+            || entry.cancelled;
+        if !has_state {
+            return None;
+        }
+        Some(ChatStateView {
+            user_prompt: entry.user_prompt.clone(),
+            response: entry.response.clone(),
+            attachments: entry.attachments,
+            cancelled: entry.cancelled,
+            error: entry.error.clone(),
+        })
     }
 }
 
@@ -503,12 +659,17 @@ pub fn build_args(
     files: &[String],
     model: Option<&str>,
     extra_args: Option<&str>,
+    session: Option<&str>,
 ) -> Vec<String> {
     let mut args: Vec<String> = vec![
         "run".to_string(),
         "--format".to_string(),
         "json".to_string(),
     ];
+    if let Some(session) = session.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--session".to_string());
+        args.push(session.to_string());
+    }
     if let Some(model) = model.map(str::trim).filter(|m| !m.is_empty()) {
         args.push("--model".to_string());
         args.push(model.to_string());
@@ -617,6 +778,7 @@ pub fn run_opencode(
     app: AppHandle,
     state: State<'_, TaskState>,
     prompt: String,
+    display_prompt: Option<String>,
     cwd: String,
     files: Option<Vec<String>>,
     model: Option<String>,
@@ -637,6 +799,20 @@ pub fn run_opencode(
     let path_env = state.path_env();
     let binary_path = resolve_binary(binary.as_deref().unwrap_or(""), &path_env)?;
     let files = files.unwrap_or_default();
+    let display_prompt = display_prompt
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| {
+            if command_name.is_some() {
+                if prompt.trim().is_empty() {
+                    format!("/{}", command_name.as_deref().unwrap_or(""))
+                } else {
+                    format!("/{} {}", command_name.as_deref().unwrap_or(""), prompt)
+                }
+            } else {
+                prompt.clone()
+            }
+        });
 
     if let Some(command_name) = command_name {
         let skills = skills.unwrap_or_default();
@@ -648,6 +824,7 @@ pub fn run_opencode(
             work_dir,
             command_name,
             prompt,
+            display_prompt,
             files,
             model,
             skills,
@@ -664,7 +841,14 @@ pub fn run_opencode(
         inner.run_id = run_id;
     }
 
-    let args = build_args(&prompt, &files, model.as_deref(), extra_args.as_deref());
+    let chat_session = task.chat_session(&work_dir);
+    let args = build_args(
+        &prompt,
+        &files,
+        model.as_deref(),
+        extra_args.as_deref(),
+        chat_session.as_deref(),
+    );
 
     let mut command = Command::new(&binary_path);
     command
@@ -702,9 +886,16 @@ pub fn run_opencode(
     let _ = app.emit("opencode-event", OpenCodeEvent::Started { run_id, pid });
 
     let stderr_tail: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+    let chat_workspace = work_dir.clone();
+    task.chat_start_exchange(&chat_workspace, run_id, &display_prompt, files.len());
+    let text_parts: Arc<Mutex<(Vec<String>, HashMap<String, String>)>> =
+        Arc::new(Mutex::new((Vec::new(), HashMap::new())));
 
     // stdout reader: raw chunks on `opencode-stream`, structured events on `opencode-event`
     let app_out = app.clone();
+    let task_out = task.clone();
+    let workspace_out = work_dir.clone();
+    let text_parts_out = Arc::clone(&text_parts);
     let stdout_handle = thread::spawn(move || {
         let reader = BufReader::new(stdout);
         for line in reader.lines().map_while(Result::ok) {
@@ -715,6 +906,35 @@ pub fn run_opencode(
             let _ = app_out.emit("opencode-stream", line.clone());
             match serde_json::from_str::<Value>(&line) {
                 Ok(value) => {
+                    if let Some(session_id) = value.get("sessionID").and_then(Value::as_str) {
+                        task_out.chat_set_session(&workspace_out, session_id);
+                    }
+                    if value.get("type").and_then(Value::as_str) == Some("text") {
+                        if let Some(part) = value.get("part") {
+                            let part_id = part
+                                .get("id")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
+                            let text = part
+                                .get("text")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .to_string();
+                            if !text.is_empty() {
+                                let mut parts = text_parts_out.lock().unwrap();
+                                let id = if part_id.is_empty() {
+                                    format!("part-{}", parts.0.len())
+                                } else {
+                                    part_id
+                                };
+                                if !parts.1.contains_key(&id) {
+                                    parts.0.push(id.clone());
+                                }
+                                parts.1.insert(id, text);
+                            }
+                        }
+                    }
                     for event in translate_event(run_id, &value) {
                         let _ = app_out.emit("opencode-event", event);
                     }
@@ -756,6 +976,8 @@ pub fn run_opencode(
     // waiter
     let task_wait = task.clone();
     let app_wait = app.clone();
+    let workspace_wait = work_dir.clone();
+    let text_parts_wait = Arc::clone(&text_parts);
     thread::spawn(move || {
         let status = child.wait();
         task_wait.exited.store(true, Ordering::SeqCst);
@@ -800,6 +1022,19 @@ pub fn run_opencode(
                 ))
             }
         };
+
+        let response = {
+            let parts = text_parts_wait.lock().unwrap();
+            parts
+                .0
+                .iter()
+                .filter_map(|id| parts.1.get(id))
+                .filter(|text| !text.trim().is_empty())
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        };
+        task_wait.chat_update_outcome(&workspace_wait, run_id, response, cancelled, error.clone());
 
         let _ = app_wait.emit(
             "opencode-event",
@@ -855,6 +1090,7 @@ struct CommandRunInput {
     work_dir: String,
     command: String,
     args_text: String,
+    display_prompt: String,
     files: Vec<String>,
     model: Option<String>,
     skills: Vec<String>,
@@ -957,6 +1193,7 @@ fn start_command_run(
     work_dir: String,
     command: String,
     args_text: String,
+    display_prompt: String,
     files: Vec<String>,
     model: Option<String>,
     skills: Vec<String>,
@@ -985,6 +1222,7 @@ fn start_command_run(
         work_dir,
         command,
         args_text,
+        display_prompt,
         files,
         model,
         skills,
@@ -1045,6 +1283,7 @@ fn handle_api_event(
     session_id: &str,
     payload: &str,
     texts: &mut HashMap<String, String>,
+    text_order: &mut Vec<String>,
     tool_names: &mut HashMap<String, String>,
     tool_titles: &mut HashMap<String, String>,
 ) -> Option<(bool, bool, Option<String>)> {
@@ -1080,6 +1319,9 @@ fn handle_api_event(
                 .unwrap_or("");
             if !delta.is_empty() {
                 let key = format!("{message_id}:{ordinal}");
+                if !texts.contains_key(&key) {
+                    text_order.push(key.clone());
+                }
                 let entry = texts.entry(key.clone()).or_default();
                 entry.push_str(delta);
                 emit(OpenCodeEvent::Text {
@@ -1103,6 +1345,9 @@ fn handle_api_event(
                 .and_then(Value::as_str)
                 .unwrap_or("");
             let key = format!("{message_id}:{ordinal}");
+            if !texts.contains_key(&key) {
+                text_order.push(key.clone());
+            }
             texts.insert(key.clone(), text.to_string());
             emit(OpenCodeEvent::Text {
                 run_id,
@@ -1232,6 +1477,7 @@ async fn run_command_api(
         Err(error) => return (false, false, Some(error)),
     };
 
+    let existing_session = task.chat_session(&input.work_dir);
     let mut session_body = json!({
         "title": format!("/{}", input.command),
         "location": { "directory": input.work_dir },
@@ -1239,8 +1485,11 @@ async fn run_command_api(
     if let Some(model) = input.model.as_deref().and_then(parse_model_ref) {
         session_body["model"] = model;
     }
+    if let Some(session_id) = existing_session.as_deref() {
+        session_body["id"] = json!(session_id);
+    }
     let session_url = format!("{}/api/session", service.url);
-    let session_response = match client
+    let mut session_response = match client
         .post(&session_url)
         .basic_auth("opencode", Some(&service.password))
         .json(&session_body)
@@ -1250,8 +1499,27 @@ async fn run_command_api(
         Ok(response) => response,
         Err(error) => return (false, false, Some(format!("OpenCode API: {error}"))),
     };
-    let session_status = session_response.status();
-    let session_text = session_response.text().await.unwrap_or_default();
+    let mut session_status = session_response.status();
+    let mut session_text = session_response.text().await.unwrap_or_default();
+    if !session_status.is_success() && existing_session.is_some() {
+        // The stored session may be gone or belong to another location; fall
+        // back to creating a fresh session with the default server ID.
+        if let Some(object) = session_body.as_object_mut() {
+            object.remove("id");
+        }
+        session_response = match client
+            .post(&session_url)
+            .basic_auth("opencode", Some(&service.password))
+            .json(&session_body)
+            .send()
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => return (false, false, Some(format!("OpenCode API: {error}"))),
+        };
+        session_status = session_response.status();
+        session_text = session_response.text().await.unwrap_or_default();
+    }
     if !session_status.is_success() {
         return (
             false,
@@ -1277,6 +1545,7 @@ async fn run_command_api(
             Some("OpenCode API вернул неожиданный ответ при создании сессии".to_string()),
         );
     };
+    task.chat_set_session(&input.work_dir, &session_id);
 
     {
         let mut inner = task.inner.lock().unwrap();
@@ -1371,10 +1640,18 @@ async fn run_command_api(
         );
     }
 
+    task.chat_start_exchange(
+        &input.work_dir,
+        run_id,
+        &input.display_prompt,
+        input.files.len(),
+    );
+
     let mut stream = sse_response.bytes_stream();
     let mut buffer: Vec<u8> = Vec::new();
     let mut data_lines: Vec<String> = Vec::new();
     let mut texts: HashMap<String, String> = HashMap::new();
+    let mut text_order: Vec<String> = Vec::new();
     let mut tool_names: HashMap<String, String> = HashMap::new();
     let mut tool_titles: HashMap<String, String> = HashMap::new();
     let mut outcome: Option<(bool, bool, Option<String>)> = None;
@@ -1416,6 +1693,7 @@ async fn run_command_api(
                         &session_id,
                         &payload,
                         &mut texts,
+                        &mut text_order,
                         &mut tool_names,
                         &mut tool_titles,
                     ) {
@@ -1429,7 +1707,7 @@ async fn run_command_api(
         }
     }
 
-    outcome.unwrap_or_else(|| {
+    let outcome = outcome.unwrap_or_else(|| {
         if task.cancelled.load(Ordering::SeqCst) {
             (false, true, None)
         } else {
@@ -1439,7 +1717,22 @@ async fn run_command_api(
                 Some("Соединение с OpenCode завершилось без результата".to_string()),
             )
         }
-    })
+    });
+    let response = text_order
+        .iter()
+        .filter_map(|key| texts.get(key))
+        .filter(|text| !text.trim().is_empty())
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    task.chat_update_outcome(
+        &input.work_dir,
+        run_id,
+        response,
+        outcome.1,
+        outcome.2.clone(),
+    );
+    outcome
 }
 
 pub fn stop_task(state: &TaskState) {
@@ -1484,6 +1777,22 @@ pub fn stop_task(state: &TaskState) {
 #[tauri::command]
 pub fn stop_opencode(state: State<'_, TaskState>) {
     stop_task(&state);
+}
+
+#[tauri::command]
+pub fn get_chat_state(
+    state: State<'_, TaskState>,
+    workspace: String,
+) -> Result<Option<ChatStateView>, String> {
+    let cwd = resolve_directory(&workspace)?;
+    Ok(state.chat_view(&cwd))
+}
+
+#[tauri::command]
+pub fn clear_chat_state(state: State<'_, TaskState>, workspace: String) -> Result<(), String> {
+    let cwd = resolve_directory(&workspace)?;
+    state.chat_clear(&cwd);
+    Ok(())
 }
 
 /// Save a pasted image (data URL or raw base64) to `/tmp/opencode_shot_*`.
@@ -1637,7 +1946,7 @@ mod tests {
 
     #[test]
     fn builds_cli_args() {
-        let args = build_args("hello", &[], Some("provider/model"), Some("--auto"));
+        let args = build_args("hello", &[], Some("provider/model"), Some("--auto"), None);
         assert_eq!(
             args,
             vec![
@@ -1653,10 +1962,50 @@ mod tests {
     }
 
     #[test]
+    fn builds_cli_args_with_session() {
+        let args = build_args("hello", &[], None, None, Some("ses_123"));
+        assert_eq!(
+            args,
+            vec!["run", "--format", "json", "--session", "ses_123", "hello"]
+        );
+    }
+
+    #[test]
     fn adds_separator_for_dash_prompt() {
-        let args = build_args("-list files", &[], None, None);
+        let args = build_args("-list files", &[], None, None, None);
         assert_eq!(args.last().unwrap(), "-list files");
         assert!(args.contains(&"--".to_string()));
+    }
+
+    #[test]
+    fn persists_chat_session_and_exchange_per_workspace() {
+        let dir = std::env::temp_dir().join(format!("snapcode_chat_test_{}", now_millis()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let state = TaskState::new(String::new(), dir.clone());
+        assert_eq!(state.chat_session("/tmp/ws-a"), None);
+
+        state.chat_set_session("/tmp/ws-a", "ses_a");
+        state.chat_start_exchange("/tmp/ws-a", 7, "first", 1);
+        state.chat_update_outcome("/tmp/ws-a", 7, "answer".into(), false, None);
+        // Stale run must not overwrite the entry.
+        state.chat_update_outcome("/tmp/ws-a", 6, "stale".into(), true, None);
+        assert_eq!(state.chat_session("/tmp/ws-b"), None);
+        let view = state.chat_view("/tmp/ws-a").unwrap();
+        assert_eq!(view.user_prompt, "first");
+        assert_eq!(view.response, "answer");
+        assert_eq!(view.attachments, 1);
+        assert!(!view.cancelled);
+
+        // Reload from disk: the session survives an app restart.
+        drop(state);
+        let reloaded = TaskState::new(String::new(), dir.clone());
+        assert_eq!(reloaded.chat_session("/tmp/ws-a").as_deref(), Some("ses_a"));
+        assert_eq!(reloaded.chat_view("/tmp/ws-a").unwrap().response, "answer");
+
+        reloaded.chat_clear("/tmp/ws-a");
+        assert_eq!(reloaded.chat_session("/tmp/ws-a"), None);
+        assert!(reloaded.chat_view("/tmp/ws-a").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1725,7 +2074,7 @@ mod tests {
     fn real_opencode_smoke() {
         let path_env = std::env::var("PATH").unwrap_or_default();
         let binary = resolve_binary("", &path_env).expect("opencode binary in PATH");
-        let args = build_args("Say OK and nothing else", &[], None, None);
+        let args = build_args("Say OK and nothing else", &[], None, None, None);
         let output = Command::new(&binary)
             .args(&args)
             .current_dir("/tmp")

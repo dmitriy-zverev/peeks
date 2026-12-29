@@ -68,6 +68,7 @@ import {
   toolLabel,
   type Attachment,
   type BinaryStatus,
+  type ChatStateView,
   type ModelOption,
   type OpenCodeEvent,
   type Palette,
@@ -151,6 +152,8 @@ export default function App() {
   const workspaceRef = React.useRef(workspace);
   workspaceRef.current = workspace;
 
+  const runningRef = React.useRef(running);
+  runningRef.current = running;
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const attachmentsRef = React.useRef<Attachment[]>([]);
   const createdTempRef = React.useRef<Set<string>>(new Set());
@@ -265,6 +268,49 @@ export default function App() {
     },
     [],
   );
+
+  // Restore the current OpenCode session view for this workspace. The session
+  // id itself is stored and reused by the Rust backend; only the last
+  // exchange is restored here (default = continue the same chat).
+  React.useEffect(() => {
+    if (!hydrated || !workspace) return;
+    if (runningRef.current) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const state = await invoke<ChatStateView | null>("get_chat_state", {
+          workspace,
+        });
+        if (cancelled || runningRef.current) return;
+        if (workspaceRef.current !== workspace) return;
+        if (state) {
+          setUserPrompt(state.user_prompt ?? "");
+          setSentAttachmentCount(state.attachments ?? 0);
+          setParts(
+            state.response
+              ? [{ id: "restored", text: state.response }]
+              : [],
+          );
+          setError(state.error ?? null);
+          setCancelled(Boolean(state.cancelled));
+        } else {
+          setUserPrompt("");
+          setSentAttachmentCount(0);
+          setParts([]);
+          setError(null);
+          setCancelled(false);
+        }
+        setStopping(false);
+        setPhase("idle");
+        setActiveTool(null);
+      } catch {
+        // History restoration is best-effort; keep the empty chat on failure.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrated, workspace]);
 
   const loadPaletteData = React.useCallback(
     async (ws: string, binary: string) => {
@@ -1221,6 +1267,7 @@ export default function App() {
     try {
       const id = await invoke<number>("run_opencode", {
         prompt: commandName ? argsText : prompt,
+        displayPrompt: prompt,
         cwd: workspace,
         files,
         model: settings.model.trim() ? settings.model.trim() : null,
@@ -1281,6 +1328,9 @@ export default function App() {
     // Ignore any trailing events from the cancelled run.
     ignoredRunIdRef.current = activeRunIdRef.current ?? lastRunIdRef.current;
     activeRunIdRef.current = null;
+    void invoke("clear_chat_state", {
+      workspace: workspaceRef.current,
+    }).catch(() => {});
 
     const tempPaths = new Set<string>(createdTempRef.current);
     for (const attachment of attachmentsRef.current) {

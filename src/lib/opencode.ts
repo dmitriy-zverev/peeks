@@ -50,6 +50,14 @@ export interface Palette {
   skills: SkillOption[];
 }
 
+export interface ChatStateView {
+  user_prompt: string;
+  response: string;
+  attachments: number;
+  cancelled: boolean;
+  error: string | null;
+}
+
 export interface Attachment {
   path: string;
   name: string;

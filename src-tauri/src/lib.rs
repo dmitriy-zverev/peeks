@@ -36,7 +36,11 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let path_env = login_path_env();
-            app.manage(TaskState::new(path_env));
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("com.dmitriy-zverev.snapcode"));
+            app.manage(TaskState::new(path_env, data_dir));
             tray::setup_tray(app)?;
             window::configure_main_overlay(app.handle());
 
@@ -52,6 +56,8 @@ pub fn run() {
             opencode::frontend_ready,
             opencode::run_opencode,
             opencode::stop_opencode,
+            opencode::get_chat_state,
+            opencode::clear_chat_state,
             opencode::save_temp_image,
             opencode::read_image_data_url,
             opencode::capture_screenshot,
