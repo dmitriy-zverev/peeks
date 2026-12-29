@@ -511,7 +511,8 @@ Building requires Command Line Tools, Rust (`~/.cargo/bin`), Node 20+ and pnpm.
 pnpm install
 pnpm tauri dev      # dev mode (Vite + Rust)
 # local signed universal build (needs the updater private key):
-TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/snapcode.key" pnpm tauri build --target universal-apple-darwin
+RUSTFLAGS="--remap-path-prefix=$HOME=/home/snapcode" \
+  TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/snapcode.key" pnpm tauri build --target universal-apple-darwin
 # stable local code signature (keeps macOS Screen Recording permission across rebuilds):
 bash scripts/sign-local.sh src-tauri/target/universal-apple-darwin/release/bundle/macos/Snapcode.app
 # production: .app, .dmg, Snapcode.app.tar.gz and .sig in src-tauri/target/universal-apple-darwin/release/bundle
