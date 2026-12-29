@@ -446,7 +446,7 @@ export function SettingsDialog({
     "h-7 w-full gap-1.5 px-2.5 fs-ui-sm";
 
   return (
-    <div className="flex h-full w-full flex-col overflow-hidden bg-card text-card-foreground">
+    <div className="flex h-full w-full flex-col overflow-hidden text-card-foreground">
       <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border/60 px-5 py-3">
         <h2 className="fs-ui-lg font-semibold">{t("settings.title")}</h2>
         <Button

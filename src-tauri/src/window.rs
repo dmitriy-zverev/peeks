@@ -11,8 +11,8 @@ const DEFAULT_WINDOW_HEIGHT: f64 = 126.0;
 /// Transparent area added above the card when a menu has to open upward.
 const MENU_LIFT: f64 = 440.0;
 const SETTINGS_WINDOW_LABEL: &str = "settings";
-const SETTINGS_WIDTH: f64 = 560.0;
-const SETTINGS_HEIGHT: f64 = 700.0;
+const SETTINGS_WIDTH: f64 = 584.0;
+const SETTINGS_HEIGHT: f64 = 724.0;
 
 static STARTED: AtomicBool = AtomicBool::new(false);
 
@@ -386,6 +386,7 @@ pub fn open_settings_window(app: AppHandle) -> Result<(), String> {
             bring_to_front(&window_for_main, true);
         });
         schedule_activation_retries(&app, SETTINGS_WINDOW_LABEL);
+        let _ = app.emit_to("main", "settings-opened", ());
         let _ = app.emit_to(SETTINGS_WINDOW_LABEL, "settings-shown", ());
         return Ok(());
     }
@@ -422,6 +423,7 @@ pub fn open_settings_window(app: AppHandle) -> Result<(), String> {
         bring_to_front(&window_for_main, true);
     });
     schedule_activation_retries(&app, SETTINGS_WINDOW_LABEL);
+    let _ = app.emit_to("main", "settings-opened", ());
     Ok(())
 }
 

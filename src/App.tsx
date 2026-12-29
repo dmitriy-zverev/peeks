@@ -176,6 +176,7 @@ export default function App() {
   const [dragging, setDragging] = React.useState(false);
   const [toast, setToast] = React.useState<string | null>(null);
   const [setupGuideOpen, setSetupGuideOpen] = React.useState(false);
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [updateAvailable, setUpdateAvailable] = React.useState<string | null>(
     null,
   );
@@ -1526,7 +1527,14 @@ export default function App() {
     );
 
     add(
+      listen("settings-opened", () => {
+        setSettingsOpen(true);
+      }),
+    );
+
+    add(
       listen("settings-closed", () => {
+        setSettingsOpen(false);
         resumeShortcuts();
         window.requestAnimationFrame(() => {
           textareaRef.current?.focus();
@@ -2432,8 +2440,10 @@ export default function App() {
     >
       <div
         className={cn(
-          "spotlight-card relative flex w-full flex-col overflow-hidden rounded-2xl p-2.5",
+          "spotlight-card relative flex w-full flex-col overflow-hidden rounded-2xl p-2.5 transition-[filter,opacity,transform] duration-200",
           cardFillsWindow ? "h-full" : "h-auto",
+          settingsOpen &&
+            "pointer-events-none scale-[0.99] select-none opacity-70 blur-[6px]",
           dragging && "ring-2 ring-primary/80 ring-offset-0",
         )}
       >
