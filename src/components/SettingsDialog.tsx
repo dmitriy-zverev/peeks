@@ -12,6 +12,7 @@ import {
   Minus,
   Monitor,
   Moon,
+  Pencil,
   Plus,
   RefreshCw,
   Sun,
@@ -611,42 +612,35 @@ export function SettingsDialog({
                   <span className="fs-ui-sm text-muted-foreground">
                     {label}
                   </span>
-                  <div className="flex items-stretch gap-1.5">
-                    <div
-                      aria-live="polite"
-                      className={cn(
-                        "flex h-8 min-w-0 flex-1 items-center rounded-md border px-2.5 font-mono fs-ui",
-                        recording
-                          ? "border-ring bg-muted/40 text-muted-foreground"
-                          : "border-input bg-transparent text-foreground",
-                      )}
-                    >
-                      <span className="truncate">
-                        {recording
-                          ? t("settings.hotkeyRecording")
-                          : prettyShortcut(value)}
-                      </span>
-                    </div>
-                    <Button
-                      type="button"
-                      variant={recording ? "secondary" : "outline"}
-                      size="sm"
-                      className="h-8 shrink-0 px-2.5 fs-ui"
-                      aria-label={
-                        recording
-                          ? t("settings.hotkeyCancelAria", { label })
-                          : t("settings.hotkeyAssignAria", { label })
-                      }
-                      onClick={(event) => {
-                        event.currentTarget.blur();
-                        setRecordingHotkey(recording ? null : field);
-                      }}
-                    >
+                  <button
+                    type="button"
+                    aria-label={
+                      recording
+                        ? t("settings.hotkeyCancelAria", { label })
+                        : t("settings.hotkeyAssignAria", { label })
+                    }
+                    onClick={(event) => {
+                      event.currentTarget.blur();
+                      setRecordingHotkey(recording ? null : field);
+                    }}
+                    className={cn(
+                      "group flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-md border px-2.5 text-left font-mono fs-ui transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      recording
+                        ? "border-ring bg-muted/40 text-muted-foreground"
+                        : "border-input bg-transparent text-foreground hover:bg-muted/40",
+                    )}
+                  >
+                    <span aria-live="polite" className="truncate">
                       {recording
-                        ? t("common.cancel")
-                        : t("settings.hotkeyAssign")}
-                    </Button>
-                  </div>
+                        ? t("settings.hotkeyRecording")
+                        : prettyShortcut(value)}
+                    </span>
+                    {recording ? (
+                      <X className="size-3.5 shrink-0 text-muted-foreground" />
+                    ) : (
+                      <Pencil className="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-foreground" />
+                    )}
+                  </button>
                 </div>
               );
             })}

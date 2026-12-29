@@ -449,7 +449,7 @@ field.
 | Default model | Value for `--model`; empty — OpenCode's model. |
 | Extra CLI flags | For example, `--auto --agent build`. |
 | opencode binary path | Explicit path when `opencode` isn't found in PATH. "Check" button. |
-| Hotkeys | Window invocation and screenshot: click "Assign" and press a key combo (`Esc` cancels). |
+| Hotkeys | Window invocation and screenshot: click the shortcut block and press a key combo (`Esc` or another click cancels). |
 | Theme | System / dark / light. All themes are monochrome: white, black and shades of gray. |
 | Font | Size 11–20 px (default 14) and font family (default `JetBrainsMono Nerd Font`; falls back to the system monospace font if missing). |
 | Language | Russian or English. Changes the interface, tray menu, notifications and the settings window title. |
@@ -475,8 +475,8 @@ At the very bottom of the settings window the app version is shown (e.g.,
 | Show / hide window | `⌘⇧Space` | Settings → Hotkeys |
 | Screenshot to chat | `⌘⇧S` | Settings → Hotkeys |
 
-You don't need to type a string in settings: click **"Assign"** next to the
-action and press a key combo (e.g., `⌘⇧K`) — Snapcode records it in
+You don't need to type a string in settings: click the shortcut block with the
+pencil icon, then press a key combo (e.g., `⌘⇧K`) — Snapcode records it in
 `CommandOrControl+Shift+K` format and displays it as `⌘⇧K`. `Esc` cancels
 recording. If the combo is taken by another app or clashes with Snapcode's
 other hotkey, a warning appears in the header — reassign it.
