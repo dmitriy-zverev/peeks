@@ -18,6 +18,8 @@ Snapcode is just a fast, convenient, minimalist interface on top of it.
 - Interface: Russian and English, monochrome theme (white, black and shades of gray)
 - Detailed architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
+![Snapcode chat window](docs/screenshots/02-chat.png)
+
 ---
 
 ## Table of contents
