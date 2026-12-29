@@ -1,0 +1,223 @@
+import * as React from "react";
+import {
+  ArrowUp,
+  Camera,
+  Loader2,
+  Paperclip,
+  X,
+} from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import type { Attachment } from "@/lib/opencode";
+import { cn } from "@/lib/utils";
+
+const BASE_TEXTAREA_HEIGHT = 40;
+const MAX_TEXTAREA_HEIGHT = 140;
+
+interface PromptInputProps {
+  value: string;
+  onChange: (value: string) => void;
+  onSend: () => void;
+  running: boolean;
+  stopping: boolean;
+  attachments: Attachment[];
+  onRemoveAttachment: (path: string) => void;
+  onScreenshot: () => void;
+  onPickImages: () => void;
+  onPasteImages: (files: File[]) => void;
+  textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  onExtraHeight: (extra: number) => void;
+  binaryMissing: boolean;
+}
+
+export function PromptInput({
+  value,
+  onChange,
+  onSend,
+  running,
+  stopping,
+  attachments,
+  onRemoveAttachment,
+  onScreenshot,
+  onPickImages,
+  onPasteImages,
+  textareaRef,
+  onExtraHeight,
+  binaryMissing,
+}: PromptInputProps) {
+  const resize = React.useCallback(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "0px";
+    const next = Math.min(
+      Math.max(el.scrollHeight, BASE_TEXTAREA_HEIGHT),
+      MAX_TEXTAREA_HEIGHT,
+    );
+    el.style.height = `${next}px`;
+    el.style.overflowY = el.scrollHeight > MAX_TEXTAREA_HEIGHT ? "auto" : "hidden";
+    onExtraHeight(next - BASE_TEXTAREA_HEIGHT);
+  }, [textareaRef, onExtraHeight]);
+
+  React.useEffect(() => {
+    resize();
+  }, [value, resize]);
+
+  const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (
+      event.key === "Enter" &&
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing
+    ) {
+      event.preventDefault();
+      if (!running) onSend();
+    }
+  };
+
+  const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = event.clipboardData?.items;
+    if (!items) return;
+    const files: File[] = [];
+    for (const item of items) {
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+    if (files.length > 0) {
+      event.preventDefault();
+      onPasteImages(files);
+    }
+  };
+
+  const canSend = !running && value.trim().length > 0 && !binaryMissing;
+
+  return (
+    <div className="shrink-0">
+      {attachments.length > 0 && (
+        <div className="mb-1.5 flex flex-wrap items-center gap-1.5 px-1">
+          {attachments.map((attachment) => (
+            <div
+              key={attachment.path}
+              className="group/att relative size-14 overflow-hidden rounded-lg border border-border/70 bg-muted/40 shadow-sm"
+              title={attachment.name}
+            >
+              {attachment.preview ? (
+                <img
+                  src={attachment.preview}
+                  alt={attachment.name}
+                  className="size-full object-cover"
+                  draggable={false}
+                />
+              ) : (
+                <div className="grid size-full place-items-center text-[10px] text-muted-foreground">
+                  {attachment.name.split(".").pop()?.toUpperCase() ?? "IMG"}
+                </div>
+              )}
+              <button
+                type="button"
+                aria-label={`Удалить ${attachment.name}`}
+                title="Удалить"
+                onClick={() => onRemoveAttachment(attachment.path)}
+                className="absolute right-0.5 top-0.5 grid size-4 place-items-center rounded-full bg-black/70 text-white transition hover:scale-110 hover:bg-black focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+              >
+                <X className="size-2.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="flex items-end gap-1 rounded-xl border border-border/70 bg-background/55 p-1 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.04)] transition-colors focus-within:border-ring/70 focus-within:bg-background/75 dark:bg-input/25 dark:focus-within:bg-input/40">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="mb-0.5 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
+              onClick={onScreenshot}
+              aria-label="Скриншот области"
+            >
+              <Camera className="size-4" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">Скриншот области</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="mb-0.5 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
+              onClick={onPickImages}
+              aria-label="Прикрепить изображение"
+            >
+              <Paperclip className="size-4" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">Прикрепить изображение</TooltipContent>
+        </Tooltip>
+
+        <textarea
+          ref={textareaRef}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          onKeyDown={handleKeyDown}
+          onPaste={handlePaste}
+          rows={1}
+          placeholder={
+            binaryMissing
+              ? "opencode не найден — откройте настройки"
+              : "Спросите OpenCode…"
+          }
+          aria-label="Запрос к OpenCode"
+          spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
+          autoComplete="off"
+          className="max-h-[140px] min-h-10 w-full flex-1 resize-none border-0 bg-transparent px-1.5 py-2 text-[14px] leading-5 text-foreground outline-none placeholder:text-muted-foreground/70 focus-visible:ring-0"
+        />
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              type="button"
+              variant={canSend ? "default" : "ghost"}
+              size="icon-sm"
+              className={cn(
+                "mb-0.5 shrink-0 rounded-lg",
+                !canSend && "text-muted-foreground/50",
+              )}
+              disabled={!canSend}
+              onClick={onSend}
+              aria-label="Отправить"
+            >
+              {running ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : (
+                <ArrowUp className="size-4" />
+              )}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">
+            {running
+              ? "OpenCode работает — дождитесь ответа или нажмите «Стоп»"
+              : "Отправить (Enter), перенос строки — Shift+Enter"}
+          </TooltipContent>
+        </Tooltip>
+      </div>
+      {stopping && (
+        <p className="mt-1 px-1 text-[11px] text-muted-foreground">
+          Останавливаем задачу…
+        </p>
+      )}
+    </div>
+  );
+}

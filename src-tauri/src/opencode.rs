@@ -1,0 +1,911 @@
+use std::{
+    collections::VecDeque,
+    fs,
+    io::{BufRead, BufReader},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Arc, Mutex,
+    },
+    thread,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+use base64::Engine as _;
+use serde::Serialize;
+use serde_json::Value;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_notification::NotificationExt;
+
+/// Shared state of the single background OpenCode task.
+#[derive(Clone)]
+pub struct TaskState {
+    inner: Arc<Mutex<TaskInner>>,
+    path_env: Arc<Mutex<String>>,
+    running: Arc<AtomicBool>,
+    cancelled: Arc<AtomicBool>,
+    exited: Arc<AtomicBool>,
+    run_counter: Arc<AtomicU64>,
+}
+
+struct TaskInner {
+    pid: Option<u32>,
+    run_id: u64,
+}
+
+impl TaskState {
+    pub fn new(path_env: String) -> Self {
+        Self {
+            inner: Arc::new(Mutex::new(TaskInner {
+                pid: None,
+                run_id: 0,
+            })),
+            path_env: Arc::new(Mutex::new(path_env)),
+            running: Arc::new(AtomicBool::new(false)),
+            cancelled: Arc::new(AtomicBool::new(false)),
+            exited: Arc::new(AtomicBool::new(true)),
+            run_counter: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    pub fn path_env(&self) -> String {
+        self.path_env.lock().unwrap().clone()
+    }
+
+    fn next_run_id(&self) -> u64 {
+        self.run_counter.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+}
+
+/// Events emitted to the frontend on the `opencode-event` channel.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum OpenCodeEvent {
+    Started {
+        run_id: u64,
+        pid: u32,
+    },
+    Text {
+        run_id: u64,
+        part_id: String,
+        text: String,
+    },
+    Tool {
+        run_id: u64,
+        tool: String,
+        status: String,
+        title: Option<String>,
+    },
+    StepStart {
+        run_id: u64,
+    },
+    StepFinish {
+        run_id: u64,
+        reason: Option<String>,
+    },
+    Log {
+        run_id: u64,
+        line: String,
+    },
+    Stderr {
+        run_id: u64,
+        line: String,
+    },
+    Error {
+        run_id: u64,
+        message: String,
+    },
+    Done {
+        run_id: u64,
+        exit_code: Option<i32>,
+        success: bool,
+        cancelled: bool,
+        error: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BinaryStatus {
+    pub ok: bool,
+    pub path: Option<String>,
+    pub message: Option<String>,
+}
+
+/// Translate one NDJSON line from `opencode run --format json` into UI events.
+pub fn translate_event(run_id: u64, value: &Value) -> Vec<OpenCodeEvent> {
+    let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
+    match kind {
+        "text" => {
+            let part = value.get("part");
+            let part_id = part
+                .and_then(|p| p.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let text = part
+                .and_then(|p| p.get("text"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if text.is_empty() {
+                vec![]
+            } else {
+                vec![OpenCodeEvent::Text {
+                    run_id,
+                    part_id,
+                    text: text.to_string(),
+                }]
+            }
+        }
+        "tool_use" | "tool" => {
+            let part = value.get("part");
+            let tool = part
+                .and_then(|p| p.get("tool"))
+                .and_then(Value::as_str)
+                .unwrap_or("tool")
+                .to_string();
+            let state = part.and_then(|p| p.get("state"));
+            let status = state
+                .and_then(|s| s.get("status"))
+                .and_then(Value::as_str)
+                .unwrap_or("running")
+                .to_string();
+            let title = state
+                .and_then(|s| s.get("title"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            vec![OpenCodeEvent::Tool {
+                run_id,
+                tool,
+                status,
+                title,
+            }]
+        }
+        "step_start" => vec![OpenCodeEvent::StepStart { run_id }],
+        "step_finish" => {
+            let reason = value
+                .get("part")
+                .and_then(|p| p.get("reason"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            vec![OpenCodeEvent::StepFinish { run_id, reason }]
+        }
+        "error" => {
+            let error = value.get("error");
+            let message = error
+                .and_then(|e| {
+                    e.get("data")
+                        .and_then(|d| d.get("message"))
+                        .or_else(|| e.get("message"))
+                })
+                .and_then(Value::as_str)
+                .or_else(|| value.get("message").and_then(Value::as_str))
+                .unwrap_or("Неизвестная ошибка OpenCode");
+            vec![OpenCodeEvent::Error {
+                run_id,
+                message: message.to_string(),
+            }]
+        }
+        _ => vec![],
+    }
+}
+
+fn now_millis() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+pub fn expand_tilde(path: &str) -> String {
+    if path == "~" {
+        return std::env::var("HOME").unwrap_or_else(|_| path.to_string());
+    }
+    if let Some(rest) = path.strip_prefix("~/") {
+        if let Ok(home) = std::env::var("HOME") {
+            return format!("{home}/{rest}");
+        }
+    }
+    path.to_string()
+}
+
+pub fn home_dir() -> String {
+    let home = std::env::var("HOME").unwrap_or_else(|_| "/".to_string());
+    fs::canonicalize(&home)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or(home)
+}
+
+/// Expand `~`, require the directory to exist and return its canonical path.
+pub fn resolve_directory(input: &str) -> Result<String, String> {
+    let trimmed = input.trim();
+    let raw = if trimmed.is_empty() {
+        expand_tilde("~")
+    } else {
+        expand_tilde(trimmed)
+    };
+    let path = PathBuf::from(&raw);
+    let canonical = fs::canonicalize(&path).map_err(|_| format!("Директория не найдена: {raw}"))?;
+    if !canonical.is_dir() {
+        return Err(format!("Это не директория: {raw}"));
+    }
+    Ok(canonical.to_string_lossy().into_owned())
+}
+
+fn is_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
+}
+
+fn search_in_path(name: &str, path_env: &str) -> Option<String> {
+    let mut dirs: Vec<String> = path_env
+        .split(':')
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect();
+    for extra in ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] {
+        if !dirs.iter().any(|d| d == extra) {
+            dirs.push(extra.to_string());
+        }
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        for rel in [".opencode/bin", ".local/bin", ".bun/bin", ".cargo/bin"] {
+            dirs.push(format!("{home}/{rel}"));
+        }
+    }
+    for dir in dirs {
+        let candidate = PathBuf::from(dir).join(name);
+        if is_executable(&candidate) {
+            return Some(candidate.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+/// Find the `opencode` binary via an explicit override or a login-shell PATH.
+pub fn resolve_binary(override_path: &str, path_env: &str) -> Result<String, String> {
+    let override_path = override_path.trim();
+    if !override_path.is_empty() {
+        let expanded = expand_tilde(override_path);
+        if expanded.contains('/') {
+            let path = Path::new(&expanded);
+            return if is_executable(path) {
+                Ok(expanded)
+            } else {
+                Err(format!(
+                    "Бинарник opencode не найден или не исполняемый: {expanded}"
+                ))
+            };
+        }
+        return search_in_path(override_path, path_env)
+            .ok_or_else(|| format!("Бинарник «{override_path}» не найден в PATH"));
+    }
+    search_in_path("opencode", path_env).ok_or_else(|| {
+        "opencode не найден в PATH. Установите OpenCode или укажите путь к бинарнику в настройках."
+            .to_string()
+    })
+}
+
+/// Minimal POSIX-like word splitting for the "extra CLI flags" setting.
+pub fn split_shell_words(input: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut has_word = false;
+    let mut chars = input.chars().peekable();
+    let mut quote: Option<char> = None;
+
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                } else if c == '\\' && q == '"' {
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                    }
+                } else {
+                    current.push(c);
+                }
+            }
+            None => match c {
+                '\'' | '"' => {
+                    quote = Some(c);
+                    has_word = true;
+                }
+                '\\' => {
+                    if let Some(next) = chars.next() {
+                        current.push(next);
+                        has_word = true;
+                    }
+                }
+                c if c.is_whitespace() => {
+                    if has_word {
+                        words.push(std::mem::take(&mut current));
+                        has_word = false;
+                    }
+                }
+                other => {
+                    current.push(other);
+                    has_word = true;
+                }
+            },
+        }
+    }
+    if has_word {
+        words.push(current);
+    }
+    words
+}
+
+pub fn build_args(
+    prompt: &str,
+    files: &[String],
+    model: Option<&str>,
+    extra_args: Option<&str>,
+) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        "run".to_string(),
+        "--format".to_string(),
+        "json".to_string(),
+    ];
+    if let Some(model) = model.map(str::trim).filter(|m| !m.is_empty()) {
+        args.push("--model".to_string());
+        args.push(model.to_string());
+    }
+    for file in files {
+        if !file.trim().is_empty() && Path::new(file).is_file() {
+            args.push("--file".to_string());
+            args.push(file.clone());
+        }
+    }
+    if let Some(extra) = extra_args {
+        args.extend(split_shell_words(extra));
+    }
+    if prompt.starts_with('-') {
+        args.push("--".to_string());
+    }
+    args.push(prompt.to_string());
+    args
+}
+
+#[tauri::command]
+pub fn check_opencode(state: State<'_, TaskState>, binary: Option<String>) -> BinaryStatus {
+    let path_env = state.path_env();
+    match resolve_binary(binary.as_deref().unwrap_or(""), &path_env) {
+        Ok(path) => BinaryStatus {
+            ok: true,
+            path: Some(path),
+            message: None,
+        },
+        Err(message) => BinaryStatus {
+            ok: false,
+            path: None,
+            message: Some(message),
+        },
+    }
+}
+
+#[tauri::command]
+pub fn get_home_dir() -> String {
+    home_dir()
+}
+
+#[tauri::command]
+pub fn resolve_workspace(path: String) -> Result<String, String> {
+    resolve_directory(&path)
+}
+
+#[tauri::command]
+pub fn frontend_ready(app: AppHandle) {
+    crate::window::show_on_startup(&app);
+}
+
+#[tauri::command]
+pub fn run_opencode(
+    app: AppHandle,
+    state: State<'_, TaskState>,
+    prompt: String,
+    cwd: String,
+    files: Option<Vec<String>>,
+    model: Option<String>,
+    extra_args: Option<String>,
+    binary: Option<String>,
+) -> Result<u64, String> {
+    if prompt.trim().is_empty() {
+        return Err("Пустой запрос".to_string());
+    }
+
+    let task = state.inner().clone();
+    let run_id = task.next_run_id();
+    {
+        let mut inner = task.inner.lock().unwrap();
+        if inner.pid.is_some() || task.is_running() {
+            return Err("Задача уже выполняется".to_string());
+        }
+        inner.run_id = run_id;
+    }
+
+    let work_dir = resolve_directory(&cwd)?;
+    let path_env = task.path_env();
+    let binary_path = resolve_binary(binary.as_deref().unwrap_or(""), &path_env)?;
+    let files = files.unwrap_or_default();
+    let args = build_args(&prompt, &files, model.as_deref(), extra_args.as_deref());
+
+    let mut command = Command::new(&binary_path);
+    command
+        .args(&args)
+        .current_dir(&work_dir)
+        .env("PATH", &path_env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            return Err(format!("Не удалось запустить opencode: {err}"));
+        }
+    };
+    let pid = child.id();
+    let Some(stdout) = child.stdout.take() else {
+        return Err("Не удалось захватить stdout opencode".to_string());
+    };
+    let Some(stderr) = child.stderr.take() else {
+        return Err("Не удалось захватить stderr opencode".to_string());
+    };
+
+    {
+        let mut inner = task.inner.lock().unwrap();
+        inner.pid = Some(pid);
+    }
+    task.running.store(true, Ordering::SeqCst);
+    task.cancelled.store(false, Ordering::SeqCst);
+    task.exited.store(false, Ordering::SeqCst);
+
+    crate::tray::set_tray_working(&app, true);
+
+    let _ = app.emit("opencode-event", OpenCodeEvent::Started { run_id, pid });
+
+    let stderr_tail: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+
+    // stdout reader: raw chunks on `opencode-stream`, structured events on `opencode-event`
+    let app_out = app.clone();
+    let stdout_handle = thread::spawn(move || {
+        let reader = BufReader::new(stdout);
+        for line in reader.lines().map_while(Result::ok) {
+            let line = line.trim_end_matches('\r').to_string();
+            if line.trim().is_empty() {
+                continue;
+            }
+            let _ = app_out.emit("opencode-stream", line.clone());
+            match serde_json::from_str::<Value>(&line) {
+                Ok(value) => {
+                    for event in translate_event(run_id, &value) {
+                        let _ = app_out.emit("opencode-event", event);
+                    }
+                }
+                Err(_) => {
+                    let _ = app_out.emit("opencode-event", OpenCodeEvent::Log { run_id, line });
+                }
+            }
+        }
+    });
+
+    // stderr reader
+    let app_err = app.clone();
+    let stderr_tail_err = Arc::clone(&stderr_tail);
+    let stderr_handle = thread::spawn(move || {
+        let reader = BufReader::new(stderr);
+        for line in reader.lines().map_while(Result::ok) {
+            let line = line.trim_end_matches('\r').to_string();
+            if line.trim().is_empty() {
+                continue;
+            }
+            {
+                let mut tail = stderr_tail_err.lock().unwrap();
+                tail.push_back(line.clone());
+                while tail.len() > 40 {
+                    tail.pop_front();
+                }
+            }
+            let _ = app_err.emit(
+                "opencode-event",
+                OpenCodeEvent::Stderr {
+                    run_id,
+                    line: line.clone(),
+                },
+            );
+        }
+    });
+
+    // waiter
+    let task_wait = task.clone();
+    let app_wait = app.clone();
+    thread::spawn(move || {
+        let status = child.wait();
+        task_wait.exited.store(true, Ordering::SeqCst);
+        let _ = stdout_handle.join();
+        let _ = stderr_handle.join();
+
+        let exit_code = status.as_ref().ok().and_then(|s| s.code());
+        let spawn_error = status.as_ref().err().map(|e| e.to_string());
+        let cancelled = task_wait.cancelled.load(Ordering::SeqCst);
+
+        {
+            let mut inner = task_wait.inner.lock().unwrap();
+            if inner.run_id == run_id {
+                inner.pid = None;
+            }
+        }
+        task_wait.running.store(false, Ordering::SeqCst);
+        crate::tray::set_tray_working(&app_wait, false);
+
+        let success = status.map(|s| s.success()).unwrap_or(false) && !cancelled;
+
+        let error = if success || cancelled {
+            None
+        } else {
+            let stderr_text = stderr_tail
+                .lock()
+                .unwrap()
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n");
+            if !stderr_text.trim().is_empty() {
+                Some(stderr_text)
+            } else if let Some(err) = spawn_error {
+                Some(format!("Ошибка процесса opencode: {err}"))
+            } else {
+                Some(format!(
+                    "opencode завершился с кодом {}",
+                    exit_code
+                        .map(|c| c.to_string())
+                        .unwrap_or_else(|| "неизвестно".to_string())
+                ))
+            }
+        };
+
+        let _ = app_wait.emit(
+            "opencode-event",
+            OpenCodeEvent::Done {
+                run_id,
+                exit_code,
+                success,
+                cancelled,
+                error,
+            },
+        );
+
+        if !cancelled {
+            let window_visible = app_wait
+                .get_webview_window("main")
+                .and_then(|w| w.is_visible().ok())
+                .unwrap_or(false);
+            if !window_visible {
+                let body = if success {
+                    "OpenCode завершил задачу"
+                } else {
+                    "OpenCode завершил задачу с ошибкой"
+                };
+                let _ = app_wait
+                    .notification()
+                    .builder()
+                    .title("Snapcode")
+                    .body(body)
+                    .show();
+            }
+        }
+    });
+
+    Ok(run_id)
+}
+
+pub fn stop_task(state: &TaskState) {
+    let pid = { state.inner.lock().unwrap().pid };
+    let Some(pid) = pid else { return };
+    if !state.is_running() {
+        return;
+    }
+    state.cancelled.store(true, Ordering::SeqCst);
+    unsafe {
+        libc::kill(pid as i32, libc::SIGTERM);
+    }
+    let exited = Arc::clone(&state.exited);
+    thread::spawn(move || {
+        for _ in 0..20 {
+            thread::sleep(Duration::from_millis(100));
+            if exited.load(Ordering::SeqCst) {
+                return;
+            }
+        }
+        // Process has been reaped by the waiter? Then it is gone; never signal
+        // a potentially reused PID.
+        if !exited.load(Ordering::SeqCst) {
+            unsafe {
+                libc::kill(pid as i32, libc::SIGKILL);
+            }
+        }
+    });
+}
+
+#[tauri::command]
+pub fn stop_opencode(state: State<'_, TaskState>) {
+    stop_task(&state);
+}
+
+/// Save a pasted image (data URL or raw base64) to `/tmp/opencode_shot_*`.
+#[tauri::command]
+pub fn save_temp_image(data: String, extension: Option<String>) -> Result<String, String> {
+    let (meta, payload) = match data.split_once(',') {
+        Some((head, rest)) if head.starts_with("data:") => (head.to_string(), rest.to_string()),
+        _ => (String::new(), data),
+    };
+    let ext_from_meta = meta
+        .strip_prefix("data:image/")
+        .and_then(|s| s.split(';').next())
+        .map(|s| s.to_string());
+    let raw_ext = extension
+        .or(ext_from_meta)
+        .unwrap_or_else(|| "png".to_string());
+    let ext: String = raw_ext
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .take(5)
+        .collect::<String>()
+        .to_lowercase();
+    let ext = if ext.is_empty() {
+        "png".to_string()
+    } else {
+        ext
+    };
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(payload.trim())
+        .map_err(|e| format!("Не удалось декодировать изображение: {e}"))?;
+    if bytes.is_empty() {
+        return Err("Пустое изображение".to_string());
+    }
+    let mut path = format!("/tmp/opencode_shot_{}.{ext}", now_millis());
+    let mut attempt = 0u32;
+    while Path::new(&path).exists() {
+        attempt += 1;
+        path = format!("/tmp/opencode_shot_{}_{attempt}.{ext}", now_millis());
+        if attempt > 100 {
+            return Err("Не удалось создать временный файл".to_string());
+        }
+    }
+    fs::write(&path, bytes).map_err(|e| format!("Не удалось сохранить изображение: {e}"))?;
+    Ok(path)
+}
+
+/// Read a local image as a data URL for previews inside the webview.
+#[tauri::command]
+pub fn read_image_data_url(path: String) -> Result<String, String> {
+    let p = PathBuf::from(&path);
+    let metadata = fs::metadata(&p).map_err(|e| format!("Файл недоступен: {e}"))?;
+    if !metadata.is_file() {
+        return Err("Это не файл".to_string());
+    }
+    if metadata.len() > 30 * 1024 * 1024 {
+        return Err("Изображение слишком большое (максимум 30 МБ)".to_string());
+    }
+    let bytes = fs::read(&p).map_err(|e| format!("Не удалось прочитать файл: {e}"))?;
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "heic" | "heif" => "image/heic",
+        "tif" | "tiff" => "image/tiff",
+        _ => "application/octet-stream",
+    };
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(format!("data:{mime};base64,{encoded}"))
+}
+
+/// Capture an interactive area screenshot with the native macOS tool.
+/// Returns `None` when the user cancels with Esc.
+#[tauri::command]
+pub async fn capture_screenshot(app: AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_shell::ShellExt;
+
+    let path = format!("/tmp/opencode_shot_{}.png", now_millis());
+    let output = app
+        .shell()
+        .command("/usr/sbin/screencapture")
+        .args(["-i", &path])
+        .output()
+        .await
+        .map_err(|e| format!("Не удалось запустить screencapture: {e}"))?;
+
+    if Path::new(&path)
+        .metadata()
+        .map(|m| m.is_file() && m.len() > 0)
+        .unwrap_or(false)
+    {
+        Ok(Some(path))
+    } else {
+        let _ = fs::remove_file(&path);
+        let _ = output;
+        Ok(None)
+    }
+}
+
+/// Delete temporary screenshots created by the app. Without arguments deletes all of them.
+#[tauri::command]
+pub fn cleanup_temp_screenshots(paths: Option<Vec<String>>) {
+    match paths {
+        Some(list) => {
+            for path in list {
+                let is_temp = Path::new(&path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.starts_with("opencode_shot_"))
+                    .unwrap_or(false);
+                let in_tmp = path.starts_with("/tmp/") || path.starts_with("/private/tmp/");
+                if is_temp && in_tmp {
+                    let _ = fs::remove_file(&path);
+                }
+            }
+        }
+        None => cleanup_all_temp_screenshots(),
+    }
+}
+
+pub fn cleanup_all_temp_screenshots() {
+    if let Ok(entries) = fs::read_dir("/tmp") {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with("opencode_shot_") {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn splits_extra_flags() {
+        assert_eq!(
+            split_shell_words("--auto --agent 'build' \"my model\""),
+            vec!["--auto", "--agent", "build", "my model"]
+        );
+        assert!(split_shell_words("   ").is_empty());
+    }
+
+    #[test]
+    fn builds_cli_args() {
+        let args = build_args("hello", &[], Some("provider/model"), Some("--auto"));
+        assert_eq!(
+            args,
+            vec![
+                "run",
+                "--format",
+                "json",
+                "--model",
+                "provider/model",
+                "--auto",
+                "hello"
+            ]
+        );
+    }
+
+    #[test]
+    fn adds_separator_for_dash_prompt() {
+        let args = build_args("-list files", &[], None, None);
+        assert_eq!(args.last().unwrap(), "-list files");
+        assert!(args.contains(&"--".to_string()));
+    }
+
+    #[test]
+    fn translates_text_event() {
+        let value = json!({
+            "type": "text",
+            "part": { "id": "p1", "type": "text", "text": "Привет" }
+        });
+        let events = translate_event(7, &value);
+        assert_eq!(events.len(), 1);
+        match &events[0] {
+            OpenCodeEvent::Text {
+                run_id,
+                part_id,
+                text,
+            } => {
+                assert_eq!(*run_id, 7);
+                assert_eq!(part_id, "p1");
+                assert_eq!(text, "Привет");
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn translates_tool_event() {
+        let value = json!({
+            "type": "tool_use",
+            "part": {
+                "tool": "bash",
+                "state": { "status": "running", "title": "ls -la" }
+            }
+        });
+        match &translate_event(1, &value)[0] {
+            OpenCodeEvent::Tool {
+                tool,
+                status,
+                title,
+                ..
+            } => {
+                assert_eq!(tool, "bash");
+                assert_eq!(status, "running");
+                assert_eq!(title.as_deref(), Some("ls -la"));
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn tolerates_unknown_events() {
+        assert!(translate_event(1, &json!({"type": "unknown"})).is_empty());
+    }
+
+    #[test]
+    fn expands_tilde() {
+        let home = std::env::var("HOME").unwrap();
+        assert_eq!(expand_tilde("~"), home);
+        assert_eq!(expand_tilde("~/Projects"), format!("{home}/Projects"));
+        assert_eq!(expand_tilde("/tmp"), "/tmp");
+    }
+
+    /// Opt-in smoke test against the installed `opencode` CLI:
+    /// `cargo test real_opencode_smoke -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn real_opencode_smoke() {
+        let path_env = std::env::var("PATH").unwrap_or_default();
+        let binary = resolve_binary("", &path_env).expect("opencode binary in PATH");
+        let args = build_args("Say OK and nothing else", &[], None, None);
+        let output = Command::new(&binary)
+            .args(&args)
+            .current_dir("/tmp")
+            .env("PATH", &path_env)
+            .output()
+            .expect("spawn opencode");
+        assert!(
+            output.status.success(),
+            "opencode failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let mut texts = Vec::new();
+        for line in stdout.lines() {
+            if let Ok(value) = serde_json::from_str::<Value>(line) {
+                for event in translate_event(1, &value) {
+                    if let OpenCodeEvent::Text { text, .. } = event {
+                        texts.push(text);
+                    }
+                }
+            }
+        }
+        let combined = texts.join(" ");
+        assert!(
+            combined.to_lowercase().contains("ok"),
+            "unexpected opencode output: {combined}"
+        );
+    }
+}

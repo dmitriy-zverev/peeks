@@ -1,0 +1,74 @@
+mod opencode;
+mod tray;
+mod window;
+
+use opencode::TaskState;
+use tauri::Manager;
+
+/// Build a PATH from the user's login shell plus the inherited environment.
+/// GUI apps on macOS do not read `.zshrc`, so this is what makes Homebrew / user
+/// installed `opencode` discoverable.
+fn login_path_env() -> String {
+    let shell_path = std::process::Command::new("/bin/zsh")
+        .args(["-l", "-c", "printf '%s' \"$PATH\""])
+        .output()
+        .ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    let current = std::env::var("PATH").unwrap_or_default();
+    let mut parts: Vec<String> = Vec::new();
+    for part in shell_path.split(':').chain(current.split(':')) {
+        if !part.is_empty() && !parts.iter().any(|p| p == part) {
+            parts.push(part.to_string());
+        }
+    }
+    parts.join(":")
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_store::Builder::default().build())
+        .plugin(tauri_plugin_notification::init())
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+            let path_env = login_path_env();
+            app.manage(TaskState::new(path_env));
+            tray::setup_tray(app)?;
+
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            opencode::check_opencode,
+            opencode::get_home_dir,
+            opencode::resolve_workspace,
+            opencode::frontend_ready,
+            opencode::run_opencode,
+            opencode::stop_opencode,
+            opencode::save_temp_image,
+            opencode::read_image_data_url,
+            opencode::capture_screenshot,
+            opencode::cleanup_temp_screenshots,
+            window::show_main_window,
+            window::hide_main_window,
+            window::toggle_main_window,
+        ]);
+
+    let app = builder
+        .build(tauri::generate_context!())
+        .expect("error while building Snapcode");
+
+    app.run(|app_handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            if let Some(state) = app_handle.try_state::<TaskState>() {
+                opencode::stop_task(&state);
+            }
+            opencode::cleanup_all_temp_screenshots();
+        }
+    });
+}

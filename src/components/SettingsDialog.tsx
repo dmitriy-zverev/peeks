@@ -1,0 +1,391 @@
+import * as React from "react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  FolderOpen,
+  Loader2,
+  Monitor,
+  Moon,
+  Sun,
+} from "lucide-react";
+
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Separator } from "@/components/ui/separator";
+import type { BinaryStatus } from "@/lib/opencode";
+import type { Settings, ThemeMode } from "@/lib/settings";
+import { cn } from "@/lib/utils";
+
+interface SettingsDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  settings: Settings;
+  onSave: (next: Settings) => Promise<string | null>;
+  onCheckBinary: (path: string) => Promise<BinaryStatus | null>;
+  onPickDirectory: (startPath?: string) => Promise<string | null>;
+  shortcutError: string | null;
+}
+
+const THEMES: { value: ThemeMode; label: string; icon: React.ElementType }[] = [
+  { value: "system", label: "Системная", icon: Monitor },
+  { value: "dark", label: "Тёмная", icon: Moon },
+  { value: "light", label: "Светлая", icon: Sun },
+];
+
+export function SettingsDialog({
+  open,
+  onOpenChange,
+  settings,
+  onSave,
+  onCheckBinary,
+  onPickDirectory,
+  shortcutError,
+}: SettingsDialogProps) {
+  const [draft, setDraft] = React.useState<Settings>(settings);
+  const [saving, setSaving] = React.useState(false);
+  const [saveError, setSaveError] = React.useState<string | null>(null);
+  const [checking, setChecking] = React.useState(false);
+  const [binaryStatus, setBinaryStatus] = React.useState<BinaryStatus | null>(
+    null,
+  );
+
+  React.useEffect(() => {
+    if (!open) return;
+    setDraft(settings);
+    setSaveError(null);
+    let cancelled = false;
+    setChecking(true);
+    onCheckBinary(settings.opencodePath)
+      .then((status) => {
+        if (!cancelled) setBinaryStatus(status);
+      })
+      .finally(() => {
+        if (!cancelled) setChecking(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // Re-sync the draft only when the dialog opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const update = <K extends keyof Settings>(key: K, value: Settings[K]) => {
+    setDraft((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const handleCheck = async () => {
+    setChecking(true);
+    try {
+      setBinaryStatus(await onCheckBinary(draft.opencodePath));
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const handlePickDefault = async () => {
+    const picked = await onPickDirectory(draft.defaultWorkspace || undefined);
+    if (picked) update("defaultWorkspace", picked);
+  };
+
+  const handleSave = async () => {
+    if (!draft.hotkeyToggle.trim() || !draft.hotkeyScreenshot.trim()) {
+      setSaveError("Укажите обе горячие клавиши");
+      return;
+    }
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const error = await onSave({
+        ...draft,
+        defaultWorkspace: draft.defaultWorkspace.trim(),
+        model: draft.model.trim(),
+        extraArgs: draft.extraArgs.trim(),
+        hotkeyToggle: draft.hotkeyToggle.trim(),
+        hotkeyScreenshot: draft.hotkeyScreenshot.trim(),
+        opencodePath: draft.opencodePath.trim(),
+      });
+      if (error) {
+        setSaveError(error);
+      } else {
+        onOpenChange(false);
+      }
+    } catch (error) {
+      setSaveError(String(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const visibleError = saveError ?? shortcutError;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent
+        className="flex max-h-[564px] flex-col gap-0 overflow-hidden p-0 sm:max-w-[540px]"
+        showCloseButton={false}
+        onOpenAutoFocus={(event) => event.preventDefault()}
+      >
+        <DialogHeader className="shrink-0 border-b border-border/60 px-5 py-4">
+          <DialogTitle className="text-[15px] font-semibold">
+            Настройки Snapcode
+          </DialogTitle>
+          <DialogDescription className="text-[12px] text-muted-foreground">
+            Рабочая директория, модель, хоткеи и внешний вид. Настройки
+            сохраняются на диск.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          <section className="space-y-1.5">
+            <label
+              htmlFor="settings-workspace"
+              className="text-[12.5px] font-medium"
+            >
+              Рабочая директория по умолчанию
+            </label>
+            <div className="flex gap-1.5">
+              <Input
+                id="settings-workspace"
+                value={draft.defaultWorkspace}
+                onChange={(event) =>
+                  update("defaultWorkspace", event.target.value)
+                }
+                placeholder="~/Projects"
+                className="h-8 text-[13px]"
+                spellCheck={false}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 shrink-0 gap-1.5"
+                onClick={handlePickDefault}
+              >
+                <FolderOpen className="size-3.5" />
+                Выбрать…
+              </Button>
+            </div>
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              Используется при запуске, пока вы не выбрали другую папку в
+              текущей сессии. Пусто — домашняя директория.
+            </p>
+          </section>
+
+          <section className="space-y-1.5">
+            <label
+              htmlFor="settings-model"
+              className="text-[12.5px] font-medium"
+            >
+              Модель по умолчанию
+            </label>
+            <Input
+              id="settings-model"
+              value={draft.model}
+              onChange={(event) => update("model", event.target.value)}
+              placeholder="provider/model#variant"
+              className="h-8 font-mono text-[12.5px]"
+              spellCheck={false}
+            />
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              Передаётся в opencode как <code>--model</code>. Пусто — модель
+              OpenCode по умолчанию.
+            </p>
+          </section>
+
+          <section className="space-y-1.5">
+            <label
+              htmlFor="settings-flags"
+              className="text-[12.5px] font-medium"
+            >
+              Дополнительные флаги CLI
+            </label>
+            <Input
+              id="settings-flags"
+              value={draft.extraArgs}
+              onChange={(event) => update("extraArgs", event.target.value)}
+              placeholder="--auto --agent build"
+              className="h-8 font-mono text-[12.5px]"
+              spellCheck={false}
+            />
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              Например, <code>--auto</code> для автоодобрения инструментов или{" "}
+              <code>--agent build</code>.
+            </p>
+          </section>
+
+          <Separator />
+
+          <section className="space-y-1.5">
+            <label
+              htmlFor="settings-binary"
+              className="text-[12.5px] font-medium"
+            >
+              Путь к бинарнику opencode
+            </label>
+            <div className="flex gap-1.5">
+              <Input
+                id="settings-binary"
+                value={draft.opencodePath}
+                onChange={(event) => update("opencodePath", event.target.value)}
+                placeholder="Автоопределение"
+                className="h-8 font-mono text-[12.5px]"
+                spellCheck={false}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 shrink-0 gap-1.5"
+                onClick={handleCheck}
+                disabled={checking}
+              >
+                {checking ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="size-3.5" />
+                )}
+                Проверить
+              </Button>
+            </div>
+            {binaryStatus && (
+              <div
+                className={cn(
+                  "flex items-start gap-1.5 rounded-md px-2 py-1.5 text-[11px] leading-relaxed",
+                  binaryStatus.ok
+                    ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                    : "bg-destructive/10 text-destructive",
+                )}
+              >
+                {binaryStatus.ok ? (
+                  <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" />
+                ) : (
+                  <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                )}
+                <span className="break-all">
+                  {binaryStatus.ok
+                    ? `Найден: ${binaryStatus.path}`
+                    : binaryStatus.message}
+                </span>
+              </div>
+            )}
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              GUI-приложения не читают <code>.zshrc</code>, поэтому Snapcode
+              подгружает PATH через login-shell. Можно указать путь вручную.
+            </p>
+          </section>
+
+          <Separator />
+
+          <section className="space-y-2.5">
+            <h3 className="text-[12.5px] font-medium">Горячие клавиши</h3>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label
+                  htmlFor="settings-hotkey-toggle"
+                  className="text-[11.5px] text-muted-foreground"
+                >
+                  Быстрый вызов окна
+                </label>
+                <Input
+                  id="settings-hotkey-toggle"
+                  value={draft.hotkeyToggle}
+                  onChange={(event) =>
+                    update("hotkeyToggle", event.target.value)
+                  }
+                  placeholder="CommandOrControl+Shift+Space"
+                  className="h-8 font-mono text-[12px]"
+                  spellCheck={false}
+                />
+              </div>
+              <div className="space-y-1">
+                <label
+                  htmlFor="settings-hotkey-shot"
+                  className="text-[11.5px] text-muted-foreground"
+                >
+                  Скриншот в чат
+                </label>
+                <Input
+                  id="settings-hotkey-shot"
+                  value={draft.hotkeyScreenshot}
+                  onChange={(event) =>
+                    update("hotkeyScreenshot", event.target.value)
+                  }
+                  placeholder="CommandOrControl+Shift+S"
+                  className="h-8 font-mono text-[12px]"
+                  spellCheck={false}
+                />
+              </div>
+            </div>
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              Формат: <code>CommandOrControl+Shift+Space</code>.{" "}
+              <code>CommandOrControl</code> — это ⌘ на macOS.
+            </p>
+          </section>
+
+          <Separator />
+
+          <section className="space-y-2">
+            <h3 className="text-[12.5px] font-medium">Тема</h3>
+            <div className="flex gap-1.5" role="group" aria-label="Тема">
+              {THEMES.map((theme) => {
+                const Icon = theme.icon;
+                const active = draft.theme === theme.value;
+                return (
+                  <Button
+                    key={theme.value}
+                    type="button"
+                    variant={active ? "default" : "outline"}
+                    size="sm"
+                    aria-pressed={active}
+                    className="h-8 flex-1 gap-1.5"
+                    onClick={() => update("theme", theme.value)}
+                  >
+                    <Icon className="size-3.5" />
+                    {theme.label}
+                  </Button>
+                );
+              })}
+            </div>
+          </section>
+
+          {visibleError && (
+            <div className="flex items-start gap-1.5 rounded-md bg-destructive/10 px-2.5 py-2 text-[11.5px] leading-relaxed text-destructive">
+              <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+              <span className="break-words">{visibleError}</span>
+            </div>
+          )}
+        </div>
+
+        <DialogFooter className="mx-0 mb-0 shrink-0 rounded-none border-t border-border/60 bg-muted/35 px-5 py-3">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onOpenChange(false)}
+            disabled={saving}
+          >
+            Отмена
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={handleSave}
+            disabled={saving}
+            className="gap-1.5"
+          >
+            {saving && <Loader2 className="size-3.5 animate-spin" />}
+            Сохранить
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

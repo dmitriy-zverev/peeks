@@ -1,0 +1,1269 @@
+import * as React from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { open } from "@tauri-apps/plugin-dialog";
+import {
+  register,
+  unregister,
+  type ShortcutHandler,
+} from "@tauri-apps/plugin-global-shortcut";
+import {
+  isPermissionGranted,
+  requestPermission,
+} from "@tauri-apps/plugin-notification";
+import {
+  AlertTriangle,
+  Check,
+  ChevronsUpDown,
+  Eraser,
+  Folder,
+  FolderOpen,
+  Loader2,
+  Monitor,
+  Moon,
+  RotateCcw,
+  Settings2,
+  Sparkles,
+  Square,
+  Sun,
+  Wrench,
+} from "lucide-react";
+
+import { SettingsDialog } from "@/components/SettingsDialog";
+import { Markdown, CopyButton } from "@/components/Markdown";
+import { PromptInput } from "@/components/PromptInput";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  CommandSeparator,
+} from "@/components/ui/command";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
+  IMAGE_EXTENSIONS,
+  isImagePath,
+  joinParts,
+  toolLabel,
+  type Attachment,
+  type BinaryStatus,
+  type OpenCodeEvent,
+  type RunPhase,
+} from "@/lib/opencode";
+import {
+  addRecentWorkspace,
+  basename,
+  DEFAULT_SETTINGS,
+  loadSettings,
+  saveSettings,
+  type Settings,
+  type ThemeMode,
+} from "@/lib/settings";
+import { cn, fileToDataUrl } from "@/lib/utils";
+
+const WINDOW_WIDTH = 720;
+const COMPACT_HEIGHT = 126;
+const EXPANDED_HEIGHT = 600;
+const ATTACHMENTS_EXTRA = 62;
+
+const THEME_OPTIONS: {
+  value: ThemeMode;
+  label: string;
+  icon: React.ElementType;
+}[] = [
+  { value: "system", label: "Системная", icon: Monitor },
+  { value: "dark", label: "Тёмная", icon: Moon },
+  { value: "light", label: "Светлая", icon: Sun },
+];
+
+function describeError(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return String(error);
+  }
+}
+
+export default function App() {
+  const [hydrated, setHydrated] = React.useState(false);
+  const [settings, setSettings] = React.useState<Settings>(DEFAULT_SETTINGS);
+  const [homeDir, setHomeDir] = React.useState("");
+  const [workspace, setWorkspace] = React.useState("");
+  const [workspaceOpen, setWorkspaceOpen] = React.useState(false);
+  const [themeMenuOpen, setThemeMenuOpen] = React.useState(false);
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [binaryStatus, setBinaryStatus] = React.useState<BinaryStatus | null>(
+    null,
+  );
+  const [shortcutError, setShortcutError] = React.useState<string | null>(null);
+
+  const [input, setInput] = React.useState("");
+  const [inputExtra, setInputExtra] = React.useState(0);
+  const [attachments, setAttachments] = React.useState<Attachment[]>([]);
+  const [userPrompt, setUserPrompt] = React.useState("");
+  const [sentAttachmentCount, setSentAttachmentCount] = React.useState(0);
+  const [parts, setParts] = React.useState<{ id: string; text: string }[]>([]);
+  const [running, setRunning] = React.useState(false);
+  const [stopping, setStopping] = React.useState(false);
+  const [phase, setPhase] = React.useState<RunPhase>("idle");
+  const [activeTool, setActiveTool] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [cancelled, setCancelled] = React.useState(false);
+  const [dragging, setDragging] = React.useState(false);
+  const [toast, setToast] = React.useState<string | null>(null);
+
+  const settingsRef = React.useRef(settings);
+  settingsRef.current = settings;
+  const settingsOpenRef = React.useRef(settingsOpen);
+  settingsOpenRef.current = settingsOpen;
+  const workspaceRef = React.useRef(workspace);
+  workspaceRef.current = workspace;
+
+  const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const attachmentsRef = React.useRef<Attachment[]>([]);
+  const createdTempRef = React.useRef<Set<string>>(new Set());
+  const manualWorkspaceRef = React.useRef(false);
+  const suppressBlurUntilRef = React.useRef(0);
+  const capturingRef = React.useRef(false);
+  const activeRunIdRef = React.useRef<number | null>(null);
+  const ignoredRunIdRef = React.useRef<number | null>(null);
+  const lastRunIdRef = React.useRef<number | null>(null);
+  const registeredShortcutsRef = React.useRef<string[]>([]);
+  const toastTimerRef = React.useRef<number | null>(null);
+  const screenshotFlowRef = React.useRef<() => Promise<void>>(async () => {});
+
+  const currentHeightRef = React.useRef(COMPACT_HEIGHT);
+  const animationRef = React.useRef<number | null>(null);
+  const sizeInitializedRef = React.useRef(false);
+
+  const suppressBlur = React.useCallback((ms = 2000) => {
+    suppressBlurUntilRef.current = Math.max(
+      suppressBlurUntilRef.current,
+      Date.now() + ms,
+    );
+  }, []);
+
+  const showToast = React.useCallback((message: string) => {
+    setToast(message);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
+  }, []);
+
+  const mutateSettings = React.useCallback(
+    (patch: Partial<Settings> | ((prev: Settings) => Settings)) => {
+      const previous = settingsRef.current;
+      const next =
+        typeof patch === "function" ? patch(previous) : { ...previous, ...patch };
+      settingsRef.current = next;
+      setSettings(next);
+      void saveSettings(next).catch((err) => {
+        showToast(`Не удалось сохранить настройки: ${describeError(err)}`);
+      });
+    },
+    [showToast],
+  );
+
+  async function refreshBinaryStatus(path: string): Promise<BinaryStatus | null> {
+    try {
+      const status = await invoke<BinaryStatus>("check_opencode", {
+        binary: path.trim() ? path.trim() : null,
+      });
+      setBinaryStatus(status);
+      return status;
+    } catch (err) {
+      const status: BinaryStatus = {
+        ok: false,
+        path: null,
+        message: describeError(err),
+      };
+      setBinaryStatus(status);
+      return status;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Attachments
+  // ---------------------------------------------------------------------------
+
+  const addAttachment = React.useCallback(async (path: string, temp: boolean) => {
+    if (!path) return;
+    if (attachmentsRef.current.some((a) => a.path === path)) return;
+    let preview = "";
+    try {
+      preview = await invoke<string>("read_image_data_url", { path });
+    } catch {
+      // Keep the attachment even if preview failed (e.g. unsupported format).
+    }
+    if (attachmentsRef.current.some((a) => a.path === path)) return;
+    const attachment: Attachment = {
+      path,
+      name: basename(path),
+      preview,
+      temp,
+    };
+    const next = [...attachmentsRef.current, attachment];
+    attachmentsRef.current = next;
+    setAttachments(next);
+    if (temp) createdTempRef.current.add(path);
+  }, []);
+
+  const removeAttachment = React.useCallback((path: string) => {
+    const target = attachmentsRef.current.find((a) => a.path === path);
+    const next = attachmentsRef.current.filter((a) => a.path !== path);
+    attachmentsRef.current = next;
+    setAttachments(next);
+    if (target?.temp) {
+      createdTempRef.current.delete(path);
+      void invoke("cleanup_temp_screenshots", { paths: [path] }).catch(() => {});
+    }
+  }, []);
+
+  const triggerScreenshot = React.useCallback(async () => {
+    if (capturingRef.current) return;
+    capturingRef.current = true;
+    suppressBlur(5000);
+    try {
+      const path = await invoke<string | null>("capture_screenshot");
+      if (path) {
+        await addAttachment(path, true);
+        suppressBlur(500);
+        await invoke("show_main_window");
+      }
+    } catch (err) {
+      showToast(describeError(err));
+    } finally {
+      capturingRef.current = false;
+    }
+  }, [addAttachment, showToast, suppressBlur]);
+  screenshotFlowRef.current = triggerScreenshot;
+
+  const pickImages = React.useCallback(async () => {
+    suppressBlur(5000);
+    try {
+      const selected = await open({
+        multiple: true,
+        directory: false,
+        title: "Выберите изображения",
+        filters: [{ name: "Изображения", extensions: IMAGE_EXTENSIONS }],
+      });
+      const paths = Array.isArray(selected)
+        ? selected
+        : selected
+          ? [selected]
+          : [];
+      for (const path of paths) {
+        await addAttachment(path, false);
+      }
+    } catch (err) {
+      showToast(describeError(err));
+    } finally {
+      suppressBlur(300);
+    }
+  }, [addAttachment, showToast, suppressBlur]);
+
+  const handlePasteImages = React.useCallback(
+    async (files: File[]) => {
+      for (const file of files) {
+        try {
+          const dataUrl = await fileToDataUrl(file);
+          const subtype = file.type.startsWith("image/")
+            ? file.type.slice("image/".length).split("+")[0]
+            : "png";
+          const path = await invoke<string>("save_temp_image", {
+            data: dataUrl,
+            extension: subtype || "png",
+          });
+          await addAttachment(path, true);
+        } catch (err) {
+          showToast(`Не удалось вставить изображение: ${describeError(err)}`);
+        }
+      }
+    },
+    [addAttachment, showToast],
+  );
+
+  // ---------------------------------------------------------------------------
+  // Workspaces
+  // ---------------------------------------------------------------------------
+
+  const applyWorkspace = React.useCallback(
+    (path: string) => {
+      manualWorkspaceRef.current = true;
+      setWorkspace(path);
+      workspaceRef.current = path;
+      mutateSettings((prev) => ({
+        ...prev,
+        recentWorkspaces: addRecentWorkspace(prev.recentWorkspaces, path),
+      }));
+    },
+    [mutateSettings],
+  );
+
+  const pickDirectory = React.useCallback(
+    async (startPath?: string): Promise<string | null> => {
+      suppressBlur(15000);
+      try {
+        const selected = await open({
+          directory: true,
+          multiple: false,
+          title: "Выберите рабочую директорию",
+          defaultPath: startPath || workspaceRef.current || homeDir || undefined,
+        });
+        if (typeof selected !== "string" || !selected) return null;
+        return await invoke<string>("resolve_workspace", { path: selected });
+      } catch (err) {
+        showToast(describeError(err));
+        return null;
+      } finally {
+        suppressBlur(400);
+      }
+    },
+    [homeDir, showToast, suppressBlur],
+  );
+
+  const chooseWorkspace = React.useCallback(async () => {
+    const resolved = await pickDirectory();
+    if (resolved) applyWorkspace(resolved);
+  }, [applyWorkspace, pickDirectory]);
+
+  const resetToDefaultWorkspace = React.useCallback(async () => {
+    try {
+      const resolved = await invoke<string>("resolve_workspace", {
+        path: settingsRef.current.defaultWorkspace || "",
+      });
+      manualWorkspaceRef.current = false;
+      setWorkspace(resolved);
+      workspaceRef.current = resolved;
+    } catch (err) {
+      showToast(describeError(err));
+    }
+  }, [showToast]);
+
+  // ---------------------------------------------------------------------------
+  // Shortcuts
+  // ---------------------------------------------------------------------------
+
+  const registerShortcuts = React.useCallback(
+    async (
+      toggleCombo: string,
+      shotCombo: string,
+    ): Promise<string | null> => {
+      const errors: string[] = [];
+      for (const combo of registeredShortcutsRef.current) {
+        try {
+          await unregister(combo);
+        } catch {
+          // ignore — the shortcut might already be gone
+        }
+      }
+      registeredShortcutsRef.current = [];
+
+      const attempt = async (
+        combo: string,
+        handler: ShortcutHandler,
+        label: string,
+      ) => {
+        try {
+          await register(combo, handler);
+          registeredShortcutsRef.current.push(combo);
+        } catch (err) {
+          errors.push(`${label} «${combo}»: ${describeError(err)}`);
+        }
+      };
+
+      await attempt(
+        toggleCombo,
+        (event) => {
+          if (event.state === "Pressed") void invoke("toggle_main_window");
+        },
+        "Хоткей вызова окна",
+      );
+
+      if (shotCombo === toggleCombo) {
+        errors.push("Хоткеи вызова окна и скриншота не должны совпадать");
+      } else {
+        await attempt(
+          shotCombo,
+          (event) => {
+            if (event.state === "Pressed") {
+              void screenshotFlowRef.current();
+            }
+          },
+          "Хоткей скриншота",
+        );
+      }
+
+      const message = errors.length > 0 ? errors.join("\n") : null;
+      setShortcutError(message);
+      return message;
+    },
+    [],
+  );
+
+  // ---------------------------------------------------------------------------
+  // Hydration, theme, notifications, shortcuts
+  // ---------------------------------------------------------------------------
+
+  React.useEffect(() => {
+    let cancelledFlag = false;
+    (async () => {
+      const [loaded, home] = await Promise.all([
+        loadSettings(),
+        invoke<string>("get_home_dir").catch(() => ""),
+      ]);
+      if (cancelledFlag) return;
+      setHomeDir(home);
+      setSettings(loaded);
+      settingsRef.current = loaded;
+
+      let ws = home;
+      try {
+        ws = await invoke<string>("resolve_workspace", {
+          path: loaded.defaultWorkspace || "",
+        });
+      } catch {
+        try {
+          ws = await invoke<string>("resolve_workspace", { path: home });
+        } catch {
+          ws = home;
+        }
+      }
+      if (cancelledFlag) return;
+      setWorkspace(ws);
+      workspaceRef.current = ws;
+      await refreshBinaryStatus(loaded.opencodePath);
+      if (cancelledFlag) return;
+      setHydrated(true);
+    })();
+    return () => {
+      cancelledFlag = true;
+    };
+  }, []);
+
+  React.useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply = () => {
+      const dark =
+        settings.theme === "dark" ||
+        (settings.theme === "system" && media.matches);
+      document.documentElement.classList.toggle("dark", dark);
+      document.documentElement.style.colorScheme = dark ? "dark" : "light";
+    };
+    apply();
+    if (settings.theme !== "system") return;
+    media.addEventListener("change", apply);
+    return () => media.removeEventListener("change", apply);
+  }, [settings.theme]);
+
+  React.useEffect(() => {
+    if (!hydrated) return;
+    void registerShortcuts(settingsRef.current.hotkeyToggle, settingsRef.current.hotkeyScreenshot);
+  }, [hydrated, registerShortcuts]);
+
+  React.useEffect(() => {
+    if (!hydrated) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      // Show the window for the first time once settings and layout are ready.
+      await invoke("frontend_ready").catch(() => {});
+      if (cancelled) return;
+      try {
+        const granted = await isPermissionGranted();
+        if (granted || cancelled) return;
+        // The permission sheet steals focus: suppress blur-hide around it.
+        suppressBlur(60000);
+        const permission = await requestPermission();
+        suppressBlur(400);
+        if (!cancelled && permission === "granted") {
+          await invoke("show_main_window").catch(() => {});
+        }
+      } catch {
+        // Notifications are optional — ignore permission errors.
+      }
+    }, 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [hydrated, suppressBlur]);
+
+  // ---------------------------------------------------------------------------
+  // OpenCode events + window/tray/webview listeners
+  // ---------------------------------------------------------------------------
+
+  const handleOpencodeEvent = React.useCallback((ev: OpenCodeEvent) => {
+    if (ev.run_id === ignoredRunIdRef.current) return;
+    if (activeRunIdRef.current !== null && ev.run_id !== activeRunIdRef.current) {
+      return;
+    }
+    lastRunIdRef.current = ev.run_id;
+
+    switch (ev.kind) {
+      case "started":
+        activeRunIdRef.current = ev.run_id;
+        break;
+      case "step_start":
+        setPhase("thinking");
+        setActiveTool(null);
+        break;
+      case "tool":
+        setPhase("tools");
+        setActiveTool(ev.title || toolLabel(ev.tool));
+        break;
+      case "text":
+        setParts((prev) => {
+          const index = prev.findIndex((p) => p.id === ev.part_id);
+          if (index >= 0) {
+            const next = [...prev];
+            next[index] = { ...next[index], text: ev.text };
+            return next;
+          }
+          return [
+            ...prev,
+            { id: ev.part_id || `part-${Date.now()}-${prev.length}`, text: ev.text },
+          ];
+        });
+        break;
+      case "error":
+        setError(ev.message);
+        break;
+      case "done":
+        setRunning(false);
+        setStopping(false);
+        setPhase("idle");
+        setActiveTool(null);
+        if (ev.cancelled) setCancelled(true);
+        if (ev.error) setError((prev) => prev ?? ev.error);
+        break;
+      default:
+        break;
+    }
+  }, []);
+
+  React.useEffect(() => {
+    let disposed = false;
+    const unlisteners: UnlistenFn[] = [];
+    const add = (promise: Promise<UnlistenFn>) => {
+      promise
+        .then((unlisten) => {
+          if (disposed) unlisten();
+          else unlisteners.push(unlisten);
+        })
+        .catch(() => {});
+    };
+
+    add(
+      listen<OpenCodeEvent>("opencode-event", (event) => {
+        handleOpencodeEvent(event.payload);
+      }),
+    );
+
+    add(
+      listen("window-shown", () => {
+        window.requestAnimationFrame(() => {
+          if (!settingsOpenRef.current) textareaRef.current?.focus();
+        });
+      }),
+    );
+
+    add(
+      listen("open-settings", () => {
+        setWorkspaceOpen(false);
+        setSettingsOpen(true);
+      }),
+    );
+
+    add(
+      getCurrentWindow().onFocusChanged(({ payload: focused }) => {
+        if (!focused && Date.now() > suppressBlurUntilRef.current) {
+          void invoke("hide_main_window").catch(() => {});
+        }
+      }),
+    );
+
+    add(
+      getCurrentWebview().onDragDropEvent((event) => {
+        const payload = event.payload;
+        if (payload.type === "enter" || payload.type === "over") {
+          setDragging(true);
+        } else if (payload.type === "leave") {
+          setDragging(false);
+        } else if (payload.type === "drop") {
+          setDragging(false);
+          const images = payload.paths.filter(isImagePath);
+          if (images.length > 0) {
+            void (async () => {
+              for (const path of images) {
+                await addAttachment(path, false);
+              }
+              textareaRef.current?.focus();
+            })();
+          }
+        }
+      }),
+    );
+
+    return () => {
+      disposed = true;
+      unlisteners.forEach((unlisten) => {
+        try {
+          void Promise.resolve(unlisten()).catch(() => {});
+        } catch {
+          // Listener might already be gone (e.g. during a dev HMR reload).
+        }
+      });
+    };
+  }, [addAttachment, handleOpencodeEvent]);
+
+  React.useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      const overlay = document.querySelector(
+        '[data-slot="dialog-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="tooltip-content"]',
+      );
+      if (overlay) return;
+      event.preventDefault();
+      void invoke("hide_main_window").catch(() => {});
+    };
+    window.addEventListener("keydown", handler, true);
+    return () => window.removeEventListener("keydown", handler, true);
+  }, []);
+
+  // ---------------------------------------------------------------------------
+  // Window height animation
+  // ---------------------------------------------------------------------------
+
+  const responseText = React.useMemo(() => joinParts(parts), [parts]);
+  const hasResponse =
+    userPrompt.length > 0 ||
+    parts.length > 0 ||
+    error !== null ||
+    cancelled ||
+    running;
+  // Floating menus (popover/dropdown/dialog) need vertical room too, otherwise
+  // they are clipped by the compact window bounds.
+  const expanded =
+    hasResponse || settingsOpen || workspaceOpen || themeMenuOpen;
+  const cardFillsWindow = hasResponse || settingsOpen;
+
+  const compactHeight =
+    COMPACT_HEIGHT +
+    (attachments.length > 0 ? ATTACHMENTS_EXTRA : 0) +
+    Math.min(inputExtra, 110);
+  const targetHeight = expanded ? EXPANDED_HEIGHT : compactHeight;
+
+  React.useEffect(() => {
+    if (!hydrated) return;
+    if (animationRef.current) cancelAnimationFrame(animationRef.current);
+    const start = currentHeightRef.current;
+    if (start === targetHeight) {
+      if (!sizeInitializedRef.current) {
+        sizeInitializedRef.current = true;
+        void getCurrentWindow()
+          .setSize(new LogicalSize(WINDOW_WIDTH, targetHeight))
+          .catch(() => {});
+      }
+      return;
+    }
+    sizeInitializedRef.current = true;
+    const startTime = performance.now();
+    const duration = 190;
+    const step = (now: number) => {
+      const progress = Math.min(1, (now - startTime) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const height = Math.round(start + (targetHeight - start) * eased);
+      if (height !== currentHeightRef.current) {
+        currentHeightRef.current = height;
+        void getCurrentWindow()
+          .setSize(new LogicalSize(WINDOW_WIDTH, height))
+          .catch(() => {});
+      }
+      if (progress < 1) {
+        animationRef.current = requestAnimationFrame(step);
+      } else {
+        animationRef.current = null;
+      }
+    };
+    animationRef.current = requestAnimationFrame(step);
+    return () => {
+      if (animationRef.current) cancelAnimationFrame(animationRef.current);
+    };
+  }, [targetHeight, hydrated]);
+
+  // ---------------------------------------------------------------------------
+  // Task actions
+  // ---------------------------------------------------------------------------
+
+  const submit = React.useCallback(async () => {
+    const prompt = input.trim();
+    if (!prompt || running || !workspace) return;
+    if (binaryStatus && !binaryStatus.ok) {
+      setSettingsOpen(true);
+      return;
+    }
+
+    const sentAttachments = attachmentsRef.current;
+    const files = sentAttachments.map((a) => a.path);
+    const attachmentCount = sentAttachments.length;
+
+    activeRunIdRef.current = null;
+    ignoredRunIdRef.current = null;
+
+    setUserPrompt(prompt);
+    setSentAttachmentCount(attachmentCount);
+    setInput("");
+    setInputExtra(0);
+    attachmentsRef.current = [];
+    setAttachments([]);
+    setParts([]);
+    setError(null);
+    setCancelled(false);
+    setStopping(false);
+    setRunning(true);
+    setPhase("thinking");
+    setActiveTool(null);
+
+    try {
+      const id = await invoke<number>("run_opencode", {
+        prompt,
+        cwd: workspace,
+        files,
+        model: settings.model.trim() ? settings.model.trim() : null,
+        extraArgs: settings.extraArgs.trim() ? settings.extraArgs.trim() : null,
+        binary: settings.opencodePath.trim() ? settings.opencodePath.trim() : null,
+      });
+      if (activeRunIdRef.current === null) {
+        activeRunIdRef.current = id;
+        lastRunIdRef.current = id;
+      }
+    } catch (err) {
+      activeRunIdRef.current = null;
+      setRunning(false);
+      setStopping(false);
+      setPhase("idle");
+      setUserPrompt("");
+      setInput(prompt);
+      attachmentsRef.current = sentAttachments;
+      setAttachments(sentAttachments);
+      setError(describeError(err));
+    }
+  }, [
+    input,
+    running,
+    workspace,
+    binaryStatus,
+    settings.model,
+    settings.extraArgs,
+    settings.opencodePath,
+  ]);
+
+  const stopTask = React.useCallback(async () => {
+    if (!running || stopping) return;
+    setStopping(true);
+    try {
+      await invoke("stop_opencode");
+    } catch (err) {
+      setStopping(false);
+      showToast(describeError(err));
+    }
+  }, [running, stopping, showToast]);
+
+  const clearChat = React.useCallback(() => {
+    if (running) {
+      void invoke("stop_opencode").catch(() => {});
+    }
+    // Ignore any trailing events from the cancelled run.
+    ignoredRunIdRef.current = activeRunIdRef.current ?? lastRunIdRef.current;
+    activeRunIdRef.current = null;
+
+    const tempPaths = new Set<string>(createdTempRef.current);
+    for (const attachment of attachmentsRef.current) {
+      if (attachment.temp) tempPaths.add(attachment.path);
+    }
+    createdTempRef.current.clear();
+    if (tempPaths.size > 0) {
+      void invoke("cleanup_temp_screenshots", {
+        paths: Array.from(tempPaths),
+      }).catch(() => {});
+    }
+
+    attachmentsRef.current = [];
+    setAttachments([]);
+    setInput("");
+    setInputExtra(0);
+    setUserPrompt("");
+    setSentAttachmentCount(0);
+    setParts([]);
+    setError(null);
+    setCancelled(false);
+    setStopping(false);
+    setRunning(false);
+    setPhase("idle");
+    setActiveTool(null);
+    textareaRef.current?.focus();
+  }, [running]);
+
+  const handleSaveSettings = React.useCallback(
+    async (next: Settings): Promise<string | null> => {
+      const merged: Settings = {
+        ...next,
+        recentWorkspaces: settingsRef.current.recentWorkspaces,
+      };
+      try {
+        await saveSettings(merged);
+      } catch (err) {
+        return `Не удалось сохранить настройки: ${describeError(err)}`;
+      }
+      settingsRef.current = merged;
+      setSettings(merged);
+      void refreshBinaryStatus(merged.opencodePath);
+
+      if (!manualWorkspaceRef.current) {
+        try {
+          const ws = await invoke<string>("resolve_workspace", {
+            path: merged.defaultWorkspace || "",
+          });
+          setWorkspace(ws);
+          workspaceRef.current = ws;
+        } catch (err) {
+          return `Директория по умолчанию недоступна: ${describeError(err)}`;
+        }
+      }
+
+      return registerShortcuts(merged.hotkeyToggle, merged.hotkeyScreenshot);
+    },
+    [registerShortcuts],
+  );
+
+  // ---------------------------------------------------------------------------
+  // Render
+  // ---------------------------------------------------------------------------
+
+  const workspaceLabel = !hydrated
+    ? "…"
+    : workspace === homeDir
+      ? "~"
+      : basename(workspace) || "Папка";
+
+  const ThemeIcon =
+    settings.theme === "dark"
+      ? Moon
+      : settings.theme === "light"
+        ? Sun
+        : Monitor;
+
+  const binaryMissing = binaryStatus !== null && !binaryStatus.ok;
+  const phaseLabel = phase === "tools" ? "Выполняет команды…" : "Думает…";
+
+  return (
+    <div className="relative h-screen w-screen overflow-hidden p-3">
+      <div
+        className={cn(
+          "spotlight-card relative flex w-full flex-col overflow-hidden rounded-2xl p-2.5",
+          cardFillsWindow ? "h-full" : "h-auto",
+          dragging && "ring-2 ring-primary/80 ring-offset-0",
+        )}
+      >
+        {/* Header */}
+        <header className="flex h-6 shrink-0 items-center gap-1.5">
+          <Popover open={workspaceOpen} onOpenChange={setWorkspaceOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-6 max-w-[210px] gap-1.5 rounded-md px-1.5 text-[12.5px] font-medium text-foreground/90 hover:bg-muted/60"
+                aria-label="Выбрать рабочую директорию"
+              >
+                <Folder className="size-3.5 shrink-0 text-primary" />
+                <span className="truncate">{workspaceLabel}</span>
+                <ChevronsUpDown className="size-3 shrink-0 text-muted-foreground" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="start"
+              sideOffset={6}
+              className="w-[340px] gap-0 overflow-hidden p-0"
+            >
+              <Command>
+                <CommandInput placeholder="Поиск по недавним директориям…" />
+                <CommandList>
+                  <CommandEmpty>Нет подходящих директорий</CommandEmpty>
+                  {settings.recentWorkspaces.length > 0 && (
+                    <CommandGroup heading="Недавние">
+                      {settings.recentWorkspaces.map((path) => (
+                        <CommandItem
+                          key={path}
+                          value={`${basename(path)} ${path}`}
+                          onSelect={() => {
+                            setWorkspaceOpen(false);
+                            applyWorkspace(path);
+                          }}
+                        >
+                          <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+                          <div className="flex min-w-0 flex-1 flex-col">
+                            <span className="truncate text-[12.5px]">
+                              {basename(path)}
+                            </span>
+                            <span className="truncate text-[10.5px] text-muted-foreground">
+                              {path}
+                            </span>
+                          </div>
+                          {path === workspace && (
+                            <Check className="size-3.5 shrink-0 text-primary" />
+                          )}
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+                  )}
+                  <CommandSeparator />
+                  <CommandGroup heading="Действия">
+                    <CommandItem
+                      value="выбрать папку directory open"
+                      onSelect={() => {
+                        setWorkspaceOpen(false);
+                        void chooseWorkspace();
+                      }}
+                    >
+                      <FolderOpen className="size-3.5" />
+                      <span>Выбрать папку…</span>
+                    </CommandItem>
+                    <CommandItem
+                      value="директория по умолчанию reset default"
+                      onSelect={() => {
+                        setWorkspaceOpen(false);
+                        void resetToDefaultWorkspace();
+                      }}
+                    >
+                      <RotateCcw className="size-3.5" />
+                      <span>Директория по умолчанию</span>
+                    </CommandItem>
+                  </CommandGroup>
+                </CommandList>
+              </Command>
+            </PopoverContent>
+          </Popover>
+
+          <div className="ml-auto flex items-center gap-1">
+            {binaryMissing && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="h-6 gap-1 rounded-md px-1.5 text-[11px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    onClick={() => setSettingsOpen(true)}
+                  >
+                    <AlertTriangle className="size-3.5" />
+                    opencode не найден
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" className="max-w-[320px]">
+                  {binaryStatus?.message ??
+                    "Укажите путь к бинарнику opencode в настройках."}
+                </TooltipContent>
+              </Tooltip>
+            )}
+
+            {shortcutError && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    className="size-6 rounded-md text-amber-600 hover:bg-amber-500/10 hover:text-amber-600 dark:text-amber-400"
+                    aria-label="Ошибка горячих клавиш"
+                    onClick={() => setSettingsOpen(true)}
+                  >
+                    <AlertTriangle className="size-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" className="max-w-[340px] whitespace-pre-line">
+                  {shortcutError}
+                </TooltipContent>
+              </Tooltip>
+            )}
+
+            {running && (
+              <>
+                <Badge
+                  variant="secondary"
+                  className="h-6 gap-1.5 rounded-md px-2 text-[11.5px] font-medium"
+                >
+                  <Loader2 className="size-3 animate-spin" />
+                  {phaseLabel}
+                </Badge>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  className="h-6 gap-1 rounded-md border-destructive/30 px-2 text-[11.5px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  onClick={() => void stopTask()}
+                  disabled={stopping}
+                >
+                  <Square className="size-2.5 fill-current" />
+                  {stopping ? "Стоп…" : "Стоп"}
+                </Button>
+              </>
+            )}
+
+            <DropdownMenu open={themeMenuOpen} onOpenChange={setThemeMenuOpen}>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="size-6 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                      aria-label="Тема"
+                    >
+                      <ThemeIcon className="size-3.5" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">Тема</TooltipContent>
+              </Tooltip>
+              <DropdownMenuContent align="end" className="w-40">
+                <DropdownMenuLabel className="text-[11px] text-muted-foreground">
+                  Тема
+                </DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={settings.theme}
+                  onValueChange={(value) =>
+                    mutateSettings({ theme: value as ThemeMode })
+                  }
+                >
+                  {THEME_OPTIONS.map((option) => {
+                    const Icon = option.icon;
+                    return (
+                      <DropdownMenuRadioItem
+                        key={option.value}
+                        value={option.value}
+                        className="gap-2 text-[12.5px]"
+                      >
+                        <Icon className="size-3.5 text-muted-foreground" />
+                        {option.label}
+                      </DropdownMenuRadioItem>
+                    );
+                  })}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-6 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                  aria-label="Новый чат"
+                  onClick={clearChat}
+                >
+                  <Eraser className="size-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">Новый чат / Очистить</TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  className="size-6 rounded-md text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                  aria-label="Настройки"
+                  onClick={() => setSettingsOpen(true)}
+                >
+                  <Settings2 className="size-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">Настройки</TooltipContent>
+            </Tooltip>
+          </div>
+        </header>
+
+        {/* Last user prompt (collapsed to at most two lines) */}
+        {expanded && hasResponse && (
+          <div className="mt-1.5 flex shrink-0 items-start gap-1.5 rounded-lg bg-muted/45 px-2.5 py-1.5">
+            <span className="mt-0.5 shrink-0 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              Вы
+            </span>
+            <span className="line-clamp-2 min-w-0 flex-1 break-words text-[12px] leading-[1.45] text-foreground/85">
+              {userPrompt}
+            </span>
+            {sentAttachmentCount > 0 && (
+              <Badge
+                variant="outline"
+                className="h-4 shrink-0 px-1 text-[10px] text-muted-foreground"
+              >
+                +{sentAttachmentCount} фото
+              </Badge>
+            )}
+          </div>
+        )}
+
+        {/* Latest OpenCode response */}
+        {hasResponse && (
+          <div className="mt-1.5 flex min-h-0 flex-1 flex-col">
+            <div className="mb-1 flex h-5 shrink-0 items-center justify-between gap-2 px-0.5">
+              <span className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                <Sparkles className="size-3 text-primary" />
+                Ответ OpenCode
+              </span>
+              {responseText.length > 0 && (
+                <CopyButton
+                  text={responseText}
+                  label="Скопировать ответ"
+                  copiedLabel="Ответ скопирован"
+                  className="h-5 px-1.5"
+                />
+              )}
+            </div>
+            <div className="relative min-h-0 flex-1">
+              <ScrollArea className="h-full pr-1">
+                <div className="space-y-2 pr-3 pb-1">
+                  {error && (
+                    <div className="flex select-text items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/10 px-2.5 py-2 text-[12px] leading-relaxed text-destructive">
+                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                      <span className="break-words whitespace-pre-wrap">
+                        {error}
+                      </span>
+                    </div>
+                  )}
+
+                  {responseText.length > 0 && (
+                    <Markdown>{responseText}</Markdown>
+                  )}
+
+                  {running && responseText.length === 0 && (
+                    <div className="flex items-center gap-2 py-2 text-[13px] text-muted-foreground">
+                      <Loader2 className="size-3.5 animate-spin text-primary" />
+                      <span>{phaseLabel}</span>
+                    </div>
+                  )}
+
+                  {running && phase === "tools" && activeTool && (
+                    <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/35 px-2.5 py-1.5 text-[11.5px] text-muted-foreground">
+                      <Wrench className="size-3 shrink-0 text-primary" />
+                      <span className="shrink-0">Выполняет команды:</span>
+                      <span className="truncate font-mono text-[11px] text-foreground/75">
+                        {activeTool}
+                      </span>
+                    </div>
+                  )}
+
+                  {!running &&
+                    !responseText &&
+                    !error &&
+                    !cancelled &&
+                    userPrompt.length > 0 && (
+                      <p className="py-2 text-[13px] text-muted-foreground">
+                        OpenCode завершил задачу без текстового ответа.
+                      </p>
+                    )}
+
+                  {!running &&
+                    !responseText &&
+                    !error &&
+                    cancelled && (
+                      <p className="py-2 text-[13px] text-muted-foreground">
+                        Задача остановлена.
+                      </p>
+                    )}
+
+                  {!running && cancelled && responseText.length > 0 && (
+                    <p className="text-[11px] text-muted-foreground">
+                      Генерация остановлена пользователем.
+                    </p>
+                  )}
+                </div>
+              </ScrollArea>
+            </div>
+          </div>
+        )}
+
+        {/* Prompt input */}
+        <div className="mt-1.5 shrink-0">
+          <PromptInput
+            value={input}
+            onChange={setInput}
+            onSend={() => void submit()}
+            running={running}
+            stopping={stopping}
+            attachments={attachments}
+            onRemoveAttachment={removeAttachment}
+            onScreenshot={() => void triggerScreenshot()}
+            onPickImages={() => void pickImages()}
+            onPasteImages={(files) => void handlePasteImages(files)}
+            textareaRef={textareaRef}
+            onExtraHeight={setInputExtra}
+            binaryMissing={binaryMissing}
+          />
+        </div>
+
+        {/* Drag & drop overlay */}
+        {dragging && (
+          <div className="pointer-events-none absolute inset-0 z-40 grid place-items-center rounded-2xl bg-background/80 backdrop-blur-sm">
+            <div className="flex items-center gap-2 rounded-xl border border-dashed border-primary/60 bg-background/90 px-4 py-2.5 text-[13px] font-medium text-foreground shadow-lg">
+              <FolderOpen className="size-4 text-primary" />
+              Отпустите изображение, чтобы прикрепить
+            </div>
+          </div>
+        )}
+
+        {/* Transient toast */}
+        {toast && (
+          <div className="pointer-events-none absolute bottom-14 left-1/2 z-50 max-w-[90%] -translate-x-1/2 rounded-lg bg-foreground px-3 py-1.5 text-[11.5px] font-medium text-background shadow-lg">
+            {toast}
+          </div>
+        )}
+      </div>
+
+      <SettingsDialog
+        open={settingsOpen}
+        onOpenChange={(open) => {
+          setSettingsOpen(open);
+          if (!open) {
+            window.setTimeout(() => textareaRef.current?.focus(), 40);
+          }
+        }}
+        settings={settings}
+        onSave={handleSaveSettings}
+        onCheckBinary={refreshBinaryStatus}
+        onPickDirectory={pickDirectory}
+        shortcutError={shortcutError}
+      />
+    </div>
+  );
+}
