@@ -447,7 +447,10 @@ type OpenCodeEvent =
   `↑/↓` в пустом input (или пока идёт листание истории) вызывает
   `handleHistoryNavigate`: `↑` листает историю назад, `↓` — вперёд до
   сохранённого черновика; при непустом вводе стрелки двигают курсор.
-- **Карточки сессии**: `Shift+стрелки` (up/left — старее, down/right — новее)
+- **Вкладки сессий**: `Shift+←/→` переключают на предыдущую/следующую вкладку
+  без зацикливания (`selectTab`/`switch_session_tab`); полоса вкладок
+  прокручивается горизонтально колесом/трекпадом и перетаскиванием.
+- **Карточки сессии**: `Shift+↑/↓` (up — старее, down — новее)
   переключают карточки «промпт + ответ» внутри текущей сессии через
   `navigateCards`/`get_session_cards` (`/api/session/{id}/message` с
   пагинацией, кеш до следующего `submit`/смены чата). `viewedCardIndex = null`
@@ -581,7 +584,8 @@ type OpenCodeEvent =
 - `PromptInput.tsx` — превью вложений, кнопки камеры/скрепки, textarea с
   автоувеличением (40–140 px), отправка `Enter` / `Shift+Enter`, вставка
   изображений из буфера, история промптов `↑/↓` в пустом поле
-  (`onHistoryNavigate`), карточки сессии `Shift+стрелки` (`onCardNavigate`).
+  (`onHistoryNavigate`), карточки сессии `Shift+↑/↓` (`onCardNavigate`),
+  вкладки `Shift+←/→` (`onTabNavigate`).
   Иконки и textarea выровнены по первой строке
   (`items-start` + `.prompt-tool-btn` с отступом
   `calc(font-size * 0.725 - 6px)`). При `paletteActive` получает клавиши
