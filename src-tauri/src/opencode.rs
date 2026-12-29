@@ -2056,7 +2056,7 @@ pub async fn list_opencode_sessions(
     let value = opencode_api::fetch_json(
         &client,
         &service,
-        "/api/session?parentID=null&archived=false&order=desc&limit=50",
+        "/api/session?parentID=null&archived=false&order=desc&limit=200",
         &cwd,
     )
     .await?;

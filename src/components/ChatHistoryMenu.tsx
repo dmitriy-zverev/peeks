@@ -23,7 +23,7 @@ import {
 import { useI18n, type Language } from "@/lib/i18n";
 import type { SessionSummary } from "@/lib/opencode";
 
-function formatSessionTime(ms: number, lang: Language): string {
+export function formatSessionTime(ms: number, lang: Language): string {
   if (!ms) return "";
   const date = new Date(ms);
   if (Number.isNaN(date.getTime())) return "";

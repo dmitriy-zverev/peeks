@@ -13,7 +13,7 @@ while the agent works.
 All model, file and command work goes through your installed `opencode` —
 Snapcode is just a fast, convenient, minimalist interface on top of it.
 
-- Version: `0.2.3`
+- Version: `0.2.4`
 - Platform: macOS 10.15+ (Apple Silicon and Intel)
 - Interface: Russian and English, monochrome theme (white, black and shades of gray)
 - Detailed architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
@@ -97,7 +97,7 @@ automatically.
 
 2. **Download Snapcode** from
    [Releases](https://github.com/dmitriy-zverev/snapcode/releases) (the
-   `Snapcode_0.2.3_*.dmg` file) or build it locally (see
+   `Snapcode_0.2.4_*.dmg` file) or build it locally (see
    [Building from source](#building-from-source)).
 
 3. **Open `Snapcode.app`** and drag the icon into `Applications`. On first
@@ -135,8 +135,8 @@ automatically.
   **`+`** button in the header.
 - **Session cards and history**: `Shift+arrows` flip through the session cards
   (previous prompt and its answer) like a feed; `↑/↓` in an empty input cycles
-  through sent prompts for the folder, and the history icon next to `+` opens
-  past OpenCode sessions with search and quick switching.
+  through sent prompts for the folder, the history icon opens past OpenCode
+  sessions, and the search icon finds them with typo-tolerant fuzzy search.
 - **Markdown** with GFM, monochrome syntax highlighting, "Copy code" and "Copy
   response" buttons; external links open in the browser.
 - **Attachments**: region screenshot, image picker, paste from clipboard
@@ -328,9 +328,12 @@ opencode service start     # start the service manually
 - The response renders as Markdown: lists, tables, syntax-highlighted code
   blocks with a copy button, and "Copy response" below the answer.
 - **History icon** next to `+`: a list of past OpenCode chats for the current
-  folder/project with search, last-updated time and a checkmark on the current
+  folder/project with last-updated time and a checkmark on the current
   session. Clicking loads the selected chat's last prompt and response and
   continues that exact session.
+- **Search icon** between `+` and history: smart typo-tolerant search across
+  session titles and folders. The matcher tolerates typos and letter swaps
+  (Damerau-Levenshtein) and ranks matching sessions by relevance and recency.
 - **`+` (New chat)** in the header: stops the active task, clears the screen,
   deletes temporary screenshots, resets the working folder to the default
   directory and starts a new OpenCode session. Saved past OpenCode chats and
@@ -354,9 +357,13 @@ conversation** instead of starting a new one on every prompt.
 - If the last folder is no longer available, the default directory from settings
   is used, then the home directory.
 - **Past chats**: the history icon next to `+` queries OpenCode sessions through
-  the API (`/api/session`) and shows them with search. Picking a chat loads its
-  last prompt/response via `/api/session/{id}/message` and makes that session
+  the API (`/api/session`) and shows them. Picking a chat loads its last
+  prompt/response via `/api/session/{id}/message` and makes that session
   current for the folder — the next question continues the chosen conversation.
+- **Session search**: the magnifying glass between `+` and history runs a
+  client-side fuzzy search over up to 200 recent sessions (title and folder
+  path), tolerating typos and transposed letters; results are ranked by match
+  quality and last update time.
 - **Session cards**: `Shift+arrows` navigate past exchanges of the current
   session (`get_session_cards` reads `/api/session/{id}/message` on demand).
 - **Prompt history**: sent prompts are stored per folder (up to 100) and cycled
@@ -460,7 +467,7 @@ maximally minimalist: every option has a **?** icon with a detailed tooltip, and
 long descriptions are removed from the fields.
 
 At the very bottom of the settings window the app version is shown (e.g.,
-`Version 0.2.3`).
+`Version 0.2.4`).
 
 ![Settings window](docs/screenshots/05-settings.png)
 
@@ -501,7 +508,7 @@ open src-tauri/target/release/bundle/macos/Snapcode.app
 Local build artifacts:
 
 - `src-tauri/target/universal-apple-darwin/release/bundle/macos/Snapcode.app`
-- `src-tauri/target/universal-apple-darwin/release/bundle/dmg/Snapcode_0.2.3_universal.dmg`
+- `src-tauri/target/universal-apple-darwin/release/bundle/dmg/Snapcode_0.2.4_universal.dmg`
 
 ### Requirements
 

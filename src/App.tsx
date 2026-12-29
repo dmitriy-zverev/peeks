@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 
 import { ChatHistoryMenu } from "@/components/ChatHistoryMenu";
+import { SessionSearchMenu } from "@/components/SessionSearchMenu";
 import { CopyButton } from "@/components/CopyButton";
 import { ModelPicker } from "@/components/ModelPicker";
 import { PromptInput } from "@/components/PromptInput";
@@ -114,11 +115,12 @@ const EXPANDED_HEIGHT = 600;
 const ATTACHMENTS_EXTRA = 62;
 const MAX_PROMPT_HISTORY = 100;
 
-type MenuKind = "workspace" | "model" | "history";
+type MenuKind = "workspace" | "model" | "history" | "search";
 const MENU_HEIGHTS: Record<MenuKind, number> = {
   workspace: 430,
   model: 540,
   history: 430,
+  search: 430,
 };
 
 function describeError(error: unknown): string {
@@ -254,6 +256,7 @@ export default function App() {
   const workspaceOpen = openMenu === "workspace";
   const modelOpen = openMenu === "model";
   const historyOpen = openMenu === "history";
+  const searchOpen = openMenu === "search";
   const openMenuRef = React.useRef<MenuKind | null>(openMenu);
   openMenuRef.current = openMenu;
   const menuLayoutRef = React.useRef<{ active: boolean; lift: number }>({
@@ -520,7 +523,10 @@ export default function App() {
             settingsRef.current.opencodePath,
           );
         }
-        if (kind === "history" && workspaceRef.current) {
+        if (
+          (kind === "history" || kind === "search") &&
+          workspaceRef.current
+        ) {
           void loadSessions(
             workspaceRef.current,
             settingsRef.current.opencodePath,
@@ -2372,6 +2378,27 @@ export default function App() {
                 {t("app.newChatTooltip")}
               </TooltipContent>
             </Tooltip>
+
+            <SessionSearchMenu
+              open={searchOpen}
+              onOpenChange={(open) =>
+                void handleMenuOpenChange("search", open)
+              }
+              side={menuFlipUp ? "top" : "bottom"}
+              sessions={sessions}
+              loading={sessionsLoading}
+              error={sessionsError}
+              onSelect={(session) => {
+                void handleMenuOpenChange("search", false);
+                void selectSession(session);
+              }}
+              onRetry={() =>
+                void loadSessions(
+                  workspaceRef.current,
+                  settingsRef.current.opencodePath,
+                )
+              }
+            />
 
             <ChatHistoryMenu
               open={historyOpen}
