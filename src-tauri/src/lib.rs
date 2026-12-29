@@ -1,4 +1,5 @@
 mod opencode;
+mod opencode_api;
 mod tray;
 mod window;
 
@@ -47,6 +48,7 @@ pub fn run() {
             opencode::check_opencode,
             opencode::get_current_model,
             opencode::list_opencode_models,
+            opencode_api::get_opencode_palette,
             opencode::get_home_dir,
             opencode::resolve_workspace,
             opencode::frontend_ready,

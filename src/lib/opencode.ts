@@ -34,6 +34,22 @@ export interface ModelOption {
   model: string;
 }
 
+export interface CommandOption {
+  name: string;
+  description: string;
+}
+
+export interface SkillOption {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface Palette {
+  commands: CommandOption[];
+  skills: SkillOption[];
+}
+
 export interface Attachment {
   path: string;
   name: string;

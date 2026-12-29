@@ -1,5 +1,5 @@
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
@@ -13,10 +13,13 @@ use std::{
 };
 
 use base64::Engine as _;
+use futures_util::StreamExt;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_notification::NotificationExt;
+
+use crate::opencode_api::{self, ServiceInfo};
 
 /// Shared state of the single background OpenCode task.
 #[derive(Clone)]
@@ -32,6 +35,8 @@ pub struct TaskState {
 
 struct TaskInner {
     pid: Option<u32>,
+    /// Active command executed through the OpenCode HTTP API: (session id, service).
+    api_session: Option<(String, ServiceInfo)>,
     run_id: u64,
 }
 
@@ -40,6 +45,7 @@ impl TaskState {
         Self {
             inner: Arc::new(Mutex::new(TaskInner {
                 pid: None,
+                api_session: None,
                 run_id: 0,
             })),
             path_env: Arc::new(Mutex::new(path_env)),
@@ -616,25 +622,48 @@ pub fn run_opencode(
     model: Option<String>,
     extra_args: Option<String>,
     binary: Option<String>,
+    command: Option<String>,
+    skills: Option<Vec<String>>,
 ) -> Result<u64, String> {
-    if prompt.trim().is_empty() {
+    let command_name = command
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+
+    if command_name.is_none() && prompt.trim().is_empty() {
         return Err("Пустой запрос".to_string());
+    }
+
+    let work_dir = resolve_directory(&cwd)?;
+    let path_env = state.path_env();
+    let binary_path = resolve_binary(binary.as_deref().unwrap_or(""), &path_env)?;
+    let files = files.unwrap_or_default();
+
+    if let Some(command_name) = command_name {
+        let skills = skills.unwrap_or_default();
+        return start_command_run(
+            app,
+            state.inner().clone(),
+            binary_path,
+            path_env,
+            work_dir,
+            command_name,
+            prompt,
+            files,
+            model,
+            skills,
+        );
     }
 
     let task = state.inner().clone();
     let run_id = task.next_run_id();
     {
         let mut inner = task.inner.lock().unwrap();
-        if inner.pid.is_some() || task.is_running() {
+        if inner.pid.is_some() || inner.api_session.is_some() || task.is_running() {
             return Err("Задача уже выполняется".to_string());
         }
         inner.run_id = run_id;
     }
 
-    let work_dir = resolve_directory(&cwd)?;
-    let path_env = task.path_env();
-    let binary_path = resolve_binary(binary.as_deref().unwrap_or(""), &path_env)?;
-    let files = files.unwrap_or_default();
     let args = build_args(&prompt, &files, model.as_deref(), extra_args.as_deref());
 
     let mut command = Command::new(&binary_path);
@@ -807,13 +836,630 @@ pub fn run_opencode(
     Ok(run_id)
 }
 
+const SSE_EVENT_TYPES: &[&str] = &[
+    "session.step.started",
+    "session.text.delta",
+    "session.text.ended",
+    "session.tool.input.started",
+    "session.tool.called",
+    "session.tool.success",
+    "session.tool.failed",
+    "session.execution.succeeded",
+    "session.execution.failed",
+    "session.execution.interrupted",
+];
+
+struct CommandRunInput {
+    binary_path: String,
+    path_env: String,
+    work_dir: String,
+    command: String,
+    args_text: String,
+    files: Vec<String>,
+    model: Option<String>,
+    skills: Vec<String>,
+}
+
+fn parse_model_ref(model: &str) -> Option<Value> {
+    let trimmed = model.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (provider, rest) = trimmed.split_once('/')?;
+    let (id, variant) = match rest.split_once('#') {
+        Some((id, variant)) => (id, Some(variant)),
+        None => (rest, None),
+    };
+    let provider = provider.trim();
+    let id = id.trim();
+    if provider.is_empty() || id.is_empty() {
+        return None;
+    }
+    let mut value = json!({ "providerID": provider, "id": id });
+    if let Some(variant) = variant.map(str::trim).filter(|v| !v.is_empty()) {
+        value["variant"] = json!(variant);
+    }
+    Some(value)
+}
+
+fn path_to_file_url(path: &str) -> String {
+    let mut out = String::from("file://");
+    for &byte in path.as_bytes() {
+        let safe = byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~' | b'/');
+        if safe {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+fn extract_api_error(body: &str, status: u16) -> String {
+    if let Ok(value) = serde_json::from_str::<Value>(body) {
+        if let Some(message) = value.get("message").and_then(Value::as_str) {
+            return message.to_string();
+        }
+        if let Some(message) = value
+            .get("error")
+            .and_then(|error| error.get("message"))
+            .and_then(Value::as_str)
+        {
+            return message.to_string();
+        }
+        if let Some(message) = value.get("error").and_then(Value::as_str) {
+            return message.to_string();
+        }
+    }
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        format!("HTTP {status}")
+    } else {
+        trimmed.chars().take(300).collect()
+    }
+}
+
+fn derive_tool_title(input: Option<&Value>) -> Option<String> {
+    let object = input?.as_object()?;
+    for key in [
+        "command",
+        "cmd",
+        "pattern",
+        "filePath",
+        "file_path",
+        "path",
+        "url",
+        "query",
+        "description",
+        "title",
+        "name",
+    ] {
+        if let Some(text) = object.get(key).and_then(Value::as_str) {
+            let first_line = text.trim().lines().next().unwrap_or("").trim();
+            if !first_line.is_empty() {
+                let mut short: String = first_line.chars().take(80).collect();
+                if first_line.chars().count() > 80 {
+                    short.push('…');
+                }
+                return Some(short);
+            }
+        }
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_command_run(
+    app: AppHandle,
+    task: TaskState,
+    binary_path: String,
+    path_env: String,
+    work_dir: String,
+    command: String,
+    args_text: String,
+    files: Vec<String>,
+    model: Option<String>,
+    skills: Vec<String>,
+) -> Result<u64, String> {
+    let run_id = task.next_run_id();
+    {
+        let mut inner = task.inner.lock().unwrap();
+        if inner.pid.is_some() || inner.api_session.is_some() || task.is_running() {
+            return Err("Задача уже выполняется".to_string());
+        }
+        inner.run_id = run_id;
+        inner.api_session = None;
+        inner.pid = None;
+    }
+    task.running.store(true, Ordering::SeqCst);
+    task.cancelled.store(false, Ordering::SeqCst);
+    task.exited.store(false, Ordering::SeqCst);
+    crate::tray::set_tray_working(&app, true);
+    let _ = app.emit("opencode-event", OpenCodeEvent::Started { run_id, pid: 0 });
+
+    let app_for_task = app.clone();
+    let task_for_async = task.clone();
+    let input = CommandRunInput {
+        binary_path,
+        path_env,
+        work_dir,
+        command,
+        args_text,
+        files,
+        model,
+        skills,
+    };
+
+    tauri::async_runtime::spawn(async move {
+        let (success, cancelled, error) =
+            run_command_api(&app_for_task, &task_for_async, run_id, input).await;
+        let cancelled_final =
+            cancelled || (task_for_async.cancelled.load(Ordering::SeqCst) && !success);
+        {
+            let mut inner = task_for_async.inner.lock().unwrap();
+            if inner.run_id == run_id {
+                inner.api_session = None;
+                inner.pid = None;
+            }
+        }
+        task_for_async.exited.store(true, Ordering::SeqCst);
+        task_for_async.running.store(false, Ordering::SeqCst);
+        crate::tray::set_tray_working(&app_for_task, false);
+        let _ = app_for_task.emit(
+            "opencode-event",
+            OpenCodeEvent::Done {
+                run_id,
+                exit_code: if success { Some(0) } else { None },
+                success,
+                cancelled: cancelled_final,
+                error: if cancelled_final { None } else { error },
+            },
+        );
+        if !cancelled_final {
+            let window_visible = app_for_task
+                .get_webview_window("main")
+                .and_then(|w| w.is_visible().ok())
+                .unwrap_or(false);
+            if !window_visible {
+                let body = if success {
+                    "OpenCode завершил задачу"
+                } else {
+                    "OpenCode завершил задачу с ошибкой"
+                };
+                let _ = app_for_task
+                    .notification()
+                    .builder()
+                    .title("Snapcode")
+                    .body(body)
+                    .show();
+            }
+        }
+    });
+
+    Ok(run_id)
+}
+
+fn handle_api_event(
+    app: &AppHandle,
+    run_id: u64,
+    session_id: &str,
+    payload: &str,
+    texts: &mut HashMap<String, String>,
+    tool_names: &mut HashMap<String, String>,
+    tool_titles: &mut HashMap<String, String>,
+) -> Option<(bool, bool, Option<String>)> {
+    let value: Value = serde_json::from_str(payload).ok()?;
+    let event_type = value.get("type").and_then(Value::as_str).unwrap_or("");
+    let data = value.get("data");
+    let data_session = data
+        .and_then(|d| d.get("sessionID"))
+        .and_then(Value::as_str);
+    if data_session != Some(session_id) {
+        return None;
+    }
+    let emit = |event: OpenCodeEvent| {
+        let _ = app.emit("opencode-event", event);
+    };
+
+    match event_type {
+        "session.step.started" => {
+            emit(OpenCodeEvent::StepStart { run_id });
+        }
+        "session.text.delta" => {
+            let message_id = data
+                .and_then(|d| d.get("assistantMessageID"))
+                .and_then(Value::as_str)
+                .unwrap_or("assistant");
+            let ordinal = data
+                .and_then(|d| d.get("ordinal"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let delta = data
+                .and_then(|d| d.get("delta"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if !delta.is_empty() {
+                let key = format!("{message_id}:{ordinal}");
+                let entry = texts.entry(key.clone()).or_default();
+                entry.push_str(delta);
+                emit(OpenCodeEvent::Text {
+                    run_id,
+                    part_id: key,
+                    text: entry.clone(),
+                });
+            }
+        }
+        "session.text.ended" => {
+            let message_id = data
+                .and_then(|d| d.get("assistantMessageID"))
+                .and_then(Value::as_str)
+                .unwrap_or("assistant");
+            let ordinal = data
+                .and_then(|d| d.get("ordinal"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let text = data
+                .and_then(|d| d.get("text"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let key = format!("{message_id}:{ordinal}");
+            texts.insert(key.clone(), text.to_string());
+            emit(OpenCodeEvent::Text {
+                run_id,
+                part_id: key,
+                text: text.to_string(),
+            });
+        }
+        "session.tool.input.started" => {
+            let call_id = data
+                .and_then(|d| d.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let tool = data
+                .and_then(|d| d.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or("tool");
+            if !call_id.is_empty() {
+                tool_names.insert(call_id.to_string(), tool.to_string());
+            }
+            emit(OpenCodeEvent::Tool {
+                run_id,
+                tool: tool.to_string(),
+                status: "running".to_string(),
+                title: None,
+            });
+        }
+        "session.tool.called" => {
+            let call_id = data
+                .and_then(|d| d.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let tool = tool_names
+                .get(call_id)
+                .cloned()
+                .unwrap_or_else(|| "tool".to_string());
+            let title = derive_tool_title(data.and_then(|d| d.get("input")));
+            if let Some(title) = &title {
+                tool_titles.insert(call_id.to_string(), title.clone());
+            }
+            emit(OpenCodeEvent::Tool {
+                run_id,
+                tool,
+                status: "running".to_string(),
+                title,
+            });
+        }
+        "session.tool.success" | "session.tool.failed" => {
+            let call_id = data
+                .and_then(|d| d.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let tool = tool_names
+                .get(call_id)
+                .cloned()
+                .unwrap_or_else(|| "tool".to_string());
+            let title = tool_titles.get(call_id).cloned();
+            emit(OpenCodeEvent::Tool {
+                run_id,
+                tool,
+                status: if event_type.ends_with("failed") {
+                    "error".to_string()
+                } else {
+                    "completed".to_string()
+                },
+                title,
+            });
+        }
+        "session.execution.succeeded" => {
+            return Some((true, false, None));
+        }
+        "session.execution.failed" => {
+            let error = data
+                .and_then(|d| d.get("error"))
+                .map(|err| {
+                    err.get("message")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                        .unwrap_or_else(|| err.to_string())
+                })
+                .unwrap_or_else(|| "OpenCode завершил выполнение с ошибкой".to_string());
+            return Some((false, false, Some(error)));
+        }
+        "session.execution.interrupted" => {
+            let reason = data
+                .and_then(|d| d.get("reason"))
+                .and_then(Value::as_str)
+                .unwrap_or("user");
+            if reason == "user" {
+                return Some((false, true, None));
+            }
+            return Some((
+                false,
+                false,
+                Some(format!("OpenCode прервал выполнение ({reason})")),
+            ));
+        }
+        _ => {}
+    }
+    None
+}
+
+async fn run_command_api(
+    app: &AppHandle,
+    task: &TaskState,
+    run_id: u64,
+    input: CommandRunInput,
+) -> (bool, bool, Option<String>) {
+    let binary_path = input.binary_path.clone();
+    let path_env = input.path_env.clone();
+    let service = match tauri::async_runtime::spawn_blocking(move || {
+        opencode_api::ensure_service(&binary_path, &path_env)
+    })
+    .await
+    {
+        Ok(Ok(service)) => service,
+        Ok(Err(error)) => return (false, false, Some(error)),
+        Err(error) => {
+            return (
+                false,
+                false,
+                Some(format!("Ошибка сервиса OpenCode: {error}")),
+            )
+        }
+    };
+    let client = match opencode_api::http_client() {
+        Ok(client) => client,
+        Err(error) => return (false, false, Some(error)),
+    };
+
+    let mut session_body = json!({
+        "title": format!("/{}", input.command),
+        "location": { "directory": input.work_dir },
+    });
+    if let Some(model) = input.model.as_deref().and_then(parse_model_ref) {
+        session_body["model"] = model;
+    }
+    let session_url = format!("{}/api/session", service.url);
+    let session_response = match client
+        .post(&session_url)
+        .basic_auth("opencode", Some(&service.password))
+        .json(&session_body)
+        .send()
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => return (false, false, Some(format!("OpenCode API: {error}"))),
+    };
+    let session_status = session_response.status();
+    let session_text = session_response.text().await.unwrap_or_default();
+    if !session_status.is_success() {
+        return (
+            false,
+            false,
+            Some(format!(
+                "Не удалось создать сессию OpenCode: {}",
+                extract_api_error(&session_text, session_status.as_u16())
+            )),
+        );
+    }
+    let session_id = serde_json::from_str::<Value>(&session_text)
+        .ok()
+        .and_then(|value| {
+            value
+                .pointer("/data/id")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        });
+    let Some(session_id) = session_id else {
+        return (
+            false,
+            false,
+            Some("OpenCode API вернул неожиданный ответ при создании сессии".to_string()),
+        );
+    };
+
+    {
+        let mut inner = task.inner.lock().unwrap();
+        if inner.run_id == run_id {
+            inner.api_session = Some((session_id.clone(), service.clone()));
+        }
+    }
+
+    if task.cancelled.load(Ordering::SeqCst) {
+        opencode_api::interrupt_session(&service, &session_id).await;
+        return (false, true, None);
+    }
+
+    let sse_url = format!("{}/api/event", service.url);
+    let sse_params: Vec<(&str, &str)> = SSE_EVENT_TYPES
+        .iter()
+        .map(|event_type| ("types", *event_type))
+        .collect();
+    let sse_response = match client
+        .get(&sse_url)
+        .basic_auth("opencode", Some(&service.password))
+        .query(&sse_params)
+        .send()
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => {
+            opencode_api::interrupt_session(&service, &session_id).await;
+            return (
+                false,
+                false,
+                Some(format!(
+                    "Не удалось подключиться к событиям OpenCode: {error}"
+                )),
+            );
+        }
+    };
+    if !sse_response.status().is_success() {
+        let status = sse_response.status().as_u16();
+        opencode_api::interrupt_session(&service, &session_id).await;
+        return (
+            false,
+            false,
+            Some(format!("OpenCode API /api/event: HTTP {status}")),
+        );
+    }
+
+    let mut command_body = json!({
+        "name": input.command,
+        "text": input.args_text,
+    });
+    let file_entries: Vec<Value> = input
+        .files
+        .iter()
+        .filter(|path| Path::new(path).is_file())
+        .map(|path| json!({ "uri": path_to_file_url(path) }))
+        .collect();
+    if !file_entries.is_empty() {
+        command_body["files"] = Value::Array(file_entries);
+    }
+    if !input.skills.is_empty() {
+        let skills: Vec<Value> = input.skills.iter().map(|id| json!({ "id": id })).collect();
+        command_body["skills"] = Value::Array(skills);
+    }
+
+    let command_url = format!("{}/api/session/{}/command", service.url, session_id);
+    let command_response = match client
+        .post(&command_url)
+        .basic_auth("opencode", Some(&service.password))
+        .json(&command_body)
+        .send()
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => {
+            opencode_api::interrupt_session(&service, &session_id).await;
+            return (false, false, Some(format!("OpenCode API: {error}")));
+        }
+    };
+    let command_status = command_response.status();
+    if !command_status.is_success() {
+        let body = command_response.text().await.unwrap_or_default();
+        opencode_api::interrupt_session(&service, &session_id).await;
+        return (
+            false,
+            false,
+            Some(format!(
+                "Команда /{} не выполнена: {}",
+                input.command,
+                extract_api_error(&body, command_status.as_u16())
+            )),
+        );
+    }
+
+    let mut stream = sse_response.bytes_stream();
+    let mut buffer: Vec<u8> = Vec::new();
+    let mut data_lines: Vec<String> = Vec::new();
+    let mut texts: HashMap<String, String> = HashMap::new();
+    let mut tool_names: HashMap<String, String> = HashMap::new();
+    let mut tool_titles: HashMap<String, String> = HashMap::new();
+    let mut outcome: Option<(bool, bool, Option<String>)> = None;
+
+    while outcome.is_none() {
+        let Some(chunk) = stream.next().await else {
+            break;
+        };
+        let bytes = match chunk {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                outcome = Some(if task.cancelled.load(Ordering::SeqCst) {
+                    (false, true, None)
+                } else {
+                    (
+                        false,
+                        false,
+                        Some(format!("Поток событий OpenCode прерван: {error}")),
+                    )
+                });
+                break;
+            }
+        };
+        buffer.extend_from_slice(&bytes);
+        while let Some(newline) = buffer.iter().position(|byte| *byte == b'\n') {
+            let mut line_bytes: Vec<u8> = buffer.drain(..=newline).collect();
+            line_bytes.pop();
+            if line_bytes.last() == Some(&b'\r') {
+                line_bytes.pop();
+            }
+            let line = String::from_utf8_lossy(&line_bytes).to_string();
+            if line.is_empty() {
+                if !data_lines.is_empty() {
+                    let payload = data_lines.join("\n");
+                    data_lines.clear();
+                    if let Some(result) = handle_api_event(
+                        app,
+                        run_id,
+                        &session_id,
+                        &payload,
+                        &mut texts,
+                        &mut tool_names,
+                        &mut tool_titles,
+                    ) {
+                        outcome = Some(result);
+                        break;
+                    }
+                }
+            } else if let Some(rest) = line.strip_prefix("data:") {
+                data_lines.push(rest.trim_start().to_string());
+            }
+        }
+    }
+
+    outcome.unwrap_or_else(|| {
+        if task.cancelled.load(Ordering::SeqCst) {
+            (false, true, None)
+        } else {
+            (
+                false,
+                false,
+                Some("Соединение с OpenCode завершилось без результата".to_string()),
+            )
+        }
+    })
+}
+
 pub fn stop_task(state: &TaskState) {
-    let pid = { state.inner.lock().unwrap().pid };
-    let Some(pid) = pid else { return };
+    let (pid, api_session) = {
+        let inner = state.inner.lock().unwrap();
+        (inner.pid, inner.api_session.clone())
+    };
     if !state.is_running() {
         return;
     }
     state.cancelled.store(true, Ordering::SeqCst);
+
+    if let Some((session_id, service)) = api_session {
+        tauri::async_runtime::spawn(async move {
+            opencode_api::interrupt_session(&service, &session_id).await;
+        });
+        return;
+    }
+
+    let Some(pid) = pid else { return };
     unsafe {
         libc::kill(pid as i32, libc::SIGTERM);
     }
@@ -1152,6 +1798,52 @@ mod tests {
             Some("openai/gpt-5")
         );
         assert_eq!(parse_current_model(&json!([])), None);
+    }
+
+    #[test]
+    fn parses_model_ref_for_api() {
+        assert_eq!(
+            parse_model_ref("opencode-go/deepseek-v4.1-flash#high"),
+            Some(json!({
+                "providerID": "opencode-go",
+                "id": "deepseek-v4.1-flash",
+                "variant": "high"
+            }))
+        );
+        assert_eq!(
+            parse_model_ref("openrouter/xiaomi/mimo-v2"),
+            Some(json!({
+                "providerID": "openrouter",
+                "id": "xiaomi/mimo-v2"
+            }))
+        );
+        assert_eq!(parse_model_ref("bad"), None);
+    }
+
+    #[test]
+    fn builds_file_urls_and_titles() {
+        assert_eq!(
+            path_to_file_url("/tmp/my file #1.png"),
+            "file:///tmp/my%20file%20%231.png"
+        );
+        assert_eq!(
+            derive_tool_title(Some(&json!({"command": "echo hi", "path": "/tmp"}))).as_deref(),
+            Some("echo hi")
+        );
+        assert_eq!(
+            derive_tool_title(Some(&json!({"pattern": "src/**/*.rs"}))).as_deref(),
+            Some("src/**/*.rs")
+        );
+        assert_eq!(derive_tool_title(Some(&json!({}))), None);
+    }
+
+    #[test]
+    fn derives_api_error_messages() {
+        assert_eq!(
+            extract_api_error(r#"{"message":"Command not found"}"#, 404),
+            "Command not found"
+        );
+        assert_eq!(extract_api_error("", 500), "HTTP 500");
     }
 
     #[test]

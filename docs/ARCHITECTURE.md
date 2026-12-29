@@ -54,7 +54,7 @@
 
 | Поле | Назначение |
 | --- | --- |
-| `inner: Mutex<TaskInner>` | `pid` активного процесса и `run_id` |
+| `inner: Mutex<TaskInner>` | `pid` активного процесса CLI или `api_session` активной команды API, `run_id` |
 | `path_env` | PATH из login-shell |
 | `running`, `cancelled`, `exited` | атомарные флаги состояния задачи |
 | `run_counter` | генератор `run_id` для фильтрации событий на фронте |
@@ -106,6 +106,32 @@
 
 `translate_event` превращает их в события фронтенда; неизвестные типы
 игнорируются, не-JSON строки отправляются как `Log`.
+
+#### Команды OpenCode (`opencode_api.rs` + API-ветка `opencode.rs`)
+
+- `get_opencode_palette(binary?, workspace?)` находит фоновый сервис
+  (`opencode service start` при необходимости), читает Basic-пароль из
+  `~/.config/opencode/service.json` и запрашивает
+  `GET /api/command?location[directory]=…` и `GET /api/skill?...` с тем же
+  `location`. Возвращает `{ commands: [{ name, description }], skills:
+  [{ id, name, description }] }` для текущей рабочей директории.
+- Если `run_opencode` получает `command`, задача идёт не через
+  `opencode run`, а через HTTP API OpenCode (как TUI):
+  1. `POST /api/session` с `title: "/<command>"`, `location.directory = cwd`
+     и выбранной моделью (если задана в Snapcode);
+  2. подписка на SSE `GET /api/event?types=...` (текст, шаги, инструменты,
+     завершение/ошибка/прерывание);
+  3. `POST /api/session/{id}/command` с `{ name, text: arguments, files?,
+     skills? }`; файлы передаются как `file://` URL, `@skill-id` из аргументов
+     — как `skills: [{ id }]`;
+  4. события SSE фильтруются по `sessionID` и переводятся в те же
+     `OpenCodeEvent` (`step_start`, `text` с накоплением дельт,
+     `tool` с именем/заголовком инструмента, `done`);
+  5. `stop_task` для API-задачи вызывает `POST /api/session/{id}/interrupt`.
+- Ошибки создания сессии/запуска команды приходят как `Done` с `error`;
+  уведомление скрытого окна и обновление трея работают так же, как для CLI.
+- `parse_model_ref`, `path_to_file_url`, `derive_tool_title`,
+  `extract_api_error` и парсеры палитры покрыты unit-тестами.
 
 #### Остановка задачи
 
@@ -206,6 +232,11 @@
   - Высоты меню, передаваемые фронтом: `workspace: 430`, `model: 540`,
     `theme: 220`. При открытом чате/настройках окно уже 600 px, layout меню
     не вызывается.
+  - Для палитры команд/скиллов (`PromptPalette`) используется тот же механизм:
+    `menuHeight = max(520, compactHeight + 360)`; `open_menu_space` вызывается
+    до монтирования popover, чтобы избежать мигания позиции. При `flip_up`
+    popover открывается над карточкой (`sideOffset = 48`), в раскрытом чате —
+    над полем ввода.
 
 ## Tauri-команды (IPC)
 
@@ -214,10 +245,11 @@
 | `check_opencode` | `binary?: string` | `{ ok, path, message }` |
 | `get_current_model` | `binary?, workspace?` | `string \| null` |
 | `list_opencode_models` | `binary?, workspace?` | `ModelOption[]` |
+| `get_opencode_palette` | `binary?, workspace?` | `{ commands: CommandOption[], skills: SkillOption[] }` |
 | `get_home_dir` | — | домашняя директория (canonical) |
 | `resolve_workspace` | `path` | canonical путь (пусто → home) |
 | `frontend_ready` | — | показать окно при первом запуске |
-| `run_opencode` | `prompt, cwd, files?, model?, extraArgs?, binary?` | `runId` |
+| `run_opencode` | `prompt, cwd, files?, model?, extraArgs?, binary?, command?, skills?` | `runId` |
 | `stop_opencode` | — | — |
 | `save_temp_image` | `data, extension?` | путь в `/tmp` |
 | `read_image_data_url` | `path` | data URL |
@@ -301,6 +333,17 @@ type OpenCodeEvent =
 - **Модели**: эффект на `hydrated / workspace / opencodePath / binaryStatus`
   вызывает `get_current_model` и префетчит `list_opencode_models`; ошибки
   показываются в поповере с кнопкой «Повторить».
+- **Команды и скиллы**: тот же эффект вызывает `get_opencode_palette`.
+  `detectPalette(value, caret)` в `PromptPalette.tsx` распознаёт `/query`
+  в начале ввода (команды) и `@query` после пробела/в начале (скиллы);
+  `handlePromptChange` открывает popover с ожиданием layout-пространства
+  окна, `handlePaletteKeyDown` обрабатывает `↑/↓/Enter/Tab/Escape` до
+  отправки из `PromptInput`. Выбор вставляет `/имя ` или `@id ` в textarea.
+  При отправке `submit` ищет самое длинное совпадение `/имя` в списке команд,
+  извлекает аргументы и `@skill-id` (передаёт их в `run_opencode` как
+  `command`/`skills`); обычные запросы со ссылкой `@id` уходят в CLI без
+  изменений. При открытой палитре `Escape` закрывает её (и возвращает окно),
+  не скрывая окно.
 - **Вложения**: `addAttachment(path, temp)` читает превью через
   `read_image_data_url`; временные файлы регистрируются в `createdTempRef`
   и удаляются при удалении чипа, очистке чата и выходе.
@@ -324,7 +367,11 @@ type OpenCodeEvent =
   автоувеличением (40–140 px), отправка `Enter` / `Shift+Enter`, вставка
   изображений из буфера. Иконки и textarea выровнены по первой строке
   (`items-start` + `.prompt-tool-btn` с отступом
-  `calc(font-size * 0.725 - 6px)`).
+  `calc(font-size * 0.725 - 6px)`). При `paletteActive` первым получает
+  клавиши палитры команд/скиллов. Placeholder подсказывает `/` и `@`.
+- `PromptPalette.tsx` — поиск и список команд (`Terminal`) / скиллов
+  (`Sparkles`) с описаниями, состояниями загрузки/ошибки/пустого результата и
+  подсказкой клавиш; до 60 скиллов без запроса и до 100 с фильтром.
 - `Markdown.tsx` — `react-markdown` + `remark-gfm` + `rehype-highlight`;
   кастомный `pre` с шапкой языка и кнопкой «Копировать код»; ссылки
   открываются через `@tauri-apps/plugin-shell` (`open`), таблицы в

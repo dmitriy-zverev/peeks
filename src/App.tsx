@@ -35,6 +35,13 @@ import { SettingsDialog } from "@/components/SettingsDialog";
 import { Markdown, CopyButton } from "@/components/Markdown";
 import { ModelPicker } from "@/components/ModelPicker";
 import { PromptInput } from "@/components/PromptInput";
+import {
+  PromptPalette,
+  detectPalette,
+  filterPaletteItems,
+  type PaletteItem,
+  type PaletteTrigger,
+} from "@/components/PromptPalette";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -56,6 +63,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   Popover,
+  PopoverAnchor,
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
@@ -74,6 +82,7 @@ import {
   type BinaryStatus,
   type ModelOption,
   type OpenCodeEvent,
+  type Palette,
   type RunPhase,
 } from "@/lib/opencode";
 import {
@@ -137,6 +146,15 @@ export default function App() {
   const [models, setModels] = React.useState<ModelOption[]>([]);
   const [modelsLoading, setModelsLoading] = React.useState(false);
   const [modelsError, setModelsError] = React.useState<string | null>(null);
+  const [paletteData, setPaletteData] = React.useState<Palette>({
+    commands: [],
+    skills: [],
+  });
+  const [paletteLoading, setPaletteLoading] = React.useState(false);
+  const [paletteError, setPaletteError] = React.useState<string | null>(null);
+  const [promptPalette, setPromptPalette] =
+    React.useState<PaletteTrigger | null>(null);
+  const [paletteIndex, setPaletteIndex] = React.useState(0);
 
   const [input, setInput] = React.useState("");
   const [inputExtra, setInputExtra] = React.useState(0);
@@ -189,6 +207,10 @@ export default function App() {
   const closeOpenMenuRef = React.useRef<() => void>(() => {});
   const chatExpandedRef = React.useRef(false);
   const compactHeightRef = React.useRef(COMPACT_HEIGHT);
+  const promptPaletteRef = React.useRef<PaletteTrigger | null>(null);
+  const closePaletteRef = React.useRef<() => void>(() => {});
+  const paletteOpeningRef = React.useRef<Promise<void> | null>(null);
+  const paletteLayoutReadyRef = React.useRef(false);
 
   const currentHeightRef = React.useRef(COMPACT_HEIGHT);
   const animationRef = React.useRef<number | null>(null);
@@ -272,6 +294,29 @@ export default function App() {
     [],
   );
 
+  const loadPaletteData = React.useCallback(
+    async (ws: string, binary: string) => {
+      if (!ws) return;
+      setPaletteLoading(true);
+      setPaletteError(null);
+      try {
+        const data = await invoke<Palette>("get_opencode_palette", {
+          binary: binary.trim() ? binary.trim() : null,
+          workspace: ws,
+        });
+        setPaletteData({
+          commands: data.commands ?? [],
+          skills: data.skills ?? [],
+        });
+      } catch (err) {
+        setPaletteError(describeError(err));
+      } finally {
+        setPaletteLoading(false);
+      }
+    },
+    [],
+  );
+
   /**
    * Single entry point for opening/closing the workspace/model/theme menus.
    * When the window is compact, opening a menu temporarily expands the window
@@ -342,9 +387,83 @@ export default function App() {
     [handleMenuOpenChange, mutateSettings],
   );
 
+  const closePromptPalette = React.useCallback(() => {
+    paletteLayoutReadyRef.current = false;
+    if (!promptPaletteRef.current) return;
+    promptPaletteRef.current = null;
+    setPromptPalette(null);
+    if (
+      openMenuRef.current === null &&
+      !paletteOpeningRef.current &&
+      menuLayoutRef.current.active
+    ) {
+      const { lift } = menuLayoutRef.current;
+      menuLayoutRef.current = { active: false, lift: 0 };
+      setMenuFlipUp(false);
+      setMenuLift(0);
+      void invoke("close_menu_space", {
+        compactHeight: compactHeightRef.current,
+        lift,
+      }).catch(() => {});
+    }
+  }, []);
+  closePaletteRef.current = closePromptPalette;
+
+  const ensurePaletteLayout = React.useCallback(() => {
+    if (menuLayoutRef.current.active || chatExpandedRef.current) {
+      return Promise.resolve();
+    }
+    if (paletteOpeningRef.current) return paletteOpeningRef.current;
+    const compact = compactHeightRef.current;
+    const menuHeight = Math.max(520, compact + 360);
+    const promise = invoke<{ flip_up: boolean; lift: number }>(
+      "open_menu_space",
+      { compactHeight: compact, menuHeight },
+    )
+      .then((placement) => {
+        paletteOpeningRef.current = null;
+        if (!promptPaletteRef.current) {
+          // The palette was closed while the window was expanding.
+          void invoke("close_menu_space", {
+            compactHeight: compactHeightRef.current,
+            lift: placement.lift,
+          }).catch(() => {});
+          return;
+        }
+        if (menuLayoutRef.current.active) return;
+        menuLayoutRef.current = { active: true, lift: placement.lift };
+        setMenuFlipUp(placement.flip_up);
+        setMenuLift(placement.lift);
+      })
+      .catch(() => {
+        paletteOpeningRef.current = null;
+      });
+    paletteOpeningRef.current = promise;
+    return promise;
+  }, []);
+
+  const openPromptPalette = React.useCallback(
+    (trigger: PaletteTrigger) => {
+      promptPaletteRef.current = trigger;
+      if (paletteLayoutReadyRef.current || chatExpandedRef.current) {
+        setPromptPalette(trigger);
+        return;
+      }
+      // Wait for the anchored window space before mounting the popover so it
+      // is positioned correctly on the very first render (no flip flicker).
+      void ensurePaletteLayout().then(() => {
+        if (!promptPaletteRef.current) return;
+        paletteLayoutReadyRef.current = true;
+        setPromptPalette(promptPaletteRef.current);
+      });
+    },
+    [ensurePaletteLayout],
+  );
+
   closeOpenMenuRef.current = () => {
     const kind = openMenuRef.current;
     if (kind) void handleMenuOpenChange(kind, false);
+    closePaletteRef.current();
   };
 
   async function refreshBinaryStatus(path: string): Promise<BinaryStatus | null> {
@@ -678,6 +797,7 @@ export default function App() {
     if (binaryStatus && !binaryStatus.ok) return;
     void refreshCurrentModel(workspace, settings.opencodePath);
     void loadModels(workspace, settings.opencodePath);
+    void loadPaletteData(workspace, settings.opencodePath);
   }, [
     hydrated,
     workspace,
@@ -685,6 +805,7 @@ export default function App() {
     binaryStatus,
     refreshCurrentModel,
     loadModels,
+    loadPaletteData,
   ]);
 
   React.useEffect(() => {
@@ -929,6 +1050,116 @@ export default function App() {
     };
   }, [targetHeight, hydrated, anyMenuOpen, chatExpanded]);
 
+  // ---------------------------------------------------------------------------
+  // Slash-command and @skill palette
+  // ---------------------------------------------------------------------------
+
+  const paletteResult = React.useMemo(
+    () =>
+      promptPalette
+        ? filterPaletteItems(
+            promptPalette.kind,
+            promptPalette.query,
+            paletteData.commands,
+            paletteData.skills,
+          )
+        : { items: [], total: 0 },
+    [promptPalette, paletteData],
+  );
+  const paletteItems = paletteResult.items;
+  const paletteTotal = paletteResult.total;
+  const safePaletteIndex =
+    paletteItems.length > 0
+      ? Math.min(paletteIndex, paletteItems.length - 1)
+      : 0;
+
+  React.useEffect(() => {
+    setPaletteIndex(0);
+  }, [promptPalette?.kind, promptPalette?.query]);
+
+  const insertPaletteItem = (item: PaletteItem) => {
+    const trigger = promptPaletteRef.current;
+    if (!trigger) return;
+    const insert =
+      item.kind === "command" ? `/${item.id} ` : `@${item.id} `;
+    const next =
+      input.slice(0, trigger.start) + insert + input.slice(trigger.end);
+    const caret = trigger.start + insert.length;
+    closePromptPalette();
+    setInput(next);
+    window.requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (textarea) {
+        textarea.focus();
+        textarea.setSelectionRange(caret, caret);
+      }
+    });
+  };
+
+  const handlePromptChange = (value: string) => {
+    setInput(value);
+    const caret = textareaRef.current?.selectionStart ?? value.length;
+    const trigger = detectPalette(value, caret);
+    if (!trigger) {
+      closePromptPalette();
+      return;
+    }
+    if (openMenuRef.current) {
+      const kind = openMenuRef.current;
+      void handleMenuOpenChange(kind, false);
+    }
+    openPromptPalette(trigger);
+  };
+
+  const handlePaletteKeyDown = (
+    event: React.KeyboardEvent<HTMLTextAreaElement>,
+  ): boolean => {
+    if (!promptPaletteRef.current) return false;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setPaletteIndex((index) =>
+        paletteItems.length > 0
+          ? Math.min(
+              paletteItems.length - 1,
+              Math.min(index, paletteItems.length - 1) + 1,
+            )
+          : 0,
+      );
+      return true;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setPaletteIndex((index) =>
+        Math.max(0, Math.min(index, paletteItems.length - 1) - 1),
+      );
+      return true;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closePromptPalette();
+      return true;
+    }
+    if (
+      event.key === "Tab" ||
+      (event.key === "Enter" &&
+        !event.shiftKey &&
+        !event.nativeEvent.isComposing)
+    ) {
+      const item = paletteItems[safePaletteIndex];
+      if (!item) {
+        closePromptPalette();
+        if (event.key === "Enter") return false;
+        event.preventDefault();
+        return true;
+      }
+      event.preventDefault();
+      insertPaletteItem(item);
+      return true;
+    }
+    return false;
+  };
+
   const scrollResponseToTop = React.useCallback(() => {
     window.requestAnimationFrame(() => {
       const viewport = document.querySelector<HTMLElement>(
@@ -949,6 +1180,34 @@ export default function App() {
       setSettingsOpen(true);
       return;
     }
+    closePromptPalette();
+
+    let commandName: string | null = null;
+    let argsText = prompt;
+    if (prompt.startsWith("/")) {
+      const matched = [...paletteData.commands]
+        .sort((a, b) => b.name.length - a.name.length)
+        .find(
+          (command) =>
+            prompt === `/${command.name}` ||
+            prompt.startsWith(`/${command.name} `),
+        );
+      if (matched) {
+        commandName = matched.name;
+        argsText = prompt.slice(1 + matched.name.length).trimStart();
+      }
+    }
+    const mentionedSkills = commandName
+      ? Array.from(
+          new Set(
+            Array.from(argsText.matchAll(/@([A-Za-z0-9_:./-]+)/g))
+              .map((match) => match[1])
+              .filter((id) =>
+                paletteData.skills.some((skill) => skill.id === id),
+              ),
+          ),
+        )
+      : [];
 
     const sentAttachments = attachmentsRef.current;
     const files = sentAttachments.map((a) => a.path);
@@ -974,12 +1233,17 @@ export default function App() {
 
     try {
       const id = await invoke<number>("run_opencode", {
-        prompt,
+        prompt: commandName ? argsText : prompt,
         cwd: workspace,
         files,
         model: settings.model.trim() ? settings.model.trim() : null,
-        extraArgs: settings.extraArgs.trim() ? settings.extraArgs.trim() : null,
+        extraArgs:
+          !commandName && settings.extraArgs.trim()
+            ? settings.extraArgs.trim()
+            : null,
         binary: settings.opencodePath.trim() ? settings.opencodePath.trim() : null,
+        command: commandName,
+        skills: mentionedSkills.length > 0 ? mentionedSkills : null,
       });
       if (activeRunIdRef.current === null) {
         activeRunIdRef.current = id;
@@ -1005,6 +1269,9 @@ export default function App() {
     settings.extraArgs,
     settings.opencodePath,
     scrollResponseToTop,
+    closePromptPalette,
+    paletteData.commands,
+    paletteData.skills,
   ]);
 
   const stopTask = React.useCallback(async () => {
@@ -1019,6 +1286,7 @@ export default function App() {
   }, [running, stopping, showToast]);
 
   const clearChat = React.useCallback(() => {
+    closePromptPalette();
     if (running) {
       void invoke("stop_opencode").catch(() => {});
     }
@@ -1052,7 +1320,7 @@ export default function App() {
     setActiveTool(null);
     scrollResponseToTop();
     textareaRef.current?.focus();
-  }, [running, scrollResponseToTop]);
+  }, [running, scrollResponseToTop, closePromptPalette]);
 
   const handleSaveSettings = React.useCallback(
     async (next: Settings): Promise<string | null> => {
@@ -1489,25 +1757,67 @@ export default function App() {
           </div>
         )}
 
-        {/* Prompt input */}
-        <div className="mt-1.5 shrink-0">
-          <PromptInput
-            value={input}
-            onChange={setInput}
-            onSend={() => void submit()}
-            running={running}
-            stopping={stopping}
-            attachments={attachments}
-            onRemoveAttachment={removeAttachment}
-            onScreenshot={() => void triggerScreenshot()}
-            onPickImages={() => void pickImages()}
-            onPasteImages={(files) => void handlePasteImages(files)}
-            textareaRef={textareaRef}
-            onExtraHeight={setInputExtra}
-            binaryMissing={binaryMissing}
-            screenshotShortcut={settings.hotkeyScreenshot}
-          />
-        </div>
+        {/* Prompt input + slash-command / @skill palette */}
+        <Popover
+          open={promptPalette !== null}
+          onOpenChange={(open) => {
+            if (!open) closePromptPalette();
+          }}
+        >
+          <PopoverAnchor asChild>
+            <div className="mt-1.5 shrink-0">
+              <PromptInput
+                value={input}
+                onChange={handlePromptChange}
+                onSend={() => void submit()}
+                running={running}
+                stopping={stopping}
+                attachments={attachments}
+                onRemoveAttachment={removeAttachment}
+                onScreenshot={() => void triggerScreenshot()}
+                onPickImages={() => void pickImages()}
+                onPasteImages={(files) => void handlePasteImages(files)}
+                textareaRef={textareaRef}
+                onExtraHeight={setInputExtra}
+                binaryMissing={binaryMissing}
+                screenshotShortcut={settings.hotkeyScreenshot}
+                paletteActive={promptPalette !== null}
+                onPaletteKeyDown={handlePaletteKeyDown}
+              />
+            </div>
+          </PopoverAnchor>
+          <PopoverContent
+            align="start"
+            side={menuFlipUp ? "top" : "bottom"}
+            sideOffset={menuFlipUp ? 48 : 6}
+            onOpenAutoFocus={(event) => event.preventDefault()}
+            onCloseAutoFocus={(event) => event.preventDefault()}
+            onEscapeKeyDown={(event) => {
+              event.preventDefault();
+              closePromptPalette();
+            }}
+            className="w-[560px] max-w-[calc(100vw-48px)] gap-0 overflow-hidden p-0"
+          >
+            {promptPalette && (
+              <PromptPalette
+                kind={promptPalette.kind}
+                items={paletteItems}
+                total={paletteTotal}
+                selectedIndex={safePaletteIndex}
+                loading={paletteLoading}
+                error={paletteError}
+                onHover={setPaletteIndex}
+                onSelect={insertPaletteItem}
+                onRetry={() =>
+                  void loadPaletteData(
+                    workspaceRef.current,
+                    settingsRef.current.opencodePath,
+                  )
+                }
+              />
+            )}
+          </PopoverContent>
+        </Popover>
 
         {/* Drag & drop overlay */}
         {dragging && (

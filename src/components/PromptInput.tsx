@@ -34,6 +34,8 @@ interface PromptInputProps {
   onExtraHeight: (extra: number) => void;
   binaryMissing: boolean;
   screenshotShortcut: string;
+  paletteActive: boolean;
+  onPaletteKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => boolean;
 }
 
 export function PromptInput({
@@ -51,6 +53,8 @@ export function PromptInput({
   onExtraHeight,
   binaryMissing,
   screenshotShortcut,
+  paletteActive,
+  onPaletteKeyDown,
 }: PromptInputProps) {
   const resize = React.useCallback(() => {
     const el = textareaRef.current;
@@ -70,6 +74,7 @@ export function PromptInput({
   }, [value, resize]);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (paletteActive && onPaletteKeyDown?.(event)) return;
     if (
       event.key === "Enter" &&
       !event.shiftKey &&
@@ -179,7 +184,7 @@ export function PromptInput({
           placeholder={
             binaryMissing
               ? "opencode не найден — откройте настройки"
-              : "Спросите OpenCode…"
+              : "Спросите OpenCode… (/ — команды, @ — скиллы)"
           }
           aria-label="Запрос к OpenCode"
           spellCheck={false}
