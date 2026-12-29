@@ -7,7 +7,7 @@ use tauri::{
 };
 
 pub const WINDOW_WIDTH: f64 = 720.0;
-const DEFAULT_WINDOW_HEIGHT: f64 = 126.0;
+const DEFAULT_WINDOW_HEIGHT: f64 = 158.0;
 /// Transparent area added above the card when a menu has to open upward.
 const MENU_LIFT: f64 = 440.0;
 const SETTINGS_WINDOW_LABEL: &str = "settings";
