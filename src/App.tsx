@@ -22,7 +22,6 @@ import {
   Loader2,
   RotateCcw,
   Settings as SettingsIcon,
-  Sparkles,
   Square,
   Trash2,
   Wrench,
@@ -1457,7 +1456,7 @@ export default function App() {
         )}
       >
         {/* Header */}
-        <header className="flex h-6 shrink-0 items-center gap-1.5 pl-2.5 pr-3">
+        <header className="flex h-6 shrink-0 items-center gap-1.5 pl-2.5 pr-2.5">
           <Popover
             open={workspaceOpen}
             onOpenChange={(open) =>
@@ -1667,46 +1666,32 @@ export default function App() {
           </div>
         </header>
 
-        {/* Last user prompt (collapsed to at most two lines) */}
-        {hasResponse && (
-          <div className="mt-1.5 flex shrink-0 items-start gap-1.5 rounded-lg bg-muted/45 px-2.5 py-1.5">
-            <span className="mt-0.5 shrink-0 fs-ui-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              Вы
-            </span>
-            <span className="line-clamp-2 min-w-0 flex-1 break-words fs-ui leading-[1.45] text-foreground/85">
-              {userPrompt}
-            </span>
-            {sentAttachmentCount > 0 && (
-              <Badge
-                variant="outline"
-                className="h-4 shrink-0 px-1 fs-ui-xs text-muted-foreground"
-              >
-                +{sentAttachmentCount} фото
-              </Badge>
-            )}
+        {/* Last user prompt: a right-aligned bubble so user vs model text is
+            distinguishable without labels. */}
+        {hasResponse && userPrompt.length > 0 && (
+          <div className="mt-1.5 flex shrink-0 justify-end px-2.5">
+            <div className="flex max-w-[88%] items-start gap-1.5 rounded-2xl rounded-br-md border border-border/60 bg-muted/60 px-2.5 py-1.5">
+              <span className="line-clamp-2 min-w-0 break-words fs-ui leading-[1.45] text-foreground">
+                {userPrompt}
+              </span>
+              {sentAttachmentCount > 0 && (
+                <Badge
+                  variant="outline"
+                  className="h-4 shrink-0 px-1 fs-ui-xs text-muted-foreground"
+                >
+                  +{sentAttachmentCount} фото
+                </Badge>
+              )}
+            </div>
           </div>
         )}
 
         {/* Latest OpenCode response */}
         {hasResponse && (
           <div className="mt-1.5 flex min-h-0 flex-1 flex-col">
-            <div className="mb-1 flex h-5 shrink-0 items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 fs-ui-sm font-medium text-muted-foreground">
-                <Sparkles className="size-3 text-primary" />
-                Ответ OpenCode
-              </span>
-              {responseText.length > 0 && (
-                <CopyButton
-                  text={responseText}
-                  label="Скопировать ответ"
-                  copiedLabel="Ответ скопирован"
-                  className="-mr-1.5 h-5 px-1.5"
-                />
-              )}
-            </div>
             <div className="relative min-h-0 flex-1">
-              <ScrollArea className="h-full pr-1">
-                <div className="space-y-2 pr-3 pb-1 pt-0.5">
+              <ScrollArea className="h-full">
+                <div className="space-y-2 px-2.5 pb-1 pt-0.5">
                   {error && (
                     <div className="flex select-text items-start gap-2 rounded-lg border border-destructive/25 bg-destructive/10 px-2.5 py-2 fs-ui leading-relaxed text-destructive">
                       <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
@@ -1764,6 +1749,16 @@ export default function App() {
                 </div>
               </ScrollArea>
             </div>
+            {responseText.length > 0 && (
+              <div className="mt-1 flex shrink-0 justify-end px-2.5">
+                <CopyButton
+                  text={responseText}
+                  label="Скопировать ответ"
+                  copiedLabel="Ответ скопирован"
+                  className="-mr-1.5 h-5 px-1.5"
+                />
+              </div>
+            )}
           </div>
         )}
 
