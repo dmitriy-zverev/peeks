@@ -1,0 +1,406 @@
+# Архитектура Snapcode
+
+Документ описывает, как устроены Rust-бэкенд и React-фронтенд, как они
+обмениваются командами и событиями, как интегрирован `opencode` и как
+управляется окно.
+
+## Общая схема
+
+```
+┌──────────────────────────── macOS ────────────────────────────┐
+│  Menu Bar (Tray)                Главное окно (Tauri Webview)  │
+│  tray.rs: иконка + меню         React App (App.tsx)            │
+│        │                              │                        │
+│        │ события окна/настройки      │ invoke / listen        │
+│        └──────────────┬───────────────┘                        │
+│                       ▼                                        │
+│              Rust backend (Tauri v2)                           │
+│  lib.rs      — плагины, setup, cleanup на выходе               │
+│  window.rs   — позиционирование, анимация высоты, layout меню  │
+│  opencode.rs — процессы opencode, события, скриншоты, модели   │
+│  tray.rs     — TrayIcon, пульсация статуса                     │
+└────────────────────────────────────────────────────────────────┘
+                               │ shell
+                               ▼
+                   /usr/sbin/screencapture
+                   opencode run --format json …
+                   opencode models
+                   opencode debug config
+```
+
+Одно окно `main` (label `main`, ширина 720 px, стартовая высота 126 px),
+без декораций, прозрачное, `alwaysOnTop`, `skipTaskbar`. В Dock не
+показывается: в `setup` выставляется `ActivationPolicy::Accessory`.
+
+## Rust-модули
+
+### `src-tauri/src/lib.rs`
+
+- Регистрирует плагины: `global-shortcut`, `shell`, `dialog`, `store`,
+  `notification`.
+- В `setup`:
+  - включает `ActivationPolicy::Accessory`;
+  - собирает PATH из login-shell `/bin/zsh -l -c 'printf %s "$PATH"'` +
+    унаследованный `PATH` (чтобы GUI-приложение находило Homebrew/пользовательский
+    `opencode`) и сохраняет его в `TaskState`;
+  - создаёт трей.
+- Регистрирует команды `invoke_handler`.
+- В `RunEvent::Exit` останавливает активную задачу и удаляет все
+  `/tmp/opencode_shot_*`.
+
+### `src-tauri/src/opencode.rs`
+
+`TaskState` (управляется Tauri, разделяется потоками):
+
+| Поле | Назначение |
+| --- | --- |
+| `inner: Mutex<TaskInner>` | `pid` активного процесса и `run_id` |
+| `path_env` | PATH из login-shell |
+| `running`, `cancelled`, `exited` | атомарные флаги состояния задачи |
+| `run_counter` | генератор `run_id` для фильтрации событий на фронте |
+| `models_cache` | кэш `Vec<ModelOption>` по ключу `binary|cwd` |
+
+#### Запуск задачи
+
+`run_opencode`:
+
+1. Проверяет, что задача не выполняется, и что `cwd` — существующая
+   директория (`resolve_directory`, поддерживает `~`).
+2. Находит бинарник: явный путь из настроек → поиск в PATH (login-shell PATH +
+   `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `/bin`, `~/.opencode/bin`,
+   `~/.local/bin`, `~/.bun/bin`, `~/.cargo/bin`).
+3. Собирает аргументы:
+
+   ```
+   opencode run --format json
+     [--model <provider/model>]
+     [--file <path> ...]
+     [<дополнительные флаги из настроек>]
+     ["--" если промпт начинается с '-']
+     <prompt>
+   ```
+
+   Дополнительные флаги разбиваются по словам с поддержкой одинарных/двойных
+   кавычек и `\`.
+4. Запускает процесс с `current_dir = cwd`, `PATH = login PATH`, stdin = null,
+   stdout/stderr = pipe.
+5. Потоки:
+   - **stdout**: каждая непустая строка отправляется как событие
+     `opencode-stream` (сырой NDJSON-чанк) и парсится в `OpenCodeEvent`;
+     структурированные события уходят в `opencode-event`.
+   - **stderr**: строки складываются в хвост (последние 40) для текста ошибки
+     и отправляются как `OpenCodeEvent::Stderr`.
+   - **waiter**: ждёт процесс, джойнит потоки чтения, сбрасывает состояние,
+     отправляет `Done` и, если окно скрыто и задача не была отменена, вызывает
+     системное уведомление `Snapcode` / «OpenCode завершил задачу» (или
+     «…с ошибкой»).
+
+Формат NDJSON `opencode run --format json` (v2.7):
+
+```jsonc
+{"type":"step_start","part":{"type":"step-start", ...}}
+{"type":"tool_use","part":{"tool":"bash","state":{"status":"completed","title":"glob", ...}}}
+{"type":"text","part":{"id":"prt_...","type":"text","text":"..."}}
+{"type":"step_finish","part":{"reason":"stop", ...}}
+```
+
+`translate_event` превращает их в события фронтенда; неизвестные типы
+игнорируются, не-JSON строки отправляются как `Log`.
+
+#### Остановка задачи
+
+`stop_task` берёт текущий `pid`, выставляет `cancelled = true`, отправляет
+`SIGTERM` и запускает watchdog: если процесс не завершился за 2 секунды
+(проверяется флаг `exited`, который выставляет waiter после `wait()`),
+отправляется `SIGKILL`. Использование `exited` вместо повторного
+`kill(pid, 0)` исключает сигнал уже переиспользованному PID.
+
+#### Модели
+
+- `get_current_model(binary, workspace)` запускает
+  `opencode debug config` в `cwd` и разбирает массив документов конфигурации
+  (`type == "document"`). Ищется модель `build`-агента
+  (`info.agents.build.model` или `info.agent.build.model`, поддерживаются
+  строка и объект `{providerID, model}`); если её нет — верхнеуровневый
+  `info.model`. Последний документ перекрывает предыдущий. Возвращает
+  `Option<String>` вида `provider/model`.
+- `list_opencode_models` запускает `opencode models` в `spawn_blocking`,
+  парсит строки `provider/model` (первый `/` — разделитель провайдера),
+  дедуплицирует и кэширует результат в `TaskState::models_cache`.
+- `parse_current_model` и `parse_models_output` покрыты unit-тестами.
+
+#### Скриншоты и вложения
+
+- `capture_screenshot` — async-команда: через `tauri-plugin-shell`
+  запускает `/usr/sbin/screencapture -i /tmp/opencode_shot_<ms>.png` и ждёт
+  завершения. Если файла нет или он пуст (Esc/нет разрешения) — возвращает
+  `null`, предварительно удалив файл.
+- `save_temp_image` — сохраняет data URL / base64 из буфера обмена в
+  `/tmp/opencode_shot_<ms>.<ext>` (расширение нормализуется, коллизии
+  обрабатываются суффиксом).
+- `read_image_data_url` — читает локальное изображение (до 30 МБ) и отдаёт
+  data URL для превью в webview (без asset-протокола).
+- `cleanup_temp_screenshots(paths?)` — удаляет переданные файлы, только если
+  они лежат в `/tmp` или `/private/tmp` и имя начинается с `opencode_shot_`;
+  без аргументов удаляет все временные скриншоты.
+
+### `src-tauri/src/tray.rs`
+
+- `TrayIconBuilder::with_id("main-tray")` с template-иконкой
+  `icons/tray-idle.png` (`.icon_templated(...)`) и меню:
+  - `toggle` — «Открыть / Скрыть» (показ/скрытие окна);
+  - `stop` — «Остановить текущую задачу» (`opencode::stop_task`);
+  - `settings` — показать окно и отправить событие `open-settings`;
+  - `quit` — остановить задачу, удалить временные файлы, `app.exit(0)`.
+- Левый клик по иконке — показать/сфокусировать окно (клик по status item
+  уже снимает фокус с окна и скрывает его по blur, поэтому toggle привёл бы
+  к гонке).
+- `set_tray_working(app, working)`:
+  - всегда использует `set_icon_templated` — `TrayIcon::set_icon` сбрасывает
+    macOS template-флаг, и иконка рисуется чёрной на тёмной панели;
+  - в рабочем состоянии запускает фоновый поток-пульсацию, чередующий
+    `tray-working.png` / `tray-working-alt.png` каждые 550 мс (точка-индикатор
+    меняет размер), и обновляет tooltip;
+  - по завершении возвращает `tray-idle.png` и tooltip «готов».
+
+Иконки — чёрные с альфой (44×44 px, template): терминал `>_` в левом нижнем
+углу и точка-индикатор в правом верхнем. macOS сам красит template-иконку
+(белая на тёмной панели, тёмная на светлой).
+
+### `src-tauri/src/window.rs`
+
+- `position_window(window, height?)` — центрирует окно на текущем мониторе
+  (горизонтально и вертикально), логические координаты через `scale_factor`.
+- `show` — центрирует, показывает, фокусирует и шлёт `window-shown`;
+  `show_on_startup` показывает окно только один раз (после `frontend_ready`).
+- `hide`, `toggle` — скрытие и переключение.
+- `set_window_height(height)` — изменяет высоту (720 px ширина) и
+  перецентрирует окно; вызывается из анимации высоты на фронте (190 мс,
+  easing `1-(1-p)^3`).
+- **Layout меню** — `open_menu_space(compactHeight, menuHeight)` и
+  `close_menu_space(compactHeight, lift)`:
+  - пока нет чата/настроек, окно компактное; для открытия dropdown окно
+    временно увеличивается, но карточка остаётся на прежних экранных
+    координатах.
+  - `open_menu_space`: если под окном достаточно места
+    (`monitorBottom - windowTop >= max(compactHeight, menuHeight)`) — окно
+    растёт вниз, top-left не меняется, `MenuPlacement { flip_up: false, lift: 0 }`.
+    Иначе, если сверху есть ≥ `MENU_LIFT` (440 px) — окно сдвигается вверх на
+    440 px и увеличивается на 440 px; фронт добавляет такой же `paddingTop`
+    карточке, поэтому карточка остаётся на месте, а popover открывается вверх
+    (`MenuPlacement { flip_up: true, lift: 440 }`). Если места нет нигде —
+    fallback вниз.
+  - `close_menu_space`: при `lift > 0` возвращает окно вниз на `lift` и
+    сжимает до `compactHeight`; при `lift == 0` просто сжимает, не меняя
+    top-left.
+  - Высоты меню, передаваемые фронтом: `workspace: 430`, `model: 540`,
+    `theme: 220`. При открытом чате/настройках окно уже 600 px, layout меню
+    не вызывается.
+
+## Tauri-команды (IPC)
+
+| Команда | Аргументы | Результат |
+| --- | --- | --- |
+| `check_opencode` | `binary?: string` | `{ ok, path, message }` |
+| `get_current_model` | `binary?, workspace?` | `string \| null` |
+| `list_opencode_models` | `binary?, workspace?` | `ModelOption[]` |
+| `get_home_dir` | — | домашняя директория (canonical) |
+| `resolve_workspace` | `path` | canonical путь (пусто → home) |
+| `frontend_ready` | — | показать окно при первом запуске |
+| `run_opencode` | `prompt, cwd, files?, model?, extraArgs?, binary?` | `runId` |
+| `stop_opencode` | — | — |
+| `save_temp_image` | `data, extension?` | путь в `/tmp` |
+| `read_image_data_url` | `path` | data URL |
+| `capture_screenshot` | — | путь или `null` |
+| `cleanup_temp_screenshots` | `paths?` | — |
+| `set_window_height` | `height` | — |
+| `open_menu_space` | `compactHeight, menuHeight` | `{ flip_up, lift }` |
+| `close_menu_space` | `compactHeight, lift` | — |
+| `show_main_window` / `hide_main_window` / `toggle_main_window` | — | — |
+
+Имена аргументов в JS — camelCase (`extraArgs`, `compactHeight`,
+`menuHeight`), Tauri преобразует их в snake_case Rust-параметров.
+
+## События (Rust → Frontend)
+
+| Канал | Payload |
+| --- | --- |
+| `opencode-event` | `OpenCodeEvent` (см. ниже) |
+| `opencode-stream` | сырая строка NDJSON из stdout (для отладки/совместимости) |
+| `window-shown` | `()` — окно показано; фронт фокусирует textarea |
+| `open-settings` | `()` — из трея; фронт открывает настройки |
+
+`OpenCodeEvent` — serde-тег `kind` в snake_case:
+
+```ts
+type OpenCodeEvent =
+  | { kind: "started"; run_id: number; pid: number }
+  | { kind: "text"; run_id: number; part_id: string; text: string }
+  | { kind: "tool"; run_id: number; tool: string; status: string; title: string | null }
+  | { kind: "step_start"; run_id: number }
+  | { kind: "step_finish"; run_id: number; reason: string | null }
+  | { kind: "log"; run_id: number; line: string }
+  | { kind: "stderr"; run_id: number; line: string }
+  | { kind: "error"; run_id: number; message: string }
+  | { kind: "done"; run_id: number; exit_code: number | null; success: boolean; cancelled: boolean; error: string | null };
+```
+
+Текст собирается по `part_id`: повторное событие с тем же id заменяет текст
+части, новые части добавляются и склеиваются через пустую строку.
+
+## Frontend
+
+### `src/App.tsx`
+
+Состояние:
+
+- окно/меню: `openMenu` (`"workspace" | "model" | "theme" | null`),
+  `menuFlipUp`, `menuLift`, `settingsOpen`, `dragging`, `toast`;
+- чат: `input`, `attachments`, `userPrompt`, `parts`, `running`, `stopping`,
+  `phase` (`idle | thinking | tools`), `activeTool`, `error`, `cancelled`;
+- окружение: `settings`, `workspace`, `recentWorkspaces`, `currentModel`,
+  `models` (+ loading/error), `binaryStatus`, `shortcutError`.
+
+Ключевые механики:
+
+- **Гидратация**: параллельно читает настройки из store и `get_home_dir`,
+  резолвит рабочую директорию (defaultWorkspace → home), проверяет
+  `opencode`, показывает окно через `frontend_ready`. После этого запрашивает
+  разрешение уведомлений (подавляя blur-hide на время системного диалога).
+- **Blur-hide**: `getCurrentWindow().onFocusChanged` — при потере фокуса
+  (если не активен `suppressBlurUntil`) закрывает открытое меню и вызывает
+  `hide_main_window`. Флаг `suppressBlurUntilRef` подавляет скрытие на время
+  нативных диалогов (`dialog.open`), `screencapture` и запроса разрешений.
+- **Escape**: capture-обработчик `keydown`; если в DOM есть открытый
+  dialog/popover/dropdown/tooltip (`data-slot`), событие отдаётся Radix
+  (закрывает слой). Иначе — `hide_main_window`.
+- **Высота окна**:
+  - `chatExpanded = hasResponse || settingsOpen`;
+  - `targetHeight = chatExpanded ? 600 : compactHeight`, где
+    `compactHeight = 126 + (вложения ? 62 : 0) + (textarea выше 40 px)`.
+  - анимация вызывает `set_window_height` на каждом кадре;
+  - если открыто меню при компактном окне, анимация не запускается — layout
+    меню управляется `open_menu_space`/`close_menu_space`.
+- **Меню**: `handleMenuOpenChange(kind, open)` — единая точка:
+  - open: грузит модели (для `model`), при компактном окне вызывает
+    `open_menu_space`, сохраняет `flip_up/lift`, затем выставляет `openMenu`;
+  - close: сбрасывает `openMenu`, `menuLift=0`, вызывает `close_menu_space`;
+  - `closeOpenMenuRef` используется из blur/`open-settings`/Escape-путей.
+- **Модели**: эффект на `hydrated / workspace / opencodePath / binaryStatus`
+  вызывает `get_current_model` и префетчит `list_opencode_models`; ошибки
+  показываются в поповере с кнопкой «Повторить».
+- **Вложения**: `addAttachment(path, temp)` читает превью через
+  `read_image_data_url`; временные файлы регистрируются в `createdTempRef`
+  и удаляются при удалении чипа, очистке чата и выходе.
+- **Drag-and-drop**: `getCurrentWebview().onDragDropEvent`, фильтр по
+  расширениям изображений, оверлей «Отпустите изображение…».
+- **Копирование**: `navigator.clipboard.writeText` с fallback на
+  `textarea + execCommand`.
+
+### `src/components/`
+
+- `ModelPicker.tsx` — кнопка в шапке (`Cpu` + короткое имя модели + chevron)
+  и `Popover` + `Command`:
+  - группа «По умолчанию»: «Как в OpenCode · Сейчас: …» → сохраняет
+    `model = ""`;
+  - группы по провайдерам (красивые имена для opencode/opencode-go/openai/…),
+    поиск по `id + провайдер`, галочка выбранной модели;
+  - `side` (`top`/`bottom`) приходит из `App` (layout меню); при `top`
+    `sideOffset = 16`, чтобы не перекрывать карточку;
+  - состояния загрузки/ошибки.
+- `PromptInput.tsx` — превью вложений, кнопки камеры/скрепки, textarea с
+  автоувеличением (40–140 px), отправка `Enter` / `Shift+Enter`, вставка
+  изображений из буфера. Иконки и textarea выровнены по первой строке
+  (`items-start` + `.prompt-tool-btn` с отступом
+  `calc(font-size * 0.725 - 6px)`).
+- `Markdown.tsx` — `react-markdown` + `remark-gfm` + `rehype-highlight`;
+  кастомный `pre` с шапкой языка и кнопкой «Копировать код»; ссылки
+  открываются через `@tauri-apps/plugin-shell` (`open`), таблицы в
+  горизонтальном скролле.
+- `SettingsDialog.tsx` — форма с локальным черновиком; при открытии
+  синхронизирует `settings` и проверяет бинарник. Поля: директория, модель,
+  флаги, путь к бинарнику (+ «Проверить»), хоткеи, тема, размер шрифта
+  (`−`/`+`/число, 11–20) и семейство шрифта. Сохранение нормализует значения
+  и возвращает ошибку, если не удалось зарегистрировать хоткеи (диалог
+  остаётся открытым).
+- `ui/*` — сгенерированные компоненты shadcn/ui (Radix): Button, Input,
+  Textarea, Dialog, Popover, Command, DropdownMenu, Tooltip, Badge,
+  ScrollArea, Separator, InputGroup.
+
+### Типографика и темы (`src/index.css`)
+
+- CSS-переменные на `:root`:
+  - `--app-font-family` (по умолчанию `"JetBrainsMono Nerd Font",
+    "JetBrainsMono NF", "JetBrains Mono", ui-monospace, …`);
+  - `--app-font-size` (по умолчанию `14px`).
+  `App` обновляет их из настроек (`settings.fontFamily`, `settings.fontSize`).
+- `--font-sans` и `--font-mono` в `@theme inline` указывают на
+  `var(--app-font-family)` — шрифт применяется ко всему UI, Markdown и коду.
+- Классы масштабирования: `.fs-app`, `.fs-code`, `.fs-ui-lg/md/ui/sm/xs`
+  считаются от `--app-font-size` (например, `.fs-ui` = base − 1.5 px).
+  Префикс `fs-*` выбран намеренно: `tailwind-merge` считает классы `text-*`
+  текстовыми/цветовыми и вырезает незнакомые из `cn()`.
+- Для примитивов shadcn без наших классов: `.group\/button` (базовый класс
+  `Button`, т.к. `data-slot` перезаписывается триггерами Tooltip/Popover),
+  `[data-slot="command-input"]`, `[data-slot="command-empty"]`,
+  `[data-slot="tooltip-content"]`.
+- Markdown использует `var(--app-font-size)` для основного текста, `em` —
+  для заголовков/инлайн-кода, `calc(base - 2px)` — для таблиц и блоков кода.
+- Темы: `.dark` на `<html>` (system/dark/light); фон карточки —
+  `.spotlight-card` (`color-mix` + `backdrop-filter`, рамка и тени).
+- Подсветка кода — собственные правила `.hljs-*` (One Light / One Dark),
+  без импорта внешней темы.
+
+### Настройки (`src/lib/settings.ts`)
+
+```ts
+interface Settings {
+  defaultWorkspace: string;      // "" → домашняя директория
+  model: string;                 // "" → «Как в OpenCode», иначе --model
+  extraArgs: string;             // дополнительные флаги CLI
+  hotkeyToggle: string;          // "CommandOrControl+Shift+Space"
+  hotkeyScreenshot: string;      // "CommandOrControl+Shift+S"
+  theme: "system" | "dark" | "light";
+  opencodePath: string;          // "" → автопоиск
+  recentWorkspaces: string[];    // до 5 путей
+  fontSize: number;              // 11..20, по умолчанию 14
+  fontFamily: string;            // "JetBrainsMono Nerd Font"
+}
+```
+
+Хранилище — `tauri-plugin-store`, файл `settings.json` в app data dir
+(`~/Library/Application Support/com.dmitriy-zverev.snapcode/`), значение
+под ключом `settings`. `sanitizeSettings` при загрузке отбрасывает
+некорректные значения, клампит размер шрифта и дедуплицирует историю.
+`mutateSettings` в `App` обновляет state и сохраняет на диск.
+
+## Tauri capabilities (`src-tauri/capabilities/default.json`)
+
+Окно `main` получает:
+
+- `core:default`
+- `dialog:default`
+- `shell:default` (открытие внешних ссылок через `plugin-shell`)
+- `store:default`
+- `notification:default`
+- `global-shortcut:allow-register`, `allow-unregister`,
+  `allow-unregister-all`, `allow-is-registered`
+
+Кастомные команды Rust не требуют отдельных разрешений.
+
+## Тесты и проверка
+
+- `cargo test` — 10 unit-тестов: сборка аргументов, разбор флагов, перевод
+  NDJSON-событий (`text`, `tool`, unknown), `expand_tilde`, парсинг
+  `opencode debug config` (build-агент, fallback на top-level model) и
+  `opencode models`.
+- `cargo test real_opencode_smoke -- --ignored` — реальный `opencode run`
+  с запросом «Say OK and nothing else» и проверкой текста в событиях.
+- `cargo test real_models_smoke -- --ignored` — реальные `debug config` /
+  `models` через найденный бинарник.
+- `pnpm build` — `tsc` (strict, `noUnusedLocals`) + Vite production build.
+- UI-потоки (меню, настройки, вложения, стоп, скролл, копирование, темы,
+  выравнивание, направление меню) проверялись в Playwright с мок-реализацией
+  Tauri IPC, а критичные сценарии (реальный ответ `opencode`, остановка,
+  фоновая работа при скрытом окне, неизменность позиции окна при открытии
+  меню) — на реальном Tauri-приложении.
