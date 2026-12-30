@@ -1,6 +1,7 @@
 mod fonts;
 mod opencode;
 mod opencode_api;
+mod tasks;
 mod tray;
 mod updater;
 mod window;
@@ -103,7 +104,9 @@ pub fn run() {
                 app.set_menu(menu)?;
             }
 
-            app.manage(TaskState::new(path_env, data_dir));
+            app.manage(TaskState::new(path_env, data_dir.clone()));
+            let tasks = tasks::TaskManager::new(app.handle().clone(), data_dir);
+            app.manage(tasks);
             app.manage(updater::PendingUpdate::default());
             tray::setup_tray(app)?;
             window::configure_main_overlay(app.handle());
@@ -147,6 +150,10 @@ pub fn run() {
             opencode::read_image_data_url,
             opencode::capture_screenshot,
             opencode::cleanup_temp_screenshots,
+            tasks::create_task,
+            tasks::list_tasks,
+            tasks::claim_due_task,
+            tasks::complete_task_run,
             tray::update_tray_shortcuts,
             tray::set_app_language,
             window::open_settings_window,
@@ -173,6 +180,9 @@ pub fn run() {
         if let tauri::RunEvent::Exit = event {
             if let Some(state) = app_handle.try_state::<TaskState>() {
                 opencode::stop_task(&state);
+            }
+            if let Some(tasks) = app_handle.try_state::<tasks::TaskManager>() {
+                tasks.shutdown();
             }
             opencode::cleanup_all_temp_screenshots();
         }

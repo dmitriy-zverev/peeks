@@ -2,13 +2,20 @@ import * as React from "react";
 import {
   ArrowUp,
   Camera,
+  Clock,
   Loader2,
   Paperclip,
   Square,
   X,
 } from "lucide-react";
 
+import { SchedulePopoverContent } from "@/components/SchedulePopover";
 import { Button } from "@/components/ui/button";
+import {
+  Popover,
+  PopoverAnchor,
+  PopoverContent,
+} from "@/components/ui/popover";
 import {
   Tooltip,
   TooltipContent,
@@ -51,6 +58,12 @@ interface PromptInputProps {
   usage: UsageInfo | null;
   usageLoading?: boolean;
   modelProvider?: string;
+  taskMode: boolean;
+  scheduleOpen: boolean;
+  scheduleFlipUp?: boolean;
+  onScheduleOpenChange: (open: boolean) => void;
+  onCancelTaskMode: () => void;
+  onConfirmSchedule: (runAt: number) => Promise<string | null>;
 }
 
 export function PromptInput({
@@ -78,6 +91,12 @@ export function PromptInput({
   usage,
   usageLoading,
   modelProvider,
+  taskMode,
+  scheduleOpen,
+  scheduleFlipUp,
+  onScheduleOpenChange,
+  onCancelTaskMode,
+  onConfirmSchedule,
 }: PromptInputProps) {
   const t = useT();
   const resize = React.useCallback(() => {
@@ -146,7 +165,10 @@ export function PromptInput({
       !event.nativeEvent.isComposing
     ) {
       event.preventDefault();
-      if (!running) onSend();
+      if (!running) {
+        if (taskMode) onScheduleOpenChange(true);
+        else onSend();
+      }
     }
   };
 
@@ -167,6 +189,7 @@ export function PromptInput({
   };
 
   const canSend = !running && value.trim().length > 0 && !binaryMissing;
+  const canSchedule = value.trim().length > 0 && !binaryMissing;
 
   return (
     <div className="shrink-0">
@@ -253,7 +276,9 @@ export function PromptInput({
           placeholder={
             binaryMissing
               ? t("input.placeholderMissing")
-              : t("input.placeholder")
+              : taskMode
+                ? t("task.placeholder")
+                : t("input.placeholder")
           }
           aria-label={t("input.textareaAria")}
           spellCheck={false}
@@ -270,47 +295,103 @@ export function PromptInput({
           provider={modelProvider}
         />
 
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              type="button"
-              variant={running ? "outline" : canSend ? "default" : "ghost"}
-              size="icon-sm"
-              className={cn(
-                "icon-hit size-10 shrink-0 rounded-xl",
-                running &&
-                  "border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive",
-                !running && !canSend && "text-muted-foreground/50",
-              )}
-              disabled={running ? stopping : !canSend}
-              onClick={running ? onStop : onSend}
-              aria-label={
-                running
-                  ? stopping
-                    ? t("app.stopping")
-                    : t("app.stop")
-                  : t("input.sendAria")
-              }
+        {taskMode && !running && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                className="icon-hit size-8 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
+                onClick={onCancelTaskMode}
+                aria-label={t("task.cancelAria")}
+              >
+                <X className="size-4" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">
+              {t("task.cancelTooltip")}
+            </TooltipContent>
+          </Tooltip>
+        )}
+
+        {taskMode && !running ? (
+          <Popover open={scheduleOpen} onOpenChange={onScheduleOpenChange}>
+            <PopoverAnchor asChild>
+              <Button
+                type="button"
+                variant={canSchedule ? "default" : "ghost"}
+                size="icon-sm"
+                className={cn(
+                  "icon-hit size-10 shrink-0 rounded-xl",
+                  !canSchedule && "text-muted-foreground/50",
+                )}
+                onClick={() => onScheduleOpenChange(!scheduleOpen)}
+                aria-label={t("task.scheduleAria")}
+                title={t("task.scheduleTooltip")}
+                aria-haspopup="dialog"
+                aria-expanded={scheduleOpen}
+              >
+                <Clock className="size-5" />
+              </Button>
+            </PopoverAnchor>
+            <PopoverContent
+              align="end"
+              side={scheduleFlipUp ? "top" : "bottom"}
+              sideOffset={scheduleFlipUp ? 16 : 6}
+              onOpenAutoFocus={(event) => event.preventDefault()}
+              onCloseAutoFocus={(event) => event.preventDefault()}
+              className="w-[340px] max-w-[calc(100vw-32px)] gap-0 overflow-hidden p-0"
             >
-              {running ? (
-                stopping ? (
-                  <Loader2 className="size-5 animate-spin" />
+              <SchedulePopoverContent
+                prompt={value}
+                onConfirm={onConfirmSchedule}
+              />
+            </PopoverContent>
+          </Popover>
+        ) : (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                variant={running ? "outline" : canSend ? "default" : "ghost"}
+                size="icon-sm"
+                className={cn(
+                  "icon-hit size-10 shrink-0 rounded-xl",
+                  running &&
+                    "border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive",
+                  !running && !canSend && "text-muted-foreground/50",
+                )}
+                disabled={running ? stopping : !canSend}
+                onClick={running ? onStop : onSend}
+                aria-label={
+                  running
+                    ? stopping
+                      ? t("app.stopping")
+                      : t("app.stop")
+                    : t("input.sendAria")
+                }
+              >
+                {running ? (
+                  stopping ? (
+                    <Loader2 className="size-5 animate-spin" />
+                  ) : (
+                    <Square className="size-4 fill-current" />
+                  )
                 ) : (
-                  <Square className="size-4 fill-current" />
-                )
-              ) : (
-                <ArrowUp className="size-5" />
-              )}
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="bottom" className="whitespace-pre-line">
-            {running
-              ? stopping
-                ? t("app.stopping")
-                : t("app.stop")
-              : t("input.sendTooltip")}
-          </TooltipContent>
-        </Tooltip>
+                  <ArrowUp className="size-5" />
+                )}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" className="whitespace-pre-line">
+              {running
+                ? stopping
+                  ? t("app.stopping")
+                  : t("app.stop")
+                : t("input.sendTooltip")}
+            </TooltipContent>
+          </Tooltip>
+        )}
       </div>
       {stopping && (
         <p className="mt-1 px-1 fs-ui-sm text-muted-foreground">

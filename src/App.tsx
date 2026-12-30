@@ -74,6 +74,7 @@ import {
   type ChatStateView,
   type ChatSyncView,
   type CloseSessionTabView,
+  type CommandOption,
   type ModelOption,
   type OpenCodeEvent,
   type ChatCard,
@@ -103,6 +104,11 @@ import {
   type TranslationParams,
 } from "@/lib/i18n";
 import { useDelayedFlag } from "@/lib/useDelayedFlag";
+import {
+  formatLocalDateTime,
+  translateTaskError,
+  type ScheduledTask,
+} from "@/lib/tasks";
 import {
   cn,
   fileToDataUrl,
@@ -165,6 +171,8 @@ export default function App() {
   const [promptPalette, setPromptPalette] =
     React.useState<PaletteTrigger | null>(null);
   const [paletteIndex, setPaletteIndex] = React.useState(0);
+  const [taskMode, setTaskMode] = React.useState(false);
+  const [scheduleOpen, setScheduleOpen] = React.useState(false);
 
   const [input, setInput] = React.useState("");
   const [inputExtra, setInputExtra] = React.useState(0);
@@ -249,6 +257,21 @@ export default function App() {
 
   const runningRef = React.useRef(running);
   runningRef.current = running;
+  const hydratedRef = React.useRef(hydrated);
+  hydratedRef.current = hydrated;
+  const externalRunningRef = React.useRef(externalRunning);
+  externalRunningRef.current = externalRunning;
+  const scheduledActiveRef = React.useRef(false);
+  const scheduledTaskRef = React.useRef<ScheduledTask | null>(null);
+  const scheduledRunIdRef = React.useRef<number | null>(null);
+  const pendingScheduledRef = React.useRef<ScheduledTask | null>(null);
+  const claimingRef = React.useRef(false);
+  const processScheduledRef = React.useRef<() => void>(() => {});
+  const finishScheduledRef = React.useRef<
+    (success: boolean, error: string | null) => void
+  >(() => {});
+  const scheduleOpenRef = React.useRef(false);
+  const scheduleSeqRef = React.useRef(0);
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const attachmentsRef = React.useRef<Attachment[]>([]);
   const createdTempRef = React.useRef<Set<string>>(new Set());
@@ -628,7 +651,7 @@ export default function App() {
 
   const syncChatState = React.useCallback(
     async (ws: string) => {
-      if (!ws || runningRef.current) return;
+      if (!ws || runningRef.current || scheduledActiveRef.current) return;
       const seq = ++syncSeqRef.current;
       try {
         const result = await invoke<ChatSyncView>("sync_chat_state", {
@@ -637,7 +660,8 @@ export default function App() {
         if (
           seq !== syncSeqRef.current ||
           workspaceRef.current !== ws ||
-          runningRef.current
+          runningRef.current ||
+          scheduledActiveRef.current
         ) {
           return;
         }
@@ -868,6 +892,57 @@ export default function App() {
   }, []);
   closePaletteRef.current = closePromptPalette;
 
+  const closeSchedule = React.useCallback(() => {
+    if (!scheduleOpenRef.current) return;
+    scheduleOpenRef.current = false;
+    scheduleSeqRef.current += 1;
+    setScheduleOpen(false);
+    if (
+      menuLayoutRef.current.active &&
+      openMenuRef.current === null &&
+      !paletteOpeningRef.current &&
+      !promptPaletteRef.current
+    ) {
+      const { lift } = menuLayoutRef.current;
+      menuLayoutRef.current = { active: false, lift: 0 };
+      setMenuFlipUp(false);
+      setMenuLift(0);
+      void invoke("close_menu_space", {
+        compactHeight: compactHeightRef.current,
+        lift,
+      }).catch(() => {});
+    }
+  }, []);
+
+  const openSchedule = React.useCallback(async () => {
+    if (scheduleOpenRef.current) return;
+    scheduleOpenRef.current = true;
+    const seq = ++scheduleSeqRef.current;
+    closePromptPalette();
+    if (!menuLayoutRef.current.active && !chatExpandedRef.current) {
+      try {
+        const placement = await invoke<{ flip_up: boolean; lift: number }>(
+          "open_menu_space",
+          { compactHeight: compactHeightRef.current, menuHeight: 420 },
+        );
+        if (seq !== scheduleSeqRef.current) {
+          void invoke("close_menu_space", {
+            compactHeight: compactHeightRef.current,
+            lift: placement.lift,
+          }).catch(() => {});
+          return;
+        }
+        menuLayoutRef.current = { active: true, lift: placement.lift };
+        setMenuFlipUp(placement.flip_up);
+        setMenuLift(placement.lift);
+      } catch {
+        // The popover still opens within the current window bounds.
+      }
+    }
+    if (seq !== scheduleSeqRef.current) return;
+    setScheduleOpen(true);
+  }, [closePromptPalette]);
+
   const ensurePaletteLayout = React.useCallback(() => {
     if (menuLayoutRef.current.active || chatExpandedRef.current) {
       return Promise.resolve();
@@ -929,6 +1004,7 @@ export default function App() {
     const kind = openMenuRef.current;
     if (kind) void handleMenuOpenChange(kind, false);
     closePaletteRef.current();
+    closeSchedule();
   };
 
   const openSettings = React.useCallback(() => {
@@ -1520,10 +1596,26 @@ export default function App() {
       return;
     }
     lastRunIdRef.current = ev.run_id;
+    if (ev.kind === "started") {
+      activeRunIdRef.current = ev.run_id;
+    }
+
+    const backgroundScheduled =
+      scheduledActiveRef.current &&
+      scheduledTaskRef.current !== null &&
+      scheduledTaskRef.current.workspace !== workspaceRef.current;
+    if (backgroundScheduled) {
+      if (ev.kind === "done") {
+        finishScheduledRef.current(
+          Boolean(ev.success && !ev.cancelled && !ev.error),
+          ev.error,
+        );
+      }
+      return;
+    }
 
     switch (ev.kind) {
       case "started":
-        activeRunIdRef.current = ev.run_id;
         break;
       case "step_start":
         setPhase("thinking");
@@ -1562,6 +1654,12 @@ export default function App() {
         setPhase("idle");
         if (ev.cancelled) setCancelled(true);
         if (ev.error) setError((prev) => prev ?? ev.error);
+        if (scheduledActiveRef.current) {
+          finishScheduledRef.current(
+            Boolean(ev.success && !ev.cancelled && !ev.error),
+            ev.error,
+          );
+        }
         if (workspaceRef.current) {
           const ws = workspaceRef.current;
           void (async () => {
@@ -1612,6 +1710,12 @@ export default function App() {
     add(
       listen<OpenCodeEvent>("opencode-event", (event) => {
         handleOpencodeEvent(event.payload);
+      }),
+    );
+
+    add(
+      listen("task-due", () => {
+        processScheduledRef.current();
       }),
     );
 
@@ -1829,17 +1933,25 @@ export default function App() {
   // Slash-command and @skill palette
   // ---------------------------------------------------------------------------
 
+  const paletteCommands = React.useMemo<CommandOption[]>(
+    () => [
+      { name: "task", description: t("task.commandDescription") },
+      ...paletteData.commands.filter((command) => command.name !== "task"),
+    ],
+    [paletteData.commands, t],
+  );
+
   const paletteResult = React.useMemo(
     () =>
       promptPalette
         ? filterPaletteItems(
             promptPalette.kind,
             promptPalette.query,
-            paletteData.commands,
+            paletteCommands,
             paletteData.skills,
           )
         : { items: [], total: 0 },
-    [promptPalette, paletteData],
+    [promptPalette, paletteCommands, paletteData.skills],
   );
   const paletteItems = paletteResult.items;
   const paletteTotal = paletteResult.total;
@@ -1855,6 +1967,24 @@ export default function App() {
   const insertPaletteItem = (item: PaletteItem) => {
     const trigger = promptPaletteRef.current;
     if (!trigger) return;
+    if (item.kind === "command" && item.id === "task") {
+      const next = (
+        input.slice(0, trigger.start) + input.slice(trigger.end)
+      ).trimStart();
+      closePromptPalette();
+      setInput(next);
+      historyIndexRef.current = null;
+      historyDraftRef.current = next;
+      setTaskMode(true);
+      window.requestAnimationFrame(() => {
+        const textarea = textareaRef.current;
+        if (!textarea) return;
+        textarea.focus();
+        const end = textarea.value.length;
+        textarea.setSelectionRange(end, end);
+      });
+      return;
+    }
     const insert =
       item.kind === "command" ? `/${item.id} ` : `@${item.id} `;
     const next =
@@ -2100,6 +2230,22 @@ export default function App() {
     const prompt = input.trim();
     if (!prompt || running || !workspace) return;
     if (submittingRef.current) return;
+    if (scheduledActiveRef.current) {
+      showToast(tr("task.busy"));
+      return;
+    }
+    // `/task` is a Snapcode-local command: never forwarded to OpenCode.
+    const taskMatch = /^\/task(?:\s+([\s\S]*))?$/.exec(prompt);
+    if (taskMatch) {
+      closePromptPalette();
+      const rest = taskMatch[1] ?? "";
+      setInput(rest);
+      historyIndexRef.current = null;
+      historyDraftRef.current = rest;
+      setTaskMode(true);
+      placeCaretAtEnd();
+      return;
+    }
     if (binaryStatus && !binaryStatus.ok) {
       openSettings();
       return;
@@ -2226,6 +2372,9 @@ export default function App() {
     loadPaletteData,
     replaceParts,
     resetCardNavigation,
+    placeCaretAtEnd,
+    showToast,
+    tr,
   ]);
 
   const stopTask = React.useCallback(async () => {
@@ -2239,8 +2388,198 @@ export default function App() {
     }
   }, [running, stopping, showToast]);
 
+  const handleScheduleOpenChange = React.useCallback(
+    (open: boolean) => {
+      if (open) void openSchedule();
+      else closeSchedule();
+    },
+    [closeSchedule, openSchedule],
+  );
+
+  const cancelTaskMode = React.useCallback(() => {
+    closeSchedule();
+    setTaskMode(false);
+    window.requestAnimationFrame(() => textareaRef.current?.focus());
+  }, [closeSchedule]);
+
+  const confirmSchedule = React.useCallback(
+    async (runAt: number): Promise<string | null> => {
+      const prompt = inputRef.current.trim();
+      if (!prompt) return tr("task.errorPrompt");
+      const ws = workspaceRef.current;
+      if (!ws) return tr("task.errorWorkspace");
+      try {
+        await invoke<ScheduledTask>("create_task", {
+          prompt,
+          workspace: ws,
+          schedule: { kind: "once", run_at: runAt },
+        });
+      } catch (err) {
+        return translateTaskError(describeError(err), tr);
+      }
+      closeSchedule();
+      setTaskMode(false);
+      setInput("");
+      setInputExtra(0);
+      historyIndexRef.current = null;
+      historyDraftRef.current = "";
+      const tempPaths = new Set(createdTempRef.current);
+      for (const attachment of attachmentsRef.current) {
+        if (attachment.temp) tempPaths.add(attachment.path);
+      }
+      createdTempRef.current.clear();
+      attachmentsRef.current = [];
+      setAttachments([]);
+      if (tempPaths.size > 0) {
+        void invoke("cleanup_temp_screenshots", {
+          paths: Array.from(tempPaths),
+        }).catch(() => {});
+      }
+      showToast(
+        tr("task.scheduledToast", {
+          time: formatLocalDateTime(runAt, languageRef.current),
+        }),
+      );
+      window.requestAnimationFrame(() => textareaRef.current?.focus());
+      return null;
+    },
+    [closeSchedule, showToast, tr],
+  );
+
+  const finishScheduledRun = React.useCallback(
+    async (success: boolean, error: string | null) => {
+      const task = scheduledTaskRef.current;
+      scheduledActiveRef.current = false;
+      scheduledTaskRef.current = null;
+      scheduledRunIdRef.current = null;
+      activeRunIdRef.current = null;
+      if (task) {
+        try {
+          await invoke("complete_task_run", {
+            taskId: task.id,
+            success,
+            error,
+          });
+        } catch {
+          // Best-effort result recording.
+        }
+      }
+      processScheduledRef.current();
+    },
+    [],
+  );
+
+  finishScheduledRef.current = (success, error) => {
+    void finishScheduledRun(success, error);
+  };
+
+  const startScheduledRun = React.useCallback(async (task: ScheduledTask) => {
+    scheduledActiveRef.current = true;
+    scheduledTaskRef.current = task;
+    scheduledRunIdRef.current = null;
+    pendingScheduledRef.current = null;
+    activeRunIdRef.current = null;
+    const visible = workspaceRef.current === task.workspace;
+    if (visible) {
+      setUserPrompt(task.prompt);
+      replaceParts([]);
+      setSentAttachmentCount(0);
+      setError(null);
+      setCancelled(false);
+      setRunning(true);
+      setStopping(false);
+      setPhase("thinking");
+      scrollResponseToTop();
+    }
+    let runId: number;
+    try {
+      runId = await invoke<number>("run_opencode", {
+        prompt: task.prompt,
+        displayPrompt: task.prompt,
+        cwd: task.workspace,
+        files: [],
+        model: settingsRef.current.model.trim() || null,
+        extraArgs: settingsRef.current.extraArgs.trim() || null,
+        binary: settingsRef.current.opencodePath.trim() || null,
+        command: null,
+        skills: null,
+      });
+    } catch (err) {
+      const message = describeError(err);
+      if (visible) {
+        setRunning(false);
+        setPhase("idle");
+      }
+      if (message.includes("уже выполняется")) {
+        // Another run owns the single OpenCode slot; retry once it finishes.
+        scheduledActiveRef.current = false;
+        scheduledTaskRef.current = null;
+        pendingScheduledRef.current = task;
+        return;
+      }
+      scheduledActiveRef.current = false;
+      scheduledTaskRef.current = null;
+      scheduledRunIdRef.current = null;
+      try {
+        await invoke("complete_task_run", {
+          taskId: task.id,
+          success: false,
+          error: message,
+        });
+      } catch {
+        // Best-effort result recording.
+      }
+      processScheduledRef.current();
+      return;
+    }
+    scheduledRunIdRef.current = runId;
+  }, [replaceParts, scrollResponseToTop]);
+
+  const processScheduled = React.useCallback(async () => {
+    if (!hydratedRef.current) return;
+    if (scheduledActiveRef.current || claimingRef.current) return;
+    if (runningRef.current || externalRunningRef.current) return;
+    if (pendingScheduledRef.current) {
+      const pending = pendingScheduledRef.current;
+      pendingScheduledRef.current = null;
+      await startScheduledRun(pending);
+      return;
+    }
+    claimingRef.current = true;
+    let task: ScheduledTask | null = null;
+    try {
+      task = await invoke<ScheduledTask | null>("claim_due_task");
+    } catch {
+      task = null;
+    } finally {
+      claimingRef.current = false;
+    }
+    if (!task) return;
+    if (
+      runningRef.current ||
+      externalRunningRef.current ||
+      scheduledActiveRef.current
+    ) {
+      // At most one pending scheduled run is held in memory.
+      pendingScheduledRef.current = task;
+      return;
+    }
+    await startScheduledRun(task);
+  }, [startScheduledRun]);
+
+  processScheduledRef.current = () => {
+    void processScheduled();
+  };
+
+  React.useEffect(() => {
+    if (!hydrated || running || externalRunning) return;
+    processScheduledRef.current();
+  }, [hydrated, running, externalRunning]);
+
   const newChat = React.useCallback(async () => {
     closePromptPalette();
+    closeSchedule();
+    setTaskMode(false);
     if (switchingSessionRef.current) return;
     const ws = workspaceRef.current;
     if (!ws) return;
@@ -2296,6 +2635,7 @@ export default function App() {
   }, [
     applyTabsView,
     closePromptPalette,
+    closeSchedule,
     refreshTabs,
     showToast,
     stopLocalRunForSwitch,
@@ -3048,6 +3388,12 @@ export default function App() {
                 usage={usage}
                 usageLoading={usageLoading}
                 modelProvider={modelProvider}
+                taskMode={taskMode}
+                scheduleOpen={scheduleOpen}
+                scheduleFlipUp={menuFlipUp}
+                onScheduleOpenChange={handleScheduleOpenChange}
+                onCancelTaskMode={cancelTaskMode}
+                onConfirmSchedule={confirmSchedule}
               />
             </div>
           </PopoverAnchor>
