@@ -7,18 +7,19 @@
   </picture>
 </p>
 
-**Snapcode** is a lightweight native macOS client for the local
-[OpenCode](https://opencode.ai) CLI agent, in the spirit of Spotlight / Raycast.
+**Snapcode** is a lightweight native macOS client for the [OpenCode](https://opencode.ai)
+agent, in the spirit of Spotlight / Raycast.
 
 Press `⌘⇧Space` at any time and a compact window appears above all windows,
 including full-screen apps. Type a prompt, attach a screenshot or image, and
-send — Snapcode launches `opencode` in the selected folder, streams the response
-and continues **the same session** after the app is closed and reopened. The app
-lives in the Menu Bar, takes no Dock space, and keeps running in the background
-while the agent works.
+send — Snapcode runs its **bundled, pinned OpenCode engine** in the selected
+folder, streams the response and continues **the same session** after the app is
+closed and reopened. The app lives in the Menu Bar, takes no Dock space, and
+keeps running in the background while the agent works.
 
-All model, file and command work goes through your installed `opencode` —
-Snapcode is just a fast, convenient, minimalist interface on top of it.
+No separate OpenCode CLI install is needed: Snapcode ships a checksum-verified
+sidecar (`v2.7.0`), starts an app-private local server in the background, and
+keeps its configuration isolated from global and project OpenCode configs.
 
 - Version: `0.4.1`
 - Platform: macOS 10.15+ (Apple Silicon and Intel)
@@ -35,7 +36,7 @@ Snapcode is just a fast, convenient, minimalist interface on top of it.
 - [Quick start](#quick-start)
 - [Features](#features)
 - [Use cases](#use-cases)
-- [Configuring OpenCode](#configuring-opencode)
+- [Configuring a model provider](#configuring-a-model-provider)
 - [Feature guide](#feature-guide)
   - [Window and invocation](#window-and-invocation)
   - [Prompt and response](#prompt-and-response)
@@ -119,11 +120,16 @@ hold/rollback behavior.
 ## Features
 
 - **Bundled OpenCode engine**: pinned v2.7.0 sidecar, checksum-verified at
-  build time, zero terminal setup, with automatic engine update PRs and smoke
-  tests; a managed profile and in-app permission confirmations for risky
-  actions.
-- **Stable and beta update channels**: beta builds ship first, stable remains on
-  the previous known-good release until promotion.
+  build time (arm64 + x86_64 universal), zero terminal setup, with automatic
+  engine update PRs and offline smoke tests. A managed profile isolates the
+  assistant prompt and permissions from `~/.config/opencode`.
+- **In-app permission confirmations**: consequential actions (shell commands,
+  file edits, external directories, subagents, external/MCP tools) pause and ask
+  **Allow once / Allow for session / Deny** right in the window; unanswered
+  prompts auto-deny after 2 minutes and cancel/quit denies them immediately.
+- **Stable and beta update channels**: beta builds ship first for a 24-hour
+  soak; stable remains on the previous known-good release until promotion.
+  Settings shows the app version and the engine version in an icon tooltip.
 - **Borderless floating window** with adaptive height: the compact input row
   (158 px) expands to 600 px while generating or when a response is shown. Menus
   open without shifting the card.
@@ -135,8 +141,8 @@ hold/rollback behavior.
   interactive screenshot into the chat. Both are configurable.
 - **Background work**: hide the window, `opencode` keeps running, the result
   waits in the window and a notification arrives.
-- **Response streaming** from `opencode run --format json`: text, "Thinking…" /
-  "Running commands…" statuses, and the active tool name.
+- **Response streaming** over the app-private OpenCode HTTP API + SSE: text,
+  "Thinking…" / "Running commands…" statuses, and the active tool name.
 - **Current OpenCode session by default**: the same chat continues across
   prompts, commands and app restarts. Snapcode remembers the last working folder,
   the last prompt, response and session id. A new chat starts only via the
@@ -146,6 +152,8 @@ hold/rollback behavior.
   from OpenCode storage — even runs started elsewhere show their result here.
 - **Session tabs**: a horizontal strip under the header keeps open sessions one
   click away; `Shift+←/→` switch to the previous/next tab without wrapping.
+- **Permission dialog**: risky actions open an accessible confirmation dialog;
+  multiple pending prompts are queued and stale requests are rejected.
 - **Session cards and history**: `Shift+↑/↓` flip through the session cards
   (previous prompt and its answer) like a feed; `↑/↓` in an empty input cycles
   through sent prompts for the folder, the history icon opens past OpenCode
@@ -161,14 +169,20 @@ hold/rollback behavior.
   (`⌘V`), drag-and-drop.
 - **OpenCode commands and skills like in CLI/TUI**: `/` searches commands, `@`
   searches skills; executed through the OpenCode API with arguments,
-  attachments and `@skill` mentions.
+  attachments and `@skill` mentions. Keyboard navigation auto-scrolls the active
+  row into view, and palette icons are vertically centered with their text.
 - **Model selection in the header**: search across `opencode models`, grouped by
-  provider, with "Same as OpenCode" as the default mode.
+  provider, with "Same as OpenCode" as the default mode. Provider groups with a
+  saved connection show a **Connected** badge, and free models (`-free` / `:free`)
+  show a **Free** badge.
 - **Working directories**: folder picker, history of the last 5 directories,
-  default directory, last folder remembered.
-- **Separate settings window**: directory, model, CLI flags, binary path,
-  hotkeys, theme (system / dark / light), font size and a searchable dropdown of
-  installed system font families. The app version is shown at the bottom.
+  default directory (the Snapcode project folder when available, otherwise
+  home), last folder remembered.
+- **Separate settings window**: default directory, model, CLI flags, engine
+  status/override, hotkeys, theme (system / dark / light), update channel
+  (stable / beta), inline font row (click the size number to type or pick from
+  the list, plus a searchable font-family dropdown), engine and app versions in
+  the footer. Opening settings gently dims/blurs the chat (20% effect).
 - **Stop a task** with the "Stop" button or from the tray menu (`SIGTERM`, then
   `SIGKILL`).
 - **Auto-cleanup** of temporary screenshots on attachment removal, chat clear
@@ -223,6 +237,8 @@ model status, with a "Check again" button (it can be closed and reopened later:
 folder menu in the header → "How to set up Snapcode", or Settings → "How to set
 up OpenCode").
 
+![Snapcode setup guide](docs/screenshots/07-setup-guide.png)
+
 ### 1. Connect a provider and model
 
 The setup guide shows the exact command using the bundled engine (also
@@ -261,7 +277,10 @@ asks before consequential actions: running shell commands, editing files,
 accessing other directories, subagents and external/MCP tools. A confirmation
 dialog appears in the app with **Allow once / Allow for session / Deny**
 (unanswered prompts are denied automatically after 2 minutes; cancelling the
-task or quitting also denies them).
+task or quitting also denies them). Pending requests are bound to their run and
+request id, queued when several arrive, and stale ids are rejected.
+
+![Permission confirmation dialog](docs/screenshots/08-permissions.png)
 
 ### 4. Optional: AGENTS.md, commands and skills
 
@@ -345,16 +364,17 @@ task or quitting also denies them).
 This is Snapcode's key feature: by default the app **continues the same
 conversation** instead of starting a new one on every prompt.
 
-- Each working directory has its own OpenCode `session_id`. Regular prompts run
-  as `opencode run --format json --session <id> …`, and `/…` commands go through
-  the API into the same session id.
+- Each working directory has its own OpenCode `session_id`. Regular prompts and
+  `/…` commands go through the app-private OpenCode HTTP API + SSE into the same
+  session id (the CLI `run --format json` path is kept only as an advanced
+  fallback when extra CLI flags are configured).
 - After closing the window, restarting the app, or switching folders and coming
   back, Snapcode restores:
   - the last working folder (`lastWorkspace` in `settings.json`);
   - the last prompt and last response;
   - the same `session_id`, so OpenCode remembers the conversation context.
 - If the last folder is no longer available, the default directory from settings
-  is used, then the home directory.
+  is used, then the managed Snapcode workspace, then the home directory.
 - **Past chats**: the history icon next to `+` queries OpenCode sessions through
   the API (`/api/session`) and shows them. Picking a chat loads its last
   prompt/response via `/api/session/{id}/message` and makes that session
@@ -385,21 +405,23 @@ continues the same OpenCode session with full context.
 
 ### `/` commands and `@` skills
 
-- Type **`/`** at the start of an empty input to open a search across all
-  OpenCode commands: built-in, plugin, global and project ones from
-  `.opencode/commands`. Pick a command (`↑/↓`, `Enter`/`Tab`), add arguments and
-  send. The command runs through the OpenCode API with arguments, attachments
-  and `@skill` mentions; agent, model, shell blocks and subagent from frontmatter
-  apply just like in the TUI.
-- Type **`@`** anywhere in a prompt to search available skills
-  (`~/.config/opencode/skills`, `.opencode/skills`, compatible directories and
-  MCP). Selecting inserts `@id`, which OpenCode loads as an explicit skill
-  mention.
+- Type **`/`** at the start of an empty input to open a search across the
+  commands available to the managed OpenCode profile. Pick a command (`↑/↓`,
+  `Enter`/`Tab`), add arguments and send. The command runs through the OpenCode
+  API with arguments, attachments and `@skill` mentions; agent, model, shell
+  blocks and subagent from frontmatter apply just like in the TUI.
+- Type **`@`** anywhere in a prompt to search available skills. Selecting inserts
+  `@id`, which OpenCode loads as an explicit skill mention. Global and project
+  OpenCode configs are intentionally not loaded into Snapcode's managed profile.
 - `Esc` closes the palette without hiding the window.
+- Keyboard navigation (`↑/↓`) scrolls the active row into view, so focus never
+  disappears past the visible list.
 - The command and skill list is fetched lazily — when the palette opens or a
   `/`-prefixed prompt is sent — and cached for the current folder.
 
 ![OpenCode command palette](docs/screenshots/03-commands.png)
+
+![OpenCode skills palette](docs/screenshots/10-skills.png)
 
 ### Attachments and screenshots
 
@@ -417,11 +439,14 @@ continues the same OpenCode session with full context.
 
 - Clicking the model name in the header opens a search across `opencode models`
   (hundreds of models, grouped by provider).
-- **"Same as OpenCode"** — no model is passed, the current OpenCode
+- **"Same as OpenCode"** — no model is pinned; the current OpenCode
   configuration is used (the list shows which one). This is the default mode.
-- A specific model is saved in settings and passed as
-  `--model provider/model`.
-- The default model can also be typed manually in settings.
+- Providers with a saved connection in `opencode auth list --format json` get a
+  **Connected** badge next to the provider heading.
+- Free models (`-free` in the OpenCode catalog, `:free` for OpenRouter) get a
+  **Free** badge next to the model name.
+- A specific model is saved in settings and switched on the session through the
+  API; the default model can also be typed manually in settings.
 
 ![Model picker in the header](docs/screenshots/04-models.png)
 
@@ -430,6 +455,9 @@ continues the same OpenCode session with full context.
 - Clicking the folder name in the header opens a list of recent directories (up
   to 5), plus "Choose folder…" and "Default directory".
 - Each folder has its own current session and last exchange.
+- The default directory is the Snapcode project folder when it is available on
+  this Mac (otherwise the home directory); it can be changed in settings or via
+  "Choose folder…".
 - The selected folder is remembered and restored on next launch.
 - The **`+`** button resets the folder to the default directory and starts a new
   chat.
@@ -453,25 +481,32 @@ field.
 
 | Section | What it configures |
 | --- | --- |
-| Default working directory | Folder to start in when there is no saved last folder. Empty — home directory. |
-| Default model | Value for `--model`; empty — OpenCode's model. |
-| Extra CLI flags | For example, `--auto --agent build`. |
-| opencode binary path | Explicit path when `opencode` isn't found in PATH. "Check" button. |
+| Default working directory | Folder to start in when there is no saved last folder. Empty — Snapcode project folder on this Mac (fallback: home directory). |
+| Default model | Value for the session model; empty — OpenCode's model. |
+| Extra CLI flags | Advanced/legacy fallback: flags like `--auto --agent build` route the run through the CLI instead of the interactive API path. |
+| OpenCode engine | Shows the resolved engine source (`bundled` / custom override / `PATH`) and version, with "Check" and "Reset to bundled". |
 | Hotkeys | Window invocation and screenshot: click the shortcut block and press a key combo (`Esc` or another click cancels). |
 | Theme | System / dark / light. All themes are monochrome: white, black and shades of gray. |
-| Font | Size 11–20 px (default 14) and font family (default `JetBrainsMono Nerd Font`; falls back to the system monospace font if missing). |
+| Update channel | Stable (default) or Beta (24-hour soak before promotion; see [docs/releases.md](docs/releases.md)). |
+| Font | One inline row: click the size number to type it or choose 11–20 px from the list (default 14), next to a searchable font-family selector (default `JetBrainsMono Nerd Font`). |
 | Language | Russian or English. Changes the interface, tray menu, notifications and the settings window title. |
 | Launch at login | Auto-start Snapcode on macOS login (Login Item / LaunchAgent). |
 
 The settings window uses the same rounded glass card and subtle shadow as the
-chat; opening it blurs the chat behind and fades in through a skeleton
-placeholder. It is maximally minimalist: every option has a **?** icon with a
-detailed tooltip, and long descriptions are removed from the fields.
+chat; opening it gently dims and blurs the chat behind (20% effect) and fades in
+through a skeleton placeholder. It is maximally minimalist: every option has a
+**?** icon with a detailed tooltip, and long descriptions are removed from the
+fields.
 
-At the very bottom of the settings window the app version is shown (e.g.,
-`Version 0.4.1`).
+At the very bottom of the settings window the app version is shown (`Version
+0.4.1`); hover the CPU icon next to it to see the bundled engine version
+(`Engine 2.7.0`).
 
 ![Settings window](docs/screenshots/05-settings.png)
+
+*Settings — appearance, update channel and font row:*
+
+![Settings window lower section](docs/screenshots/09-settings-lower.png)
 
 *Dark theme:*
 
@@ -547,8 +582,10 @@ bash scripts/sign-local.sh src-tauri/target/universal-apple-darwin/release/bundl
 Checks before committing:
 
 ```bash
+pnpm test                        # frontend unit tests (45)
 pnpm build                       # tsc + vite build
-cd src-tauri && cargo test       # Rust unit tests (18 passed, 2 ignored)
+pnpm smoke:engine                # offline smoke test of the staged sidecar
+cd src-tauri && cargo test       # Rust unit tests (107 passed, 2 ignored)
 ```
 
 ---
@@ -560,8 +597,9 @@ All data lives in
 
 | File | What it stores |
 | --- | --- |
-| `settings.json` | Settings (key `settings`): default directory, last working folder (`lastWorkspace`), model, flags, `opencode` path, hotkeys, theme, font, recent directories. |
+| `settings.json` | Settings (key `settings`): default directory, last working folder (`lastWorkspace`), model, flags, engine override, hotkeys, theme, font, language, launch at login, update channel, recent directories. |
 | `chat-state.json` | Per working folder: OpenCode `session_id`, last prompt, response, attachment count, cancel/error flags. |
+| `engine-config/opencode.json` | Managed OpenCode profile regenerated on launch: friendly assistant prompt, V2 permission rules, isolated config directory; `OPENCODE_CONFIG_PROJECT_DISABLE=1` keeps project/global config out of Snapcode. |
 
 - `chat-state.json` can be deleted — equivalent to clearing history for all
   directories; settings are preserved.
@@ -609,9 +647,11 @@ Stack: Tauri v2 (Rust), React 19, TypeScript, Vite, Tailwind CSS v4, shadcn/ui
 (Radix), lucide-react, react-markdown + remark-gfm + rehype-highlight. Tauri
 plugins: `global-shortcut`, `shell`, `dialog`, `store`, `notification`.
 
-- **Rust backend** (`src-tauri/src/`): launching and streaming `opencode`,
-  process management, HTTP/SSE to the OpenCode background service, session and
-  chat history storage, window and overlay behavior, tray, global hotkeys.
+- **Rust backend** (`src-tauri/src/`): `AgentEngine` / `OpenCodeEngine` boundary,
+  bundled sidecar resolution, managed profile, app-private `opencode serve`
+  process, launching and streaming runs, permission lifecycle, session and chat
+  history storage, updater channels, window and overlay behavior, tray, global
+  hotkeys.
 - **Frontend** (`src/`): window and chat state, buffered streaming, command/skill
   palette, model picker, Markdown, settings.
 - **Performance**: lazy chunks for markdown and the settings window, lazy loading
@@ -627,27 +667,42 @@ src/
   App.tsx                    # window/chat state, hotkeys, events
   components/
     CopyButton.tsx           # copy button
+    FontSizeSelect.tsx        # font-size combobox (type or pick from list)
     Markdown.tsx             # markdown, code blocks (lazy chunk)
-    ModelPicker.tsx          # model picker (search, providers)
+    ModelPicker.tsx          # model picker (providers, Free/Connected badges)
+    PermissionDialog.tsx     # allow once / allow for session / deny dialog
     PromptInput.tsx          # textarea, attachments, drag-and-drop
-    PromptPalette.tsx        # command and skill palette
-    SettingsDialog.tsx       # settings dialog (version at the bottom)
+    PromptPalette.tsx        # command and skill palette (auto-scroll, centered icons)
+    SettingsDialog.tsx       # settings dialog (version + engine tooltip at bottom)
     SettingsWindow.tsx       # separate settings window
     ui/                      # shadcn/ui components
   lib/
+    models.ts                # free-model detection helper
     opencode.ts              # event types, utilities
+    permissionQueue.ts       # pending permission queue helpers
     settings.ts              # settings + tauri-plugin-store
   index.css                  # monochrome themes, typography, markdown
 src-tauri/
   src/lib.rs                 # Tauri setup, plugins, cleanup on exit
-  src/opencode.rs            # opencode: launch, streaming, sessions, screenshots
-  src/opencode_api.rs        # commands/skills and background service API
+  src/engine.rs              # AgentEngine, sidecar/profile/server/version helpers
+  src/opencode.rs            # runs, SSE events, permissions, sessions, screenshots
+  src/opencode_api.rs        # commands/skills and HTTP helpers
+  src/updater.rs             # stable/beta update channels and gating
   src/tray.rs                # Menu Bar icon and menu
   src/window.rs              # positioning, sizes, overlay
   capabilities/default.json  # plugin permissions
+engine-version.json          # pinned OpenCode release + per-target SHA-256
+scripts/
+  fetch-opencode.mjs         # verified sidecar staging (host/universal)
+  smoke-opencode.mjs         # offline 5-check engine contract smoke test
+  update-engine-pin.mjs      # scheduled pin updater helpers
 docs/
   ARCHITECTURE.md            # architecture, IPC, events, data format
-.github/workflows/build.yml  # CI: production build .app/.dmg and releases
+  releases.md                # beta soak / stable promotion / rollback
+  engine-updates.md          # automated engine pin PR flow
+.github/workflows/
+  build.yml                  # CI: engine staging, smoke, signed .app/.dmg, release
+  engine-update.yml          # daily upstream check -> draft PR with diagnostics
 ```
 
 Optional smoke tests against a real `opencode` (they call the model and are
