@@ -531,7 +531,7 @@ type OpenCodeEvent =
   кнопку «Проверить обновления»: она превращается в прогресс-бар
   (`download_update`, прогресс через `update-progress`), затем в кнопку
   «Установить X.Y.Z» (`install_update`, затем `app.restart()`). Пункт трея «Проверить
-  обновления…» открывает настройки. CI собирает universal-сборку, подписывает
+  обновления…» открывает настройки. Локальный `pnpm release` собирает universal-сборку, подписывает
   её (`TAURI_SIGNING_PRIVATE_KEY`) и генерирует `latest.json`.
 - **Окно настроек**: `openSettings` закрывает меню/палитру, подавляет
   blur-hide на время открытия и вызывает `open_settings_window`. Пункт трея
@@ -759,7 +759,7 @@ interface Settings {
 - `pnpm build` — `tsc` (strict, `noUnusedLocals`) + Vite production build.
 - `pnpm smoke:engine` — офлайн smoke-тест staged/bundled бинарника движка
   (версия, managed-профиль, auth list, models, NDJSON-стриминг через локальный
-  stub-провайдер). Процесс обновления пина и workflow — см.
+  stub-провайдер). Процесс обновления пина и локальный релиз — см.
   [`docs/engine-updates.md`](engine-updates.md).
 - UI-потоки (меню, настройки, вложения, стоп, скролл, копирование, темы,
   выравнивание, направление меню) проверялись в Playwright с мок-реализацией

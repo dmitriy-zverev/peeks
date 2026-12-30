@@ -41,11 +41,17 @@ if [ ! -f "$KEYCHAIN" ]; then
   security create-keychain -p "$PASS" "$KEYCHAIN"
 fi
 security unlock-keychain -p "$PASS" "$KEYCHAIN"
+security set-keychain-settings -t 3600 -u "$KEYCHAIN"
 if ! security find-certificate -c "$IDENTITY" "$KEYCHAIN" >/dev/null 2>&1; then
   security import "$DIR/cert.p12" -k "$KEYCHAIN" -P "$PASS" \
     -T /usr/bin/codesign -T /usr/bin/security -A >/dev/null
   security set-key-partition-list -S apple-tool:,apple:,codesign: \
     -s -k "$PASS" "$KEYCHAIN" >/dev/null
+fi
+
+if [ "${1:-}" = "--setup" ]; then
+  echo "$KEYCHAIN"
+  exit 0
 fi
 
 codesign --force --deep --sign "$IDENTITY" --keychain "$KEYCHAIN" \

@@ -1,9 +1,12 @@
 # Release channels and staged rollout
 
 Snapcode ships app + bundled OpenCode engine builds through two update channels.
-Stable is the default; beta is an explicit opt-in in Settings. Updates are still
-checked only once per launch and on manual "Check for updates", with no new
+Stable is the default; beta is an explicit opt-in in Settings. Updates are
+checked only once per launch and on manual "Check for updates", with no
 background polling.
+
+Releases are built and published **locally** with `pnpm release` — there is no
+CI pipeline.
 
 ## Channel endpoints
 
@@ -24,6 +27,30 @@ Channel gating in the app:
   the stable build once it is promoted.
 - An unknown or missing channel value falls back to stable.
 
+## Local release script
+
+`pnpm release` (`scripts/release.mjs`) runs the complete local flow:
+
+1. Checks that the working tree is clean, the current branch is `main`, and
+   `package.json`, `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` all
+   carry the same version.
+2. Stages the universal OpenCode sidecar with checksum verification and runs
+   the offline engine smoke test (`pnpm smoke:engine`).
+3. Builds the signed universal macOS app with the local code-signing identity
+   (`Snapcode Local Signing`) and updater key (`~/.tauri/snapcode.key`), then
+   verifies app version, bundled engine version/architectures and codesign.
+4. Pushes `main` / the `vX.Y.Z` tag if needed (unless `--no-push`), creates or
+   updates the GitHub release via `gh`, uploads the DMG, updater archive and
+   `latest.json` / `latest-beta.json`, and updates the rolling `beta` manifest.
+5. `--dry-run` builds and verifies without publishing; `--skip-build` reuses the
+   existing bundle; `--notes-file <path>` sets the GitHub release notes;
+   `--skip-smoke` skips the engine smoke test.
+
+Requires `gh` authenticated for `dmitriy-zverev/snapcode`, Rust targets for both
+`aarch64-apple-darwin` and `x86_64-apple-darwin`, pnpm dependencies installed,
+and the updater private key at `~/.tauri/snapcode.key` (or
+`TAURI_SIGNING_PRIVATE_KEY`).
+
 ## Beta release flow
 
 1. Bump the version to the prerelease version (for example `0.4.0-beta.1`) in
@@ -31,14 +58,12 @@ Channel gating in the app:
    `src-tauri/tauri.conf.json` and the version shown in `README.md`, including
    any engine pin update in `engine-version.json`. Commit as
    `chore: release v0.4.0-beta.1`.
-2. Tag `v0.4.0-beta.1` and push the tag.
-3. `.github/workflows/build.yml` builds, signs and verifies the universal macOS
-   bundle, publishes a GitHub release marked **prerelease** with the DMG and
-   `.app.tar.gz`, and generates `latest-beta.json` with URLs and signatures for
-   that tag. It uploads/replaces `latest-beta.json` on the rolling `beta`
-   release (creating the `beta` release if needed). The stable `latest.json` and
+2. Run `pnpm release` (optionally with `--notes-file notes.md`). The script
+   creates the `v0.4.0-beta.1` tag, pushes `main`/tag, builds and publishes the
+   GitHub release marked **prerelease**, uploads `latest-beta.json`, and replaces
+   the manifest on the rolling `beta` release. The stable `latest.json` and
    stable endpoint are not touched.
-4. Beta users see `0.4.0-beta.1` on their next launch or manual check. Stable
+3. Beta users see `0.4.0-beta.1` on their next launch or manual check. Stable
    users stay on the previous known-good build.
 
 ## Soak and promotion
@@ -52,19 +77,19 @@ To promote a soaked beta:
 1. Change the version from the prerelease to the stable version (for example
    `0.4.0-beta.1` → `0.4.0`) in `package.json`, `src-tauri/Cargo.toml`,
    `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json` and `README.md`.
-2. Commit as `chore: release v0.4.0`, tag `v0.4.0`, and push the tag.
-3. CI publishes the stable GitHub release with the DMG, `.app.tar.gz` and
-   `latest.json`, then copies that manifest to `latest-beta.json` on the rolling
-   `beta` release so beta users converge to the same stable build.
+2. Commit as `chore: release v0.4.0` and run `pnpm release`.
+3. The script publishes the stable GitHub release with the DMG, `.app.tar.gz`
+   and `latest.json`, then copies that manifest to `latest-beta.json` on the
+   rolling `beta` release so beta users converge to the same stable build.
 
 ## Holding or rollback
 
-- **Do not promote.** The previous stable `latest.json` remains live, so stable
-  users are unaffected and stay on the previous known-good app/engine build.
+- **Do not release/promote.** The previous stable `latest.json` remains live, so
+  stable users stay on the previous known-good app/engine build.
 - To fix a bad beta, bump to the next beta tag (for example
-  `v0.4.0-beta.2`) and publish it through the same flow.
-- To skip a bad engine, leave the `engine-version.json` pin (and its PR) out of
-  the release; the next good pin ships as a new beta then stable.
+  `v0.4.0-beta.2`) and run `pnpm release` again.
+- To skip a bad engine, leave the `engine-version.json` pin out of the release;
+  the next good pin ships as a new beta then stable.
 - An already-installed build cannot be automatically downgraded. Holding
   promotion prevents further stable exposure; beta testers recover by installing
   the next beta build.

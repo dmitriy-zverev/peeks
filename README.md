@@ -73,8 +73,7 @@ automatically.
 - You can also check manually in settings or from the tray menu →
   "Check for updates…".
 - Updates are verified by signature: the public key is embedded in
-  `tauri.conf.json`, the private key lives only in GitHub Secrets
-  (`TAURI_SIGNING_PRIVATE_KEY`) and locally with the maintainer
+  `tauri.conf.json`, the private key lives locally with the maintainer
   (`~/.tauri/snapcode.key`, empty password).
 
 **Update channels and releases:**
@@ -85,9 +84,10 @@ stable users stay on the previous known-good build until promotion. Beta
 manifests live on the rolling `beta` GitHub release (`latest-beta.json`), while
 stable uses `latest.json`.
 
-**How to release an update:** follow [docs/releases.md](docs/releases.md) for
-the beta tag flow (`vX.Y.Z-beta.N`), promotion to stable (`vX.Y.Z`), and
-hold/rollback behavior.
+**How to release an update:** bump the version, commit `chore: release vX.Y.Z`
+and run `pnpm release` locally; releases are built and published from the local
+Mac (no CI). See [docs/releases.md](docs/releases.md) for the beta flow
+(`vX.Y.Z-beta.N`), promotion to stable (`vX.Y.Z`), and hold/rollback behavior.
 
 ---
 
@@ -536,10 +536,8 @@ other hotkey, a warning appears in the header — reassign it.
 
 ### Prebuilt binary
 
-- **Releases** — DMG images for Apple Silicon and Intel, built by CI when a
-  `v*` tag is pushed.
-- **Actions → Build** — runs on pull requests and `v*` tag pushes; production
-  build artifacts (`Snapcode.app` and `.dmg`) are attached there.
+- **Releases** — DMG images for Apple Silicon and Intel, built and published
+  locally with `pnpm release`.
 
 After a local build the app is here:
 
@@ -576,8 +574,24 @@ bash scripts/sign-local.sh src-tauri/target/universal-apple-darwin/release/bundl
 > Snapcode screenshots need macOS Screen Recording permission. Grant it once
 > (System Settings → Privacy & Security → Screen Recording → Snapcode). The
 > `sign-local.sh` script signs local builds with a stable local certificate, so
-> rebuilds no longer invalidate the granted permission. CI uses the same
-> certificate from `APPLE_CERTIFICATE` / `APPLE_CERTIFICATE_PASSWORD` secrets.
+> rebuilds no longer invalidate the granted permission.
+
+**Publishing a release locally:**
+
+```bash
+# after bumping versions in package.json, src-tauri/Cargo.toml,
+# src-tauri/Cargo.lock, src-tauri/tauri.conf.json and README.md:
+git add -A && git commit -m "chore: release vX.Y.Z"
+pnpm release --notes-file notes.md   # builds, signs, verifies, publishes GitHub Release
+pnpm release --dry-run               # build + verify + print manifest without publishing
+```
+
+`pnpm release` stages the universal OpenCode sidecar, runs the offline engine
+smoke test, builds the signed universal app (`~/.tauri/snapcode.key` for the
+updater signature and the local `Snapcode Local Signing` certificate for
+codesign), verifies version/architectures/signature, generates `latest.json`
+(or `latest-beta.json` for prerelease versions) and uploads the DMG, updater
+archive and manifest via `gh`. It also updates the rolling `beta` release.
 
 Checks before committing:
 
@@ -695,14 +709,13 @@ engine-version.json          # pinned OpenCode release + per-target SHA-256
 scripts/
   fetch-opencode.mjs         # verified sidecar staging (host/universal)
   smoke-opencode.mjs         # offline 5-check engine contract smoke test
-  update-engine-pin.mjs      # scheduled pin updater helpers
+  update-engine-pin.mjs      # pin updater helpers (version/asset/SHA256SUMS)
+  release.mjs                # local build + sign + verify + GitHub Release
+  sign-local.sh              # stable local codesign identity/keychain
 docs/
   ARCHITECTURE.md            # architecture, IPC, events, data format
   releases.md                # beta soak / stable promotion / rollback
-  engine-updates.md          # automated engine pin PR flow
-.github/workflows/
-  build.yml                  # CI: engine staging, smoke, signed .app/.dmg, release
-  engine-update.yml          # daily upstream check -> draft PR with diagnostics
+  engine-updates.md          # engine pin update + smoke test flow
 ```
 
 Optional smoke tests against a real `opencode` (they call the model and are
