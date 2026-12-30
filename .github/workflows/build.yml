@@ -15,7 +15,8 @@ concurrency:
 jobs:
   build-macos:
     name: macOS (universal)
-    runs-on: macos-latest
+    runs-on: macos-15
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -41,9 +42,16 @@ jobs:
         with:
           workspaces: src-tauri -> target
           key: universal
+          cache-on-failure: true
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Cache OpenCode engine archives
+        uses: actions/cache@v4
+        with:
+          path: src-tauri/target/engine-cache
+          key: engine-cache-${{ hashFiles('engine-version.json') }}
 
       - name: Stage bundled OpenCode sidecar (universal)
         env:
