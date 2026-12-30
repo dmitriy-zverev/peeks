@@ -17,12 +17,6 @@ use tauri::{AppHandle, Emitter, State};
 /// Upper bound on the number of stored scheduled tasks.
 pub const MAX_TASKS: usize = 200;
 
-/// Upper bound for a single condition-variable sleep. Sleep/wake and system
-/// clock changes can move wall-clock deadlines relative to a relative wait;
-/// re-checking at most once a minute keeps deadlines accurate without a busy
-/// or per-second polling loop (and is skipped entirely when no task is pending).
-pub const MAX_SCHEDULER_WAIT_MS: u64 = 60_000;
-
 /// Emits the lightweight `task-due` notification to the frontend.
 type DueCallback = Box<dyn Fn(serde_json::Value) + Send>;
 
@@ -84,10 +78,6 @@ impl TaskSchedule {
                     && days.iter().all(|day| (1..=7).contains(day))
             }
         }
-    }
-
-    pub fn is_recurring(&self) -> bool {
-        !matches!(self, TaskSchedule::Once { .. })
     }
 
     /// Next occurrence strictly after `now`, or `None` if the schedule has no
@@ -471,9 +461,14 @@ impl TaskStore {
             .iter_mut()
             .find(|task| task.id == id)
             .ok_or_else(|| "task_not_found".to_string())?;
+        let was_enabled = task.enabled;
+        // A completed one-time task is disabled with no next run; editing it
+        // reschedules and re-enables it. A paused recurring task stays paused.
+        let completed_once =
+            matches!(task.schedule, TaskSchedule::Once { .. }) && task.next_run_at.is_none();
         task.prompt = prompt;
         task.schedule = schedule;
-        task.enabled = true;
+        task.enabled = was_enabled || completed_once;
         task.next_run_at = Some(next_run_at);
         let view = task.clone();
         self.save();
@@ -608,6 +603,52 @@ impl TaskStore {
     }
 }
 
+/// Wakes the condition variable on macOS sleep/wake and wall-clock changes so
+/// the scheduler recalculates deadlines immediately without periodic wakeups.
+#[cfg(target_os = "macos")]
+fn observe_system_wakeups(wake: Arc<(Mutex<u64>, Condvar)>) {
+    use block2::RcBlock;
+    use objc2_app_kit::{NSWorkspace, NSWorkspaceDidWakeNotification};
+    use objc2_foundation::{
+        NSNotification, NSNotificationCenter, NSSystemClockDidChangeNotification,
+    };
+    use std::ptr::NonNull;
+
+    let make_block = |wake: Arc<(Mutex<u64>, Condvar)>| {
+        let block: RcBlock<dyn Fn(NonNull<NSNotification>)> =
+            RcBlock::new(move |_note: NonNull<NSNotification>| {
+                let (lock, condvar) = &*wake;
+                let mut generation = lock.lock().unwrap();
+                *generation = generation.wrapping_add(1);
+                condvar.notify_all();
+            });
+        block
+    };
+
+    let workspace = NSWorkspace::sharedWorkspace();
+    let workspace_center = workspace.notificationCenter();
+    let wake_block = make_block(Arc::clone(&wake));
+    let _wake_observer = unsafe {
+        workspace_center.addObserverForName_object_queue_usingBlock(
+            Some(NSWorkspaceDidWakeNotification),
+            None,
+            None,
+            &wake_block,
+        )
+    };
+
+    let clock_block = make_block(Arc::clone(&wake));
+    let default_center = NSNotificationCenter::defaultCenter();
+    let _clock_observer = unsafe {
+        default_center.addObserverForName_object_queue_usingBlock(
+            Some(NSSystemClockDidChangeNotification),
+            None,
+            None,
+            &clock_block,
+        )
+    };
+}
+
 /// Owns the task store and the single scheduler worker thread.
 pub struct TaskManager {
     store: Arc<Mutex<TaskStore>>,
@@ -621,7 +662,10 @@ impl TaskManager {
         let emitter: DueCallback = Box::new(move |payload| {
             let _ = app.emit("task-due", payload);
         });
-        Self::new_with_emitter(data_dir, emitter)
+        let manager = Self::new_with_emitter(data_dir, emitter);
+        #[cfg(target_os = "macos")]
+        observe_system_wakeups(Arc::clone(&manager.wake));
+        manager
     }
 
     fn new_with_emitter(data_dir: PathBuf, emitter: DueCallback) -> Self {
@@ -757,12 +801,9 @@ fn scheduler_wait(has_due: bool, earliest_future: Option<i64>, now: i64) -> Sche
         return SchedulerWait::UntilMutation;
     }
     match earliest_future {
-        Some(at) => {
-            let remaining = at.saturating_sub(now).max(0) as u64;
-            SchedulerWait::Sleep(Duration::from_millis(
-                remaining.min(MAX_SCHEDULER_WAIT_MS),
-            ))
-        }
+        Some(at) => SchedulerWait::Sleep(Duration::from_millis(
+            at.saturating_sub(now).max(0) as u64,
+        )),
         None => SchedulerWait::Idle,
     }
 }
@@ -911,6 +952,16 @@ pub fn complete_task_run(
     error: Option<String>,
 ) -> Option<ScheduledTask> {
     state.complete(&task_id, success, error, now_millis())
+}
+
+#[tauri::command]
+pub fn notify_task_result(
+    app: AppHandle,
+    success: bool,
+    prompt: String,
+    detail: Option<String>,
+) {
+    crate::opencode::send_task_notification(&app, success, Some(&prompt), detail.as_deref());
 }
 
 #[cfg(test)]
@@ -1605,6 +1656,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn editing_a_paused_task_keeps_it_paused() {
+        let dir = temp_dir("edit_paused");
+        let mut store = TaskStore::new(dir.clone());
+        let task = store
+            .create(
+                "ping".into(),
+                "/tmp/ws".into(),
+                interval(1, 1_000),
+                1_000,
+            )
+            .unwrap();
+        store.set_enabled(&task.id, false, 1_000).unwrap();
+        let edited = store
+            .update(&task.id, "edited".into(), interval(5, 1_000), 62_000)
+            .unwrap();
+        assert!(!edited.enabled);
+        assert_eq!(edited.prompt, "edited");
+        assert_eq!(edited.schedule, interval(5, 1_000));
+        // Even far past the new slot it stays paused and unclaimed.
+        assert!(store.claim_due(10_000_000).is_none());
+        let reloaded = TaskStore::new(dir.clone());
+        assert!(!reloaded.list()[0].enabled);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn mock_manager(dir: PathBuf) -> (TaskManager, Arc<Mutex<Vec<Value>>>) {
         let events = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&events);
@@ -1615,7 +1692,7 @@ mod tests {
     }
 
     #[test]
-    fn scheduler_wait_is_bounded_and_never_polls_idle() {
+    fn scheduler_wait_sleeps_until_deadline_without_polling() {
         assert_eq!(scheduler_wait(false, None, 1_000), SchedulerWait::Idle);
         assert_eq!(
             scheduler_wait(false, Some(11_000), 1_000),
@@ -1623,7 +1700,7 @@ mod tests {
         );
         assert_eq!(
             scheduler_wait(false, Some(10_000_000), 1_000),
-            SchedulerWait::Sleep(Duration::from_millis(MAX_SCHEDULER_WAIT_MS))
+            SchedulerWait::Sleep(Duration::from_millis(9_999_000))
         );
         assert_eq!(
             scheduler_wait(true, Some(11_000), 10_000),

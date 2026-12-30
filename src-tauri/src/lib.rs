@@ -157,6 +157,7 @@ pub fn run() {
             tasks::delete_task,
             tasks::claim_due_task,
             tasks::complete_task_run,
+            tasks::notify_task_result,
             tray::update_tray_shortcuts,
             tray::set_app_language,
             window::open_settings_window,

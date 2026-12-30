@@ -1508,6 +1508,42 @@ pub fn frontend_ready(app: AppHandle) {
     crate::window::show_on_startup(&app);
 }
 
+fn truncate_notification_text(text: &str, max_chars: usize) -> String {
+    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= max_chars {
+        return collapsed;
+    }
+    let mut short: String = collapsed.chars().take(max_chars.saturating_sub(1)).collect();
+    short.push('…');
+    short
+}
+
+/// Reuses the existing Snapcode notification builder for normal and scheduled
+/// runs, optionally including the prompt and a short result/error excerpt.
+pub(crate) fn send_task_notification(
+    app: &AppHandle,
+    success: bool,
+    prompt: Option<&str>,
+    detail: Option<&str>,
+) {
+    let english = crate::tray::is_english();
+    let mut body = match (success, english) {
+        (true, false) => "OpenCode завершил задачу".to_string(),
+        (false, false) => "OpenCode завершил задачу с ошибкой".to_string(),
+        (true, true) => "OpenCode finished the task".to_string(),
+        (false, true) => "OpenCode finished with an error".to_string(),
+    };
+    if let Some(prompt) = prompt.map(str::trim).filter(|value| !value.is_empty()) {
+        body.push_str(": ");
+        body.push_str(&truncate_notification_text(prompt, 60));
+    }
+    if let Some(detail) = detail.map(str::trim).filter(|value| !value.is_empty()) {
+        body.push_str(" — ");
+        body.push_str(&truncate_notification_text(detail, 80));
+    }
+    let _ = app.notification().builder().title("Snapcode").body(body).show();
+}
+
 #[tauri::command]
 pub fn run_opencode(
     app: AppHandle,
@@ -1521,9 +1557,9 @@ pub fn run_opencode(
     binary: Option<String>,
     command: Option<String>,
     skills: Option<Vec<String>>,
-    notify: Option<bool>,
+    notify_always: Option<bool>,
 ) -> Result<u64, String> {
-    let notify = notify.unwrap_or(true);
+    let notify_always = notify_always.unwrap_or(false);
     let command_name = command
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
@@ -1565,7 +1601,7 @@ pub fn run_opencode(
             files,
             model,
             skills,
-            notify,
+            notify_always,
         );
     }
 
@@ -1715,6 +1751,7 @@ pub fn run_opencode(
     let task_wait = task.clone();
     let app_wait = app.clone();
     let workspace_wait = work_dir.clone();
+    let prompt_wait = display_prompt.clone();
     let text_parts_wait = Arc::clone(&text_parts);
     thread::spawn(move || {
         let status = child.wait();
@@ -1779,8 +1816,13 @@ pub fn run_opencode(
                 .collect::<Vec<_>>()
                 .join("\n\n")
         };
-        task_wait.chat_update_outcome(&workspace_wait, run_id, response, cancelled, error.clone());
+        task_wait.chat_update_outcome(&workspace_wait, run_id, response.clone(), cancelled, error.clone());
 
+        let notify_detail = if success {
+            response
+        } else {
+            error.clone().unwrap_or_default()
+        };
         let _ = app_wait.emit(
             "opencode-event",
             OpenCodeEvent::Done {
@@ -1792,24 +1834,18 @@ pub fn run_opencode(
             },
         );
 
-        if notify && !cancelled {
+        if !cancelled {
             let window_visible = app_wait
                 .get_webview_window("main")
                 .and_then(|w| w.is_visible().ok())
                 .unwrap_or(false);
-            if !window_visible {
-                let body = match (success, crate::tray::is_english()) {
-                    (true, false) => "OpenCode завершил задачу",
-                    (false, false) => "OpenCode завершил задачу с ошибкой",
-                    (true, true) => "OpenCode finished the task",
-                    (false, true) => "OpenCode finished with an error",
-                };
-                let _ = app_wait
-                    .notification()
-                    .builder()
-                    .title("Snapcode")
-                    .body(body)
-                    .show();
+            if notify_always || !window_visible {
+                send_task_notification(
+                    &app_wait,
+                    success,
+                    Some(&prompt_wait),
+                    Some(&notify_detail),
+                );
             }
         }
     });
@@ -1943,7 +1979,7 @@ fn start_command_run(
     files: Vec<String>,
     model: Option<String>,
     skills: Vec<String>,
-    notify: bool,
+    notify_always: bool,
 ) -> Result<u64, String> {
     let run_id = task.next_run_id();
     {
@@ -1976,6 +2012,8 @@ fn start_command_run(
     };
 
     tauri::async_runtime::spawn(async move {
+        let notify_prompt = input.display_prompt.clone();
+        let notify_workspace = input.work_dir.clone();
         let (success, cancelled, error) =
             run_command_api(&app_for_task, &task_for_async, run_id, input).await;
         let cancelled_final =
@@ -1997,6 +2035,14 @@ fn start_command_run(
             crate::tray::TrayState::Notification
         };
         crate::tray::set_tray_state(&app_for_task, tray_state);
+        let notify_detail = if success {
+            task_for_async
+                .chat_view(&notify_workspace)
+                .map(|view| view.response)
+                .unwrap_or_default()
+        } else {
+            error.clone().unwrap_or_default()
+        };
         let _ = app_for_task.emit(
             "opencode-event",
             OpenCodeEvent::Done {
@@ -2007,24 +2053,18 @@ fn start_command_run(
                 error: if cancelled_final { None } else { error },
             },
         );
-        if notify && !cancelled_final {
+        if !cancelled_final {
             let window_visible = app_for_task
                 .get_webview_window("main")
                 .and_then(|w| w.is_visible().ok())
                 .unwrap_or(false);
-            if !window_visible {
-                let body = match (success, crate::tray::is_english()) {
-                    (true, false) => "OpenCode завершил задачу",
-                    (false, false) => "OpenCode завершил задачу с ошибкой",
-                    (true, true) => "OpenCode finished the task",
-                    (false, true) => "OpenCode finished with an error",
-                };
-                let _ = app_for_task
-                    .notification()
-                    .builder()
-                    .title("Snapcode")
-                    .body(body)
-                    .show();
+            if notify_always || !window_visible {
+                send_task_notification(
+                    &app_for_task,
+                    success,
+                    Some(&notify_prompt),
+                    Some(&notify_detail),
+                );
             }
         }
     });

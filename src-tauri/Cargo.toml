@@ -32,7 +32,9 @@ futures-util = "0.3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSRunningApplication", "NSWindow"] }
+block2 = { version = "0.6", default-features = false }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSRunningApplication", "NSWorkspace", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDate", "NSNotification", "NSOperation", "NSString", "block2"] }
 objc2-core-foundation = "0.3"
 objc2-core-text = { version = "0.3", default-features = false, features = ["std", "CTFontManager"] }
 

@@ -3465,12 +3465,14 @@ name = "snapcode"
 version = "0.2.9"
 dependencies = [
  "base64 0.22.1",
+ "block2",
  "futures-util",
  "libc",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",
  "objc2-core-text",
+ "objc2-foundation",
  "reqwest",
  "rustls",
  "serde",
