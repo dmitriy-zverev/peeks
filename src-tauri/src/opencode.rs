@@ -53,7 +53,7 @@ struct TaskInner {
     /// Active command executed through the OpenCode HTTP API: (session id, service).
     api_session: Option<(String, ServiceInfo)>,
     run_id: u64,
-    pending_permission: Option<PendingPermission>,
+    pending_permission: VecDeque<PendingPermission>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -521,7 +521,7 @@ impl TaskState {
                 pid: None,
                 api_session: None,
                 run_id: 0,
-                pending_permission: None,
+                pending_permission: VecDeque::new(),
             })),
             path_env: Arc::new(Mutex::new(path_env)),
             running: Arc::new(AtomicBool::new(false)),
@@ -546,20 +546,39 @@ impl TaskState {
     /// Ensure the app-private `opencode serve` process is running for this
     /// binary. Restarts it when the resolved binary changes or the process died.
     pub(crate) fn server(&self, binary: &str, path_env: &str) -> Result<ServiceInfo, String> {
-        let mut guard = self.engine_server.lock().unwrap();
-        if let Some(mut existing) = guard.take() {
-            let alive = matches!(existing.child.try_wait(), Ok(None));
-            if existing.binary == binary && alive {
-                let service = existing.service.clone();
-                *guard = Some(existing);
-                return Ok(service);
+        // Inspect or discard the current server under the lock, but never hold
+        // the lock across the blocking `start_server` call: `active_service`
+        // and `reply_permission` need it while the server is booting.
+        {
+            let mut guard = self.engine_server.lock().unwrap();
+            if let Some(existing) = guard.as_mut() {
+                if existing.binary == binary && matches!(existing.child.try_wait(), Ok(None)) {
+                    return Ok(existing.service.clone());
+                }
             }
-            let _ = existing.child.kill();
-            let _ = existing.child.wait();
+            if let Some(mut stale) = guard.take() {
+                let _ = stale.child.kill();
+                let _ = stale.child.wait();
+            }
         }
         let profile_dir = self.profile_dir();
         let started = OpenCodeEngine.start_server(binary, path_env, &profile_dir)?;
         let service = started.service.clone();
+        let mut guard = self.engine_server.lock().unwrap();
+        if let Some(existing) = guard.as_mut() {
+            if existing.binary == binary && matches!(existing.child.try_wait(), Ok(None)) {
+                // A concurrent call started a matching server while this one
+                // was booting; prefer it and stop the redundant process.
+                let mut redundant = started.child;
+                let _ = redundant.kill();
+                let _ = redundant.wait();
+                return Ok(existing.service.clone());
+            }
+        }
+        if let Some(mut stale) = guard.take() {
+            let _ = stale.child.kill();
+            let _ = stale.child.wait();
+        }
         *guard = Some(PrivateServer {
             binary: binary.to_string(),
             service: service.clone(),
@@ -591,31 +610,57 @@ impl TaskState {
 
     pub(crate) fn register_permission(&self, pending: PendingPermission) {
         let mut inner = self.inner.lock().unwrap();
-        inner.pending_permission = Some(pending);
+        // A duplicate event for the same request id is idempotent: keep the
+        // entry that is already queued instead of prompting twice.
+        if !inner
+            .pending_permission
+            .iter()
+            .any(|queued| queued.request_id == pending.request_id)
+        {
+            inner.pending_permission.push_back(pending);
+        }
+    }
+
+    /// Re-insert a pending permission after a failed reply POST when no entry
+    /// with the same request id is queued anymore.
+    pub(crate) fn restore_permission(&self, pending: PendingPermission) {
+        let mut inner = self.inner.lock().unwrap();
+        if !inner
+            .pending_permission
+            .iter()
+            .any(|queued| queued.request_id == pending.request_id)
+        {
+            inner.pending_permission.push_front(pending);
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn pending_permission(&self) -> Option<PendingPermission> {
-        self.inner.lock().unwrap().pending_permission.clone()
+        self.inner
+            .lock()
+            .unwrap()
+            .pending_permission
+            .front()
+            .cloned()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_permission_count(&self) -> usize {
+        self.inner.lock().unwrap().pending_permission.len()
     }
 
     #[cfg(test)]
     pub(crate) fn clear_pending_permission(&self) -> Option<PendingPermission> {
-        self.inner.lock().unwrap().pending_permission.take()
+        self.inner.lock().unwrap().pending_permission.pop_front()
     }
 
     pub(crate) fn clear_pending_if_request(&self, request_id: &str) -> Option<PendingPermission> {
         let mut inner = self.inner.lock().unwrap();
-        let matches = inner
+        let index = inner
             .pending_permission
-            .as_ref()
-            .map(|pending| pending.request_id == request_id)
-            .unwrap_or(false);
-        if matches {
-            inner.pending_permission.take()
-        } else {
-            None
-        }
+            .iter()
+            .position(|pending| pending.request_id == request_id)?;
+        inner.pending_permission.remove(index)
     }
 
     /// Validate a reply against the pending request bound to `run_id`, remove
@@ -633,13 +678,17 @@ impl TaskState {
             other => return Err(format!("Неизвестное решение по разрешению: {other}")),
         };
         let mut inner = self.inner.lock().unwrap();
-        let Some(pending) = inner.pending_permission.as_ref() else {
+        if inner.pending_permission.is_empty() {
             return Err("Запрос разрешения устарел или не найден".to_string());
-        };
-        if pending.run_id != run_id || pending.request_id != request_id {
-            return Err("Запрос разрешения устарел или не относится к текущему запуску".to_string());
         }
-        let pending = inner.pending_permission.take().unwrap();
+        let Some(index) = inner
+            .pending_permission
+            .iter()
+            .position(|pending| pending.run_id == run_id && pending.request_id == request_id)
+        else {
+            return Err("Запрос разрешения устарел или не относится к текущему запуску".to_string());
+        };
+        let pending = inner.pending_permission.remove(index).unwrap();
         let message = if decision == "reject" {
             Some(PERMISSION_DENIED_MESSAGE)
         } else {
@@ -652,36 +701,50 @@ impl TaskState {
         })
     }
 
-    /// Drop a pending permission and best-effort deny it in the engine.
+    /// Drop every pending permission matching `run_id` (or all when `None`)
+    /// and best-effort deny each in the engine.
     pub(crate) fn reject_pending_permission(&self, run_id: Option<u64>) {
-        let pending = {
+        let pending: Vec<PendingPermission> = {
             let mut inner = self.inner.lock().unwrap();
-            let matches = inner
-                .pending_permission
-                .as_ref()
-                .map(|pending| run_id.map(|run| pending.run_id == run).unwrap_or(true))
-                .unwrap_or(false);
-            if matches {
-                inner.pending_permission.take()
-            } else {
-                None
+            let mut removed = Vec::new();
+            match run_id {
+                Some(run) => {
+                    let mut index = 0;
+                    while index < inner.pending_permission.len() {
+                        if inner.pending_permission[index].run_id == run {
+                            if let Some(item) = inner.pending_permission.remove(index) {
+                                removed.push(item);
+                            }
+                        } else {
+                            index += 1;
+                        }
+                    }
+                }
+                None => {
+                    while let Some(item) = inner.pending_permission.pop_front() {
+                        removed.push(item);
+                    }
+                }
             }
+            removed
         };
-        let Some(pending) = pending else {
+        if pending.is_empty() {
             return;
-        };
+        }
         let Some(service) = self.active_service() else {
             return;
         };
         tauri::async_runtime::spawn(async move {
-            let _ = post_permission_reply(
-                &service,
-                &pending.session_id,
-                &pending.request_id,
-                "reject",
-                Some(PERMISSION_DENIED_MESSAGE),
-            )
-            .await;
+            for pending in pending {
+                let _ = post_permission_reply(
+                    &service,
+                    &pending.session_id,
+                    &pending.request_id,
+                    "reject",
+                    Some(PERMISSION_DENIED_MESSAGE),
+                )
+                .await;
+            }
         });
     }
 
@@ -1506,10 +1569,26 @@ pub fn build_args(
 }
 
 #[tauri::command]
-pub fn check_opencode(state: State<'_, TaskState>, binary: Option<String>) -> BinaryStatus {
-    let path_env = state.path_env();
-    let profile_dir = state.profile_dir();
-    OpenCodeEngine.status(binary.as_deref().unwrap_or(""), &path_env, &profile_dir)
+pub async fn check_opencode(
+    app: AppHandle,
+    binary: Option<String>,
+) -> BinaryStatus {
+    let (path_env, profile_dir) = {
+        let state = app.state::<TaskState>();
+        (state.path_env(), state.profile_dir())
+    };
+    let binary = binary.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        OpenCodeEngine.status(&binary, &path_env, &profile_dir)
+    })
+    .await
+    .unwrap_or_else(|err| BinaryStatus {
+        ok: false,
+        path: None,
+        source: None,
+        version: None,
+        message: Some(format!("Ошибка проверки OpenCode: {err}")),
+    })
 }
 
 /// True when `opencode auth list --format json` reports at least one stored
@@ -1530,27 +1609,41 @@ pub fn parse_auth_has_credentials(value: &Value) -> bool {
 }
 
 #[tauri::command]
-pub fn check_opencode_auth(
-    state: State<'_, TaskState>,
+pub async fn check_opencode_auth(
+    app: AppHandle,
     binary: Option<String>,
 ) -> Result<bool, String> {
-    let path_env = state.path_env();
-    let profile_dir = state.profile_dir();
-    let resolved = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?;
-    OpenCodeEngine.auth_configured(&resolved.binary, &path_env, &profile_dir)
+    let (path_env, profile_dir) = {
+        let state = app.state::<TaskState>();
+        (state.path_env(), state.profile_dir())
+    };
+    let binary = binary.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        let resolved = OpenCodeEngine.resolve(&binary, &path_env)?;
+        OpenCodeEngine.auth_configured(&resolved.binary, &path_env, &profile_dir)
+    })
+    .await
+    .map_err(|err| format!("Ошибка проверки авторизации OpenCode: {err}"))?
 }
 
 #[tauri::command]
-pub fn get_current_model(
-    state: State<'_, TaskState>,
+pub async fn get_current_model(
+    app: AppHandle,
     binary: Option<String>,
     workspace: Option<String>,
 ) -> Result<Option<String>, String> {
-    let path_env = state.path_env();
-    let profile_dir = state.profile_dir();
-    let resolved = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?;
-    let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
-    OpenCodeEngine.current_model(&resolved.binary, &cwd, &path_env, &profile_dir)
+    let (path_env, profile_dir) = {
+        let state = app.state::<TaskState>();
+        (state.path_env(), state.profile_dir())
+    };
+    let binary = binary.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        let resolved = OpenCodeEngine.resolve(&binary, &path_env)?;
+        let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
+        OpenCodeEngine.current_model(&resolved.binary, &cwd, &path_env, &profile_dir)
+    })
+    .await
+    .map_err(|err| format!("Ошибка загрузки текущей модели OpenCode: {err}"))?
 }
 
 #[tauri::command]
@@ -2070,10 +2163,11 @@ pub async fn reply_permission(
     decision: String,
 ) -> Result<(), String> {
     let plan = state.resolve_permission(run_id, &request_id, &decision)?;
-    let service = state
-        .active_service()
-        .ok_or_else(|| "Сервер OpenCode недоступен".to_string())?;
-    post_permission_reply(
+    let Some(service) = state.active_service() else {
+        state.restore_permission(plan.pending);
+        return Err("Сервер OpenCode недоступен".to_string());
+    };
+    match post_permission_reply(
         &service,
         &plan.pending.session_id,
         &plan.pending.request_id,
@@ -2081,6 +2175,13 @@ pub async fn reply_permission(
         plan.message,
     )
     .await
+    {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            state.restore_permission(plan.pending);
+            Err(err)
+        }
+    }
 }
 
 const SSE_EVENT_TYPES: &[&str] = &[
@@ -5173,6 +5274,100 @@ mod permission_tests {
         assert!(state.clear_pending_if_request("per_other").is_none());
         assert!(state.pending_permission().is_some());
         assert!(state.clear_pending_if_request("per_7").is_some());
+        assert!(state.pending_permission().is_none());
+    }
+
+    #[test]
+    fn multiple_pending_permissions_are_queued_in_order() {
+        let state = temp_state("queue");
+        state.register_permission(pending(7, "per_a"));
+        state.register_permission(pending(7, "per_b"));
+        state.register_permission(pending(7, "per_c"));
+        assert_eq!(state.pending_permission_count(), 3);
+        assert_eq!(state.pending_permission().unwrap().request_id, "per_a");
+
+        // Resolving a later request leaves earlier ones untouched.
+        let plan = state.resolve_permission(7, "per_b", "once").unwrap();
+        assert_eq!(plan.pending.request_id, "per_b");
+        assert_eq!(state.pending_permission_count(), 2);
+        assert_eq!(state.pending_permission().unwrap().request_id, "per_a");
+
+        let first = state.clear_pending_permission().expect("first popped");
+        assert_eq!(first.request_id, "per_a");
+        assert_eq!(state.pending_permission().unwrap().request_id, "per_c");
+        assert!(state.clear_pending_permission().is_some());
+        assert!(state.pending_permission().is_none());
+    }
+
+    #[test]
+    fn duplicate_permission_request_id_is_idempotent() {
+        let state = temp_state("duplicate");
+        state.register_permission(pending(7, "per_dup"));
+        state.register_permission(pending(7, "per_dup"));
+        assert_eq!(state.pending_permission_count(), 1);
+        assert!(state.resolve_permission(7, "per_dup", "once").is_ok());
+        assert!(state.pending_permission().is_none());
+    }
+
+    #[test]
+    fn engine_replied_event_removes_matching_request_in_middle() {
+        let state = temp_state("replied_middle");
+        state.register_permission(pending(7, "per_1"));
+        state.register_permission(pending(7, "per_2"));
+        state.register_permission(pending(7, "per_3"));
+        assert_eq!(
+            state
+                .clear_pending_if_request("per_2")
+                .unwrap()
+                .request_id,
+            "per_2"
+        );
+        assert_eq!(state.pending_permission_count(), 2);
+        assert_eq!(state.pending_permission().unwrap().request_id, "per_1");
+        assert!(state.clear_pending_if_request("per_2").is_none());
+        let remaining = state.clear_pending_permission().unwrap();
+        assert_eq!(remaining.request_id, "per_1");
+        assert_eq!(state.pending_permission().unwrap().request_id, "per_3");
+    }
+
+    #[test]
+    fn reject_pending_permission_removes_all_matching_run() {
+        let state = temp_state("reject_all");
+        state.register_permission(pending(7, "per_1"));
+        state.register_permission(pending(8, "per_2"));
+        state.register_permission(pending(7, "per_3"));
+        state.register_permission(pending(8, "per_4"));
+
+        state.reject_pending_permission(Some(7));
+        assert_eq!(state.pending_permission_count(), 2);
+        assert_eq!(state.pending_permission().unwrap().request_id, "per_2");
+
+        state.reject_pending_permission(Some(8));
+        assert_eq!(state.pending_permission_count(), 0);
+        assert!(state.pending_permission().is_none());
+
+        state.register_permission(pending(9, "per_5"));
+        state.register_permission(pending(9, "per_6"));
+        state.reject_pending_permission(None);
+        assert_eq!(state.pending_permission_count(), 0);
+    }
+
+    #[test]
+    fn restore_permission_reinserts_failed_request_without_duplicates() {
+        let state = temp_state("restore");
+        state.register_permission(pending(7, "per_1"));
+        state.register_permission(pending(7, "per_2"));
+
+        let plan = state.resolve_permission(7, "per_2", "once").unwrap();
+        state.restore_permission(plan.pending.clone());
+        assert_eq!(state.pending_permission_count(), 2);
+        assert_eq!(state.pending_permission().unwrap().request_id, "per_2");
+
+        // Restoring an id that is already queued does not duplicate it.
+        state.restore_permission(plan.pending);
+        assert_eq!(state.pending_permission_count(), 2);
+        assert!(state.resolve_permission(7, "per_2", "once").is_ok());
+        assert!(state.resolve_permission(7, "per_1", "once").is_ok());
         assert!(state.pending_permission().is_none());
     }
 }

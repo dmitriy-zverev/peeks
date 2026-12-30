@@ -2,7 +2,7 @@ use std::{
     collections::VecDeque,
     fs,
     io::{BufRead, BufReader},
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command, Stdio},
     sync::{mpsc, Arc, Mutex},
     thread,
@@ -664,6 +664,7 @@ impl AgentEngine for OpenCodeEngine {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+    use std::path::PathBuf;
 
     struct FakeResolver {
         override_result: Result<String, String>,
@@ -1003,6 +1004,7 @@ mod profile_tests {
     use super::*;
     use std::collections::HashMap;
     use std::ffi::OsString;
+    use std::path::PathBuf;
 
     fn effective_permission(config: &Value, action: &str) -> String {
         let mut effect = "ask".to_string();

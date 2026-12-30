@@ -90,6 +90,7 @@ import {
   type UpdateInfo,
   type UsageInfo,
 } from "@/lib/opencode";
+import { enqueuePermission, removePermission } from "@/lib/permissionQueue";
 import {
   addRecentWorkspace,
   basename,
@@ -196,8 +197,9 @@ export default function App() {
   const [dragging, setDragging] = React.useState(false);
   const [toast, setToast] = React.useState<string | null>(null);
   const [setupGuideOpen, setSetupGuideOpen] = React.useState(false);
-  const [pendingPermission, setPendingPermission] =
-    React.useState<PermissionRequest | null>(null);
+  const [pendingPermissions, setPendingPermissions] = React.useState<
+    PermissionRequest[]
+  >([]);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [updateAvailable, setUpdateAvailable] = React.useState<string | null>(
     null,
@@ -288,8 +290,6 @@ export default function App() {
   const suppressBlurUntilRef = React.useRef(0);
   const capturingRef = React.useRef(false);
   const activeRunIdRef = React.useRef<number | null>(null);
-  const pendingPermissionRef = React.useRef<PermissionRequest | null>(null);
-  pendingPermissionRef.current = pendingPermission;
   const partsRef = React.useRef<{ id: string; text: string }[]>([]);
   const partsFlushTimerRef = React.useRef<number | null>(null);
   const partsDirtyRef = React.useRef(false);
@@ -464,7 +464,7 @@ export default function App() {
     setRunning(false);
     setStopping(false);
     setPhase("idle");
-    setPendingPermission(null);
+    setPendingPermissions([]);
   }, []);
 
   const showToast = React.useCallback((message: string) => {
@@ -1634,14 +1634,15 @@ export default function App() {
       activeRunIdRef.current = ev.run_id;
     }
     if (ev.kind === "permission_requested") {
-      setPendingPermission({
+      const request: PermissionRequest = {
         run_id: ev.run_id,
         request_id: ev.request_id,
         action: ev.action,
         resources: ev.resources,
         message: ev.message,
         target: ev.target,
-      });
+      };
+      setPendingPermissions((queue) => enqueuePermission(queue, request));
       return;
     }
 
@@ -1661,7 +1662,7 @@ export default function App() {
 
     switch (ev.kind) {
       case "started":
-        setPendingPermission(null);
+        setPendingPermissions([]);
         break;
       case "step_start":
         setPhase("thinking");
@@ -1684,11 +1685,11 @@ export default function App() {
         break;
       }
       case "error":
-        setPendingPermission(null);
+        setPendingPermissions([]);
         setError(ev.message);
         break;
       case "done":
-        setPendingPermission(null);
+        setPendingPermissions([]);
         if (partsFlushTimerRef.current !== null) {
           window.clearTimeout(partsFlushTimerRef.current);
           partsFlushTimerRef.current = null;
@@ -1926,8 +1927,9 @@ export default function App() {
   // layout (open_menu_space/close_menu_space) so the card never moves when a
   // dropdown is opened. Settings live in a separate modal window.
   const anyMenuOpen = openMenu !== null;
+  const activePermission = pendingPermissions[0] ?? null;
   const chatExpanded =
-    hasResponse || setupGuideOpen || pendingPermission !== null;
+    hasResponse || setupGuideOpen || pendingPermissions.length > 0;
   const cardFillsWindow = chatExpanded;
 
   const compactHeight =
@@ -2364,7 +2366,7 @@ export default function App() {
     setError(null);
     setCancelled(false);
     setStopping(false);
-    setPendingPermission(null);
+    setPendingPermissions([]);
     setRunning(true);
     setPhase("thinking");
     scrollResponseToTop();
@@ -2428,10 +2430,7 @@ export default function App() {
   ]);
 
   const handlePermissionDecision = React.useCallback(
-    async (decision: PermissionDecision) => {
-      const request = pendingPermissionRef.current;
-      setPendingPermission(null);
-      if (!request) return;
+    async (request: PermissionRequest, decision: PermissionDecision) => {
       try {
         await invoke("reply_permission", {
           runId: request.run_id,
@@ -2440,6 +2439,10 @@ export default function App() {
         });
       } catch (err) {
         showToast(describeError(err));
+      } finally {
+        setPendingPermissions((queue) =>
+          removePermission(queue, request.request_id),
+        );
       }
     },
     [showToast],
@@ -2447,7 +2450,7 @@ export default function App() {
 
   const stopTask = React.useCallback(async () => {
     if (!running || stopping) return;
-    setPendingPermission(null);
+    setPendingPermissions([]);
     setStopping(true);
     try {
       await invoke("stop_opencode");
@@ -2617,7 +2620,7 @@ export default function App() {
       setSentAttachmentCount(0);
       setError(null);
       setCancelled(false);
-      setPendingPermission(null);
+      setPendingPermissions([]);
       setRunning(true);
       setStopping(false);
       setPhase("thinking");
@@ -3628,10 +3631,13 @@ export default function App() {
           </div>
         )}
 
-        {pendingPermission && (
+        {activePermission && (
           <PermissionDialog
-            request={pendingPermission}
-            onDecision={(decision) => void handlePermissionDecision(decision)}
+            key={activePermission.request_id}
+            request={activePermission}
+            onDecision={(decision) =>
+              void handlePermissionDecision(activePermission, decision)
+            }
           />
         )}
 

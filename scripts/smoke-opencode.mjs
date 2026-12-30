@@ -22,17 +22,21 @@ const UNIVERSAL_TARGET = 'universal-apple-darwin'
 const STUB_REPLY = 'Привет из мока'
 const STUB_TITLE = 'Smoke session'
 const MANAGED_SYSTEM_PROMPT =
-  'You are Snapcode, a friendly personal assistant. Help the user with their tasks in plain language and ask before taking consequential actions.'
+  'You are Snapcode, a friendly and careful personal assistant. Help the user get things done in plain language. Prefer read-only inspection first, keep changes focused and minimal, explain consequential actions before taking them, and ask for confirmation when something is ambiguous or risky.'
 const MANAGED_PERMISSIONS = [
+  { action: '*', resource: '*', effect: 'ask' },
+  { action: 'edit', resource: '*', effect: 'ask' },
+  { action: 'shell', resource: '*', effect: 'ask' },
+  { action: 'external_directory', resource: '*', effect: 'ask' },
+  { action: 'execute', resource: '*', effect: 'ask' },
+  { action: 'subagent', resource: '*', effect: 'ask' },
   { action: 'read', resource: '*', effect: 'allow' },
   { action: 'glob', resource: '*', effect: 'allow' },
   { action: 'grep', resource: '*', effect: 'allow' },
-  { action: 'list', resource: '*', effect: 'allow' },
-  { action: 'edit', resource: '*', effect: 'ask' },
-  { action: 'shell', resource: '*', effect: 'ask' },
-  { action: 'shell', resource: 'rm *', effect: 'deny' },
-  { action: 'webfetch', resource: '*', effect: 'deny' },
-  { action: 'websearch', resource: '*', effect: 'deny' },
+  { action: 'skill', resource: '*', effect: 'allow' },
+  { action: 'question', resource: '*', effect: 'allow' },
+  { action: 'webfetch', resource: '*', effect: 'allow' },
+  { action: 'websearch', resource: '*', effect: 'allow' },
 ]
 const MAX_OUTPUT = 2 * 1024 * 1024
 const DEFAULT_TIMEOUT_MS = 60_000
@@ -485,10 +489,19 @@ function checkDebugConfig(result, baseURL) {
       const hasRule = (action, resource, effect) =>
         rules.some((rule) => rule.action === action && rule.resource === resource && rule.effect === effect)
       if (
-        hasRule('read', '*', 'allow') &&
+        hasRule('*', '*', 'ask') &&
         hasRule('edit', '*', 'ask') &&
-        hasRule('shell', 'rm *', 'deny') &&
-        hasRule('webfetch', '*', 'deny')
+        hasRule('shell', '*', 'ask') &&
+        hasRule('external_directory', '*', 'ask') &&
+        hasRule('execute', '*', 'ask') &&
+        hasRule('subagent', '*', 'ask') &&
+        hasRule('read', '*', 'allow') &&
+        hasRule('glob', '*', 'allow') &&
+        hasRule('grep', '*', 'allow') &&
+        hasRule('skill', '*', 'allow') &&
+        hasRule('question', '*', 'allow') &&
+        hasRule('webfetch', '*', 'allow') &&
+        hasRule('websearch', '*', 'allow')
       ) {
         hasPermissions = true
       }
