@@ -473,7 +473,7 @@ export function SettingsDialog({
       : 0;
   const isDownloading = updateState.kind === "downloading";
   const updateControlButtonClass =
-    "h-7 w-full gap-1.5 px-2.5 fs-ui-sm";
+    "h-7 w-full min-w-0 shrink gap-1.5 overflow-hidden px-2.5 fs-ui-sm";
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden text-card-foreground">
@@ -834,8 +834,8 @@ export function SettingsDialog({
         )}
       </div>
 
-      <div className="flex shrink-0 items-center gap-3 border-t border-border/60 px-5 py-3">
-        <div className="flex min-w-0 flex-1 items-center gap-3">
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-t border-border/60 px-5 py-3">
+        <div className="flex min-w-[260px] flex-1 items-center gap-3">
           <div className="flex min-w-0 shrink-0 items-center gap-1.5 fs-ui-sm text-muted-foreground">
             <span className="truncate">
               {t("settings.version", { version: __APP_VERSION__ })}
@@ -862,8 +862,8 @@ export function SettingsDialog({
               );
             })()}
           </div>
-          <div className="flex h-7 w-[240px] max-w-full items-center">
-            <div className="relative flex h-7 w-full items-center overflow-hidden rounded-md">
+          <div className="flex h-7 min-w-0 flex-1 items-center">
+            <div className="relative flex h-7 w-full min-w-0 items-center overflow-hidden rounded-md">
               {isDownloading ? (
                 <div
                   role="progressbar"
@@ -897,7 +897,7 @@ export function SettingsDialog({
                   className={updateControlButtonClass}
                 >
                   <Loader2 className="size-3.5 animate-spin" />
-                  <span className="truncate">
+                  <span className="min-w-0 truncate">
                     {t("settings.updateChecking")}
                   </span>
                 </Button>
@@ -909,7 +909,7 @@ export function SettingsDialog({
                   onClick={() => void installUpdate(updateState.version)}
                 >
                   <Download className="size-3.5 shrink-0" />
-                  <span className="truncate">
+                  <span className="min-w-0 truncate">
                     {t("settings.updateReady", {
                       version: updateState.version,
                     })}
@@ -923,7 +923,7 @@ export function SettingsDialog({
                   className={updateControlButtonClass}
                 >
                   <Loader2 className="size-3.5 animate-spin" />
-                  <span className="truncate">
+                  <span className="min-w-0 truncate">
                     {t("settings.updateInstalling")}
                   </span>
                 </Button>
@@ -936,7 +936,7 @@ export function SettingsDialog({
                   onClick={() => void checkAndDownload()}
                 >
                   <CheckCircle2 className="size-3.5 shrink-0" />
-                  <span className="truncate">
+                  <span className="min-w-0 truncate">
                     {t("settings.updateLatest")}
                   </span>
                 </Button>
@@ -950,7 +950,7 @@ export function SettingsDialog({
                   onClick={() => void checkAndDownload()}
                 >
                   <AlertCircle className="size-3.5 shrink-0 text-destructive" />
-                  <span className="truncate">
+                  <span className="min-w-0 truncate">
                     {t("settings.updateFailed")}
                   </span>
                 </Button>
@@ -963,7 +963,7 @@ export function SettingsDialog({
                   onClick={() => void checkAndDownload()}
                 >
                   <RefreshCw className="size-3.5 shrink-0" />
-                  <span className="truncate">
+                  <span className="min-w-0 truncate">
                     {t("settings.updateCheck")}
                   </span>
                 </Button>
@@ -971,25 +971,27 @@ export function SettingsDialog({
             </div>
           </div>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => onOpenChange(false)}
-          disabled={saving}
-        >
-          {t("common.cancel")}
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          onClick={handleSave}
-          disabled={saving}
-          className="gap-1.5"
-        >
-          {saving && <Loader2 className="size-3.5 animate-spin" />}
-          {t("common.save")}
-        </Button>
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onOpenChange(false)}
+            disabled={saving}
+          >
+            {t("common.cancel")}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={handleSave}
+            disabled={saving}
+            className="gap-1.5"
+          >
+            {saving && <Loader2 className="size-3.5 animate-spin" />}
+            {t("common.save")}
+          </Button>
+        </div>
       </div>
     </div>
   );
