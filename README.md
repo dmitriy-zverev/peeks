@@ -20,7 +20,7 @@ while the agent works.
 All model, file and command work goes through your installed `opencode` —
 Snapcode is just a fast, convenient, minimalist interface on top of it.
 
-- Version: `0.3.2`
+- Version: `0.4.1`
 - Platform: macOS 10.15+ (Apple Silicon and Intel)
 - Interface: Russian and English, monochrome theme (white, black and shades of gray)
 - Detailed architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
@@ -94,7 +94,7 @@ hold/rollback behavior.
 
 1. **Download Snapcode** from
    [Releases](https://github.com/dmitriy-zverev/snapcode/releases) (the
-   `Snapcode_0.3.2_*.dmg` file) or build it locally (see
+   `Snapcode_0.4.1_*.dmg` file) or build it locally (see
    [Building from source](#building-from-source)). Snapcode ships its own
    pinned OpenCode engine inside the app — there is no CLI, Node.js or Homebrew
    setup step.
@@ -469,7 +469,7 @@ placeholder. It is maximally minimalist: every option has a **?** icon with a
 detailed tooltip, and long descriptions are removed from the fields.
 
 At the very bottom of the settings window the app version is shown (e.g.,
-`Version 0.3.2`).
+`Version 0.4.1`).
 
 ![Settings window](docs/screenshots/05-settings.png)
 
@@ -509,19 +509,19 @@ other hotkey, a warning appears in the header — reassign it.
 After a local build the app is here:
 
 ```bash
-open src-tauri/target/release/bundle/macos/Snapcode.app
+open src-tauri/target/universal-apple-darwin/release/bundle/macos/Snapcode.app
 ```
 
 Local build artifacts:
 
 - `src-tauri/target/universal-apple-darwin/release/bundle/macos/Snapcode.app`
-- `src-tauri/target/universal-apple-darwin/release/bundle/dmg/Snapcode_0.3.2_universal.dmg`
+- `src-tauri/target/universal-apple-darwin/release/bundle/dmg/Snapcode_0.4.1_universal.dmg`
 
 ### Requirements
 
-- macOS 10.15+ (tested on Apple Silicon).
-- [OpenCode](https://opencode.ai) CLI `v2.x` installed in `PATH` (or an
-  explicit path in Snapcode settings).
+- macOS 10.15+ (Apple Silicon or Intel).
+- The OpenCode engine is bundled inside the app; no separate CLI install is
+  required.
 
 ## Building from source
 
