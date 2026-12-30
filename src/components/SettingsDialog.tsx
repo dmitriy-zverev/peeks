@@ -10,11 +10,9 @@ import {
   Download,
   FolderOpen,
   Loader2,
-  Minus,
   Monitor,
   Moon,
   Pencil,
-  Plus,
   RefreshCw,
   RotateCcw,
   Sun,
@@ -22,6 +20,7 @@ import {
 } from "lucide-react";
 
 import { FontSelect } from "@/components/FontSelect";
+import { FontSizeSelect } from "@/components/FontSizeSelect";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -39,7 +38,6 @@ import type {
 import {
   clampFontSize,
   DEFAULT_FONT_FAMILY,
-  DEFAULT_FONT_SIZE,
   MAX_FONT_SIZE,
   MIN_FONT_SIZE,
   type Settings,
@@ -800,70 +798,29 @@ export function SettingsDialog({
           </p>
         </Field>
 
-        <Field
-          label={t("settings.font")}
-          help={t("settings.fontFamilyHint")}
-        >
-          <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              variant="outline"
-              size="icon-sm"
-              className="size-8 shrink-0"
-              aria-label={t("settings.decreaseAria")}
-              onClick={() =>
-                update("fontSize", clampFontSize(draft.fontSize - 1))
-              }
-            >
-              <Minus className="size-3.5" />
-            </Button>
-            <div className="relative">
-              <Input
-                id="settings-font-size"
-                aria-label={t("settings.fontSize")}
-                type="number"
-                min={MIN_FONT_SIZE}
-                max={MAX_FONT_SIZE}
-                step={1}
-                value={draft.fontSize}
-                onChange={(event) => {
-                  const value = event.target.valueAsNumber;
-                  if (Number.isNaN(value)) return;
-                  update("fontSize", clampFontSize(value));
-                }}
-                className="h-8 w-[78px] pr-7 text-center fs-ui-md"
-              />
-              <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 fs-ui-sm text-muted-foreground">
-                px
-              </span>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="icon-sm"
-              className="size-8 shrink-0"
-              aria-label={t("settings.increaseAria")}
-              onClick={() =>
-                update("fontSize", clampFontSize(draft.fontSize + 1))
-              }
-            >
-              <Plus className="size-3.5" />
-            </Button>
-            <span className="ml-1 flex items-center gap-1 fs-ui-sm text-muted-foreground">
-              {t("settings.fontSizeDefault", { size: DEFAULT_FONT_SIZE })}
-              <HelpHint
-                text={t("settings.fontSizeHint", {
-                  min: MIN_FONT_SIZE,
-                  max: MAX_FONT_SIZE,
-                })}
-              />
-            </span>
+        <section className="flex items-center justify-between gap-3">
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="fs-ui font-medium">{t("settings.font")}</span>
+            <HelpHint
+              text={`${t("settings.fontFamilyHint")} ${t("settings.fontSizeHint", {
+                min: MIN_FONT_SIZE,
+                max: MAX_FONT_SIZE,
+              })}`}
+            />
           </div>
-          <FontSelect
-            value={draft.fontFamily}
-            onChange={(font) => update("fontFamily", font)}
-          />
-        </Field>
+          <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5">
+            <FontSizeSelect
+              value={draft.fontSize}
+              onChange={(size) => update("fontSize", size)}
+            />
+            <div className="min-w-0 flex-1">
+              <FontSelect
+                value={draft.fontFamily}
+                onChange={(font) => update("fontFamily", font)}
+              />
+            </div>
+          </div>
+        </section>
 
         {visibleError && (
           <div className="flex items-start gap-1.5 rounded-md bg-destructive/10 px-2.5 py-2 fs-ui-sm leading-relaxed text-destructive">

@@ -119,6 +119,7 @@ pub fn run() {
             opencode::list_opencode_models,
             opencode_api::get_opencode_palette,
             opencode::get_home_dir,
+            opencode::get_default_workspace,
             opencode::resolve_workspace,
             opencode::frontend_ready,
             opencode::run_opencode,

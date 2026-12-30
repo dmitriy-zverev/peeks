@@ -64,7 +64,7 @@ export function FontSelect({ value, onChange }: FontSelectProps) {
           role="combobox"
           aria-expanded={open}
           aria-label={t("settings.fontFamily")}
-          className="mt-1.5 h-8 w-full justify-between gap-1.5 px-2.5 fs-ui-md font-normal"
+          className="h-8 w-full justify-between gap-1.5 px-2.5 fs-ui-md font-normal"
         >
           <span className={cn("truncate", !value && "text-muted-foreground")}>
             {value || t("settings.fontFamily")}

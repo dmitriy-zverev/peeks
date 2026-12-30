@@ -1697,8 +1697,37 @@ pub fn get_home_dir() -> String {
     home_dir()
 }
 
+/// Default workspace: the Snapcode project folder when it is available on this
+/// machine (development or a local build), otherwise the user's home directory.
+pub fn default_workspace() -> String {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(root) = Path::new(env!("CARGO_MANIFEST_DIR")).parent() {
+        candidates.push(root.to_path_buf());
+    }
+    let home = home_dir();
+    candidates.push(
+        PathBuf::from(&home).join("Documents/workspace/github.com/dmitriy-zverev/snapcode"),
+    );
+    for candidate in candidates {
+        if candidate.join("engine-version.json").is_file() {
+            if let Ok(resolved) = fs::canonicalize(&candidate) {
+                return resolved.to_string_lossy().into_owned();
+            }
+        }
+    }
+    home
+}
+
+#[tauri::command]
+pub fn get_default_workspace() -> String {
+    default_workspace()
+}
+
 #[tauri::command]
 pub fn resolve_workspace(path: String) -> Result<String, String> {
+    if path.trim().is_empty() {
+        return resolve_directory(&default_workspace());
+    }
     resolve_directory(&path)
 }
 
@@ -5369,5 +5398,13 @@ mod permission_tests {
         assert!(state.resolve_permission(7, "per_2", "once").is_ok());
         assert!(state.resolve_permission(7, "per_1", "once").is_ok());
         assert!(state.pending_permission().is_none());
+    }
+
+    #[test]
+    fn default_workspace_points_at_snapcode_project_when_available() {
+        let workspace = default_workspace();
+        assert!(Path::new(&workspace).join("engine-version.json").is_file());
+        let resolved = resolve_workspace(String::new()).unwrap();
+        assert_eq!(resolved, crate::opencode::resolve_directory(&workspace).unwrap());
     }
 }

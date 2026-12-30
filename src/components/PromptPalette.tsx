@@ -1,3 +1,4 @@
+import * as React from "react";
 import { AlertCircle, Sparkles, Terminal } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -122,6 +123,18 @@ export function PromptPalette({
 }: PromptPaletteProps) {
   const t = useT();
   const truncated = items.length < total;
+  const listRef = React.useRef<HTMLDivElement | null>(null);
+
+  // Keep the keyboard-selected option visible as arrows move past the fold.
+  React.useEffect(() => {
+    const list = listRef.current;
+    if (!list) return;
+    const active = list.querySelector<HTMLElement>(
+      '[role="option"][aria-selected="true"]',
+    );
+    active?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [selectedIndex, items]);
+
   return (
     <div className="flex flex-col">
       <div className="flex items-center justify-between gap-2 border-b border-border/60 px-3 py-2">
@@ -170,7 +183,11 @@ export function PromptPalette({
             : t("palette.noSkill")}
         </div>
       ) : (
-        <div className="max-h-[280px] overflow-y-auto py-1" role="listbox">
+        <div
+          ref={listRef}
+          className="max-h-[280px] overflow-y-auto py-1"
+          role="listbox"
+        >
           {items.map((item, index) => (
             <button
               key={`${item.kind}:${item.id}`}
@@ -181,14 +198,14 @@ export function PromptPalette({
               onMouseEnter={() => onHover(index)}
               onClick={() => onSelect(item)}
               className={cn(
-                "flex w-full items-start gap-2 px-3 py-1.5 text-left outline-none",
+                "flex w-full items-center gap-2 px-3 py-1.5 text-left outline-none",
                 index === selectedIndex ? "bg-muted" : "hover:bg-muted/50",
               )}
             >
               {item.kind === "command" ? (
-                <Terminal className="mt-0.5 size-3.5 shrink-0 text-primary" />
+                <Terminal className="size-3.5 shrink-0 self-center text-primary" />
               ) : (
-                <Sparkles className="mt-0.5 size-3.5 shrink-0 text-primary" />
+                <Sparkles className="size-3.5 shrink-0 self-center text-primary" />
               )}
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="truncate font-mono fs-ui-md text-foreground">

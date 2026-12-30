@@ -1444,9 +1444,13 @@ export default function App() {
       }
       if (!restored) {
         try {
-          ws = await invoke<string>("resolve_workspace", { path: home });
+          ws = await invoke<string>("resolve_workspace", { path: "" });
         } catch {
-          ws = home;
+          try {
+            ws = await invoke<string>("resolve_workspace", { path: home });
+          } catch {
+            ws = home;
+          }
         }
       }
       if (cancelledFlag) return;
@@ -3092,7 +3096,7 @@ export default function App() {
           "spotlight-card relative flex w-full flex-col overflow-hidden rounded-2xl p-2.5 transition-[filter,opacity,transform] duration-200",
           cardFillsWindow ? "h-full" : "h-auto",
           settingsOpen &&
-            "pointer-events-none scale-[0.99] select-none opacity-70 blur-[6px]",
+            "pointer-events-none scale-[0.99] select-none opacity-80 blur-[1.2px]",
           dragging && "ring-2 ring-primary/80 ring-offset-0",
         )}
       >

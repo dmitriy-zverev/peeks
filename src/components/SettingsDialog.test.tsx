@@ -169,4 +169,38 @@ describe("SettingsDialog update channel", () => {
     ).toBeInTheDocument();
     expect(await screen.findByText("Движок 2.7.0")).toBeInTheDocument();
   });
+
+  it("keeps font controls on one row without +/- and changes size via selector", async () => {
+    const { onSave } = renderDialog({}, vi.fn().mockResolvedValue(bundledStatus));
+
+    const sizeButton = await screen.findByRole("combobox", {
+      name: "Размер шрифта",
+    });
+    expect(sizeButton).toHaveTextContent("14");
+    expect(
+      screen.queryByRole("button", { name: "Увеличить размер шрифта" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Уменьшить размер шрифта" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(sizeButton);
+    fireEvent.click(await screen.findByRole("option", { name: "16 px" }));
+    expect(sizeButton).toHaveTextContent("16");
+
+    fireEvent.click(sizeButton);
+    const input = await screen.findByRole("spinbutton", {
+      name: "Размер шрифта в пикселях",
+    });
+    fireEvent.change(input, { target: { value: "18" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(sizeButton).toHaveTextContent("18");
+
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ fontSize: 18 }),
+      ),
+    );
+  });
 });

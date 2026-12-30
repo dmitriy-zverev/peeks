@@ -124,8 +124,8 @@ export default function SettingsWindow() {
     try {
       const home = await invoke<string>("get_home_dir");
       const workspace = await invoke<string>("resolve_workspace", {
-        path: loaded.defaultWorkspace || home,
-      });
+        path: loaded.defaultWorkspace || "",
+      }).catch(() => invoke<string>("resolve_workspace", { path: home }));
       const model = await invoke<string | null>("get_current_model", {
         binary: loaded.opencodePath.trim() ? loaded.opencodePath.trim() : null,
         workspace,

@@ -84,7 +84,7 @@ const en = {
   "settings.defaultWorkspace": "Default working directory",
   "settings.choose": "Choose…",
   "settings.defaultWorkspaceHint":
-    "Used on startup until you pick another folder in the current session. Empty means the home directory.",
+    "Used on startup until you pick another folder in the current session. Empty uses the Snapcode project folder on this Mac.",
   "settings.model": "Default model",
   "settings.modelHint":
     "You can also pick a model in the window header. Empty uses the current model from OpenCode settings",
@@ -116,6 +116,7 @@ const en = {
   "settings.decreaseAria": "Decrease font size",
   "settings.increaseAria": "Increase font size",
   "settings.fontSizeDefault": "default {size} px",
+  "settings.fontSizeInput": "Font size in pixels",
   "settings.fontSizeHint":
     "Size of response text, input field and UI elements ({min}–{max} px).",
   "settings.fontFamily": "Font family",
@@ -458,7 +459,7 @@ const ru: Record<TranslationKey, string> = {
   "settings.defaultWorkspace": "Рабочая директория по умолчанию",
   "settings.choose": "Выбрать…",
   "settings.defaultWorkspaceHint":
-    "Используется при запуске, пока вы не выбрали другую папку в текущей сессии. Пусто означает домашнюю директорию.",
+    "Используется при запуске, пока вы не выбрали другую папку в текущей сессии. Пусто — папка проекта Snapcode на этом Mac.",
   "settings.model": "Модель по умолчанию",
   "settings.modelHint":
     "Модель также выбирается в шапке окна. Пусто означает текущую модель из настроек OpenCode",
@@ -490,6 +491,7 @@ const ru: Record<TranslationKey, string> = {
   "settings.decreaseAria": "Уменьшить размер шрифта",
   "settings.increaseAria": "Увеличить размер шрифта",
   "settings.fontSizeDefault": "по умолчанию {size} px",
+  "settings.fontSizeInput": "Размер шрифта в пикселях",
   "settings.fontSizeHint":
     "Размер текста ответа, поля ввода и элементов интерфейса ({min}–{max} px).",
   "settings.fontFamily": "Шрифт",
