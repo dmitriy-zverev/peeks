@@ -7,6 +7,7 @@ import {
   BookOpen,
   CheckCircle2,
   CircleHelp,
+  Cpu,
   Download,
   FolderOpen,
   Loader2,
@@ -832,15 +833,31 @@ export function SettingsDialog({
 
       <div className="flex shrink-0 items-center gap-3 border-t border-border/60 px-5 py-3">
         <div className="flex min-w-0 flex-1 items-center gap-3">
-          <div className="flex min-w-0 shrink-0 flex-col leading-tight fs-ui-sm text-muted-foreground">
+          <div className="flex min-w-0 shrink-0 items-center gap-1.5 fs-ui-sm text-muted-foreground">
             <span className="truncate">
               {t("settings.version", { version: __APP_VERSION__ })}
             </span>
-            <span className="truncate">
-              {t("settings.engineVersion", {
-                version: binaryStatus?.version ?? t("engine.versionUnknown"),
-              })}
-            </span>
+            {(() => {
+              const engineVersion =
+                binaryStatus?.version ?? t("engine.versionUnknown");
+              const label = t("settings.engineVersion", {
+                version: engineVersion,
+              });
+              return (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label={label}
+                      className="relative inline-grid size-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors after:absolute after:-inset-1.5 after:content-[''] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <Cpu className="size-3.5" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">{label}</TooltipContent>
+                </Tooltip>
+              );
+            })()}
           </div>
           <div className="flex h-7 w-[240px] max-w-full items-center">
             <div className="relative flex h-7 w-full items-center overflow-hidden rounded-md">

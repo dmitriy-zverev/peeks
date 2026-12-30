@@ -167,7 +167,9 @@ describe("SettingsDialog update channel", () => {
     expect(
       await screen.findByText(`Версия ${__APP_VERSION__}`),
     ).toBeInTheDocument();
-    expect(await screen.findByText("Движок 2.7.0")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Движок 2.7.0" }),
+    ).toBeInTheDocument();
   });
 
   it("keeps font controls on one row without +/- and changes size via selector", async () => {
