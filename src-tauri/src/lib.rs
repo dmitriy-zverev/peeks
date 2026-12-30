@@ -178,6 +178,7 @@ pub fn run() {
         if let tauri::RunEvent::Exit = event {
             if let Some(state) = app_handle.try_state::<TaskState>() {
                 opencode::stop_task(&state);
+                state.shutdown_server();
             }
             if let Some(tasks) = app_handle.try_state::<tasks::TaskManager>() {
                 tasks.shutdown();

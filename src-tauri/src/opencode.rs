@@ -3,7 +3,7 @@ use std::{
     fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
@@ -39,6 +39,13 @@ pub struct TaskState {
     models_cache: Arc<Mutex<Option<(String, Vec<ModelOption>)>>>,
     chat: Arc<Mutex<ChatStore>>,
     profile_dir: PathBuf,
+    engine_server: Arc<Mutex<Option<PrivateServer>>>,
+}
+
+struct PrivateServer {
+    binary: String,
+    service: ServiceInfo,
+    child: Child,
 }
 
 struct TaskInner {
@@ -500,6 +507,7 @@ impl TaskState {
             models_cache: Arc::new(Mutex::new(None)),
             chat: Arc::new(Mutex::new(store)),
             profile_dir,
+            engine_server: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -509,6 +517,52 @@ impl TaskState {
 
     pub fn profile_dir(&self) -> PathBuf {
         self.profile_dir.clone()
+    }
+
+    /// Ensure the app-private `opencode serve` process is running for this
+    /// binary. Restarts it when the resolved binary changes or the process died.
+    pub(crate) fn server(&self, binary: &str, path_env: &str) -> Result<ServiceInfo, String> {
+        let mut guard = self.engine_server.lock().unwrap();
+        if let Some(mut existing) = guard.take() {
+            let alive = matches!(existing.child.try_wait(), Ok(None));
+            if existing.binary == binary && alive {
+                let service = existing.service.clone();
+                *guard = Some(existing);
+                return Ok(service);
+            }
+            let _ = existing.child.kill();
+            let _ = existing.child.wait();
+        }
+        let profile_dir = self.profile_dir();
+        let started = OpenCodeEngine.start_server(binary, path_env, &profile_dir)?;
+        let service = started.service.clone();
+        *guard = Some(PrivateServer {
+            binary: binary.to_string(),
+            service: service.clone(),
+            child: started.child,
+        });
+        Ok(service)
+    }
+
+    pub(crate) fn active_service(&self) -> Option<ServiceInfo> {
+        let mut guard = self.engine_server.lock().unwrap();
+        let alive = guard
+            .as_mut()
+            .map(|server| matches!(server.child.try_wait(), Ok(None)))
+            .unwrap_or(false);
+        if alive {
+            guard.as_ref().map(|server| server.service.clone())
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn shutdown_server(&self) {
+        let mut guard = self.engine_server.lock().unwrap();
+        if let Some(mut server) = guard.take() {
+            let _ = server.child.kill();
+            let _ = server.child.wait();
+        }
     }
 
     fn next_run_id(&self) -> u64 {
@@ -927,6 +981,19 @@ impl TaskState {
         save_chat_store(&store);
         CloseTabResult { active_changed }
     }
+}
+
+pub(crate) async fn ensure_service(
+    state: &TaskState,
+    binary: &str,
+    path_env: &str,
+) -> Result<ServiceInfo, String> {
+    let state = state.clone();
+    let binary = binary.to_string();
+    let path_env = path_env.to_string();
+    tauri::async_runtime::spawn_blocking(move || state.server(&binary, &path_env))
+        .await
+        .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))?
 }
 
 /// Events emitted to the frontend on the `opencode-event` channel.
@@ -1506,7 +1573,6 @@ pub fn run_opencode(
             state.inner().clone(),
             binary_path,
             path_env,
-            profile_dir,
             work_dir,
             command_name,
             prompt,
@@ -1768,7 +1834,6 @@ const SSE_EVENT_TYPES: &[&str] = &[
 struct CommandRunInput {
     binary_path: String,
     path_env: String,
-    profile_dir: PathBuf,
     work_dir: String,
     command: String,
     args_text: String,
@@ -1872,7 +1937,6 @@ fn start_command_run(
     task: TaskState,
     binary_path: String,
     path_env: String,
-    profile_dir: PathBuf,
     work_dir: String,
     command: String,
     args_text: String,
@@ -1903,7 +1967,6 @@ fn start_command_run(
     let input = CommandRunInput {
         binary_path,
         path_env,
-        profile_dir,
         work_dir,
         command,
         args_text,
@@ -2152,23 +2215,9 @@ async fn run_command_api(
     run_id: u64,
     input: CommandRunInput,
 ) -> (bool, bool, Option<String>) {
-    let binary_path = input.binary_path.clone();
-    let path_env = input.path_env.clone();
-    let profile_dir = input.profile_dir.clone();
-    let service = match tauri::async_runtime::spawn_blocking(move || {
-        OpenCodeEngine.service(&binary_path, &path_env, &profile_dir)
-    })
-    .await
-    {
-        Ok(Ok(service)) => service,
-        Ok(Err(error)) => return (false, false, Some(error)),
-        Err(error) => {
-            return (
-                false,
-                false,
-                Some(format!("Ошибка сервиса OpenCode: {error}")),
-            )
-        }
+    let service = match ensure_service(task, &input.binary_path, &input.path_env).await {
+        Ok(service) => service,
+        Err(error) => return (false, false, Some(error)),
     };
     let client = match OpenCodeEngine.http_client() {
         Ok(client) => client,
@@ -2502,14 +2551,9 @@ async fn fetch_last_exchange(
     session_id: &str,
 ) -> Result<(String, String, u32), String> {
     let path_env = state.path_env();
-    let profile_dir = state.profile_dir();
     let binary_path = OpenCodeEngine.resolve(binary.unwrap_or(""), &path_env)?.binary;
     let cwd_owned = cwd.to_string();
-    let service = tauri::async_runtime::spawn_blocking(move || {
-        OpenCodeEngine.service(&binary_path, &path_env, &profile_dir)
-    })
-    .await
-    .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
+    let service = ensure_service(state, &binary_path, &path_env).await?;
     let client = OpenCodeEngine.http_client()?;
     let value = OpenCodeEngine.fetch_json(
         &client,
@@ -2664,14 +2708,9 @@ pub async fn refresh_session_tab_titles(
         return Ok(view);
     }
     let path_env = state.path_env();
-    let profile_dir = state.profile_dir();
     let binary_path = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?.binary;
     let cwd_owned = cwd.clone();
-    let service = tauri::async_runtime::spawn_blocking(move || {
-        OpenCodeEngine.service(&binary_path, &path_env, &profile_dir)
-    })
-    .await
-    .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
+    let service = ensure_service(&state, &binary_path, &path_env).await?;
     let client = OpenCodeEngine.http_client()?;
     let value = OpenCodeEngine.fetch_json(
         &client,
@@ -2954,14 +2993,9 @@ pub async fn list_opencode_sessions(
 ) -> Result<Vec<SessionSummary>, String> {
     let state = app.state::<TaskState>().inner().clone();
     let path_env = state.path_env();
-    let profile_dir = state.profile_dir();
     let binary_path = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?.binary;
     let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
-    let service = tauri::async_runtime::spawn_blocking(move || {
-        OpenCodeEngine.service(&binary_path, &path_env, &profile_dir)
-    })
-    .await
-    .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
+    let service = ensure_service(&state, &binary_path, &path_env).await?;
     let client = OpenCodeEngine.http_client()?;
     let value = OpenCodeEngine.fetch_json(
         &client,
@@ -3053,17 +3087,12 @@ pub async fn get_session_cards(
 ) -> Result<Vec<ChatCard>, String> {
     let state = app.state::<TaskState>().inner().clone();
     let path_env = state.path_env();
-    let profile_dir = state.profile_dir();
     let binary_path = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?.binary;
     let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
     let Some(session_id) = state.chat_session(&cwd) else {
         return Ok(Vec::new());
     };
-    let service = tauri::async_runtime::spawn_blocking(move || {
-        OpenCodeEngine.service(&binary_path, &path_env, &profile_dir)
-    })
-    .await
-    .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
+    let service = ensure_service(&state, &binary_path, &path_env).await?;
     let client = OpenCodeEngine.http_client()?;
     let mut cards: Vec<ChatCard> = Vec::new();
     let mut cursor: Option<String> = None;
@@ -3341,20 +3370,12 @@ fn local_spend_stats(session_id: &str) -> (SpendStats, SpendStats) {
 }
 
 async fn fetch_go_usage(
+    state: &TaskState,
     binary: &str,
     path_env: &str,
-    profile_dir: &Path,
     cwd: &str,
 ) -> Option<GoUsage> {
-    let binary = binary.to_string();
-    let path_env = path_env.to_string();
-    let profile_dir = profile_dir.to_path_buf();
-    let service = tauri::async_runtime::spawn_blocking(move || {
-        OpenCodeEngine.service(&binary, &path_env, &profile_dir)
-    })
-    .await
-    .ok()?
-    .ok()?;
+    let service = ensure_service(state, binary, path_env).await.ok()?;
     let client = OpenCodeEngine.http_client().ok()?;
     let value = OpenCodeEngine.fetch_json(&client, &service, "/api/experimental/usage/limits", cwd)
         .await
@@ -3372,7 +3393,6 @@ pub async fn get_usage_info(
 ) -> Result<UsageInfo, String> {
     let state = app.state::<TaskState>().inner().clone();
     let path_env = state.path_env();
-    let profile_dir = state.profile_dir();
     let cwd = resolve_directory(workspace.as_deref().unwrap_or("")).unwrap_or_else(|_| home_dir());
     let session_id = state.chat_session(&cwd).unwrap_or_default();
     let binary_arg = binary.unwrap_or_default();
@@ -3380,7 +3400,7 @@ pub async fn get_usage_info(
         async {
             match OpenCodeEngine.resolve(&binary_arg, &path_env) {
                 Ok(resolved) => {
-                    fetch_go_usage(&resolved.binary, &path_env, &profile_dir, &cwd).await
+                    fetch_go_usage(&state, &resolved.binary, &path_env, &cwd).await
                 }
                 Err(_) => None,
             }
@@ -3411,14 +3431,9 @@ pub async fn select_chat_session(
     }
     let state = app.state::<TaskState>().inner().clone();
     let path_env = state.path_env();
-    let profile_dir = state.profile_dir();
     let binary_path = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?.binary;
     let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
-    let service = tauri::async_runtime::spawn_blocking(move || {
-        OpenCodeEngine.service(&binary_path, &path_env, &profile_dir)
-    })
-    .await
-    .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
+    let service = ensure_service(&state, &binary_path, &path_env).await?;
     let client = OpenCodeEngine.http_client()?;
     let value = OpenCodeEngine.fetch_json(
         &client,

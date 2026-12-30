@@ -1,7 +1,10 @@
 use std::{
+    collections::VecDeque,
     fs,
+    io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::{mpsc, Arc, Mutex},
     thread,
     time::Duration,
 };
@@ -49,6 +52,37 @@ pub struct ModelOption {
 pub struct EngineService {
     pub url: String,
     pub password: String,
+}
+
+/// A running app-private engine server process and how to reach it.
+pub struct EngineServer {
+    pub service: EngineService,
+    pub child: Child,
+}
+
+/// Extract the URL printed by `opencode serve` on startup.
+pub fn parse_server_url(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    let marker = "server listening on ";
+    let start = trimmed.find(marker)? + marker.len();
+    let url = trimmed[start..].split_whitespace().next()?;
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return None;
+    }
+    Some(url.trim_end_matches('/').to_string())
+}
+
+/// Extract the password printed by `opencode serve` on startup.
+pub fn parse_server_password(line: &str) -> Option<String> {
+    let trimmed = line.trim();
+    let marker = "server password";
+    let start = trimmed.find(marker)? + marker.len();
+    let password = trimmed[start..].trim();
+    if password.is_empty() {
+        None
+    } else {
+        Some(password.split_whitespace().next()?.to_string())
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -244,12 +278,12 @@ pub trait AgentEngine: Send + Sync {
         path_env: &str,
         profile_dir: &Path,
     ) -> Result<bool, String>;
-    fn service(
+    fn start_server(
         &self,
         binary: &str,
         path_env: &str,
         profile_dir: &Path,
-    ) -> Result<EngineService, String>;
+    ) -> Result<EngineServer, String>;
     fn spawn_run(
         &self,
         binary: &str,
@@ -293,61 +327,6 @@ impl OpenCodeEngine {
     pub async fn interrupt_session(&self, service: &EngineService, session_id: &str) {
         crate::opencode_api::interrupt_session(service, session_id).await;
     }
-
-    fn service_url(binary: &str, path_env: &str, profile_dir: &Path) -> Option<String> {
-        let mut cmd = Command::new(binary);
-        configure_engine_command(&mut cmd, path_env, profile_dir);
-        let output = cmd.args(["service", "status"]).output().ok()?;
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        stdout
-            .lines()
-            .map(str::trim)
-            .find(|line| line.starts_with("http://") || line.starts_with("https://"))
-            .map(|line| line.trim_end_matches('/').to_string())
-    }
-
-    fn end_service_url(
-        binary: &str,
-        path_env: &str,
-        profile_dir: &Path,
-    ) -> Result<String, String> {
-        let mut url = Self::service_url(binary, path_env, profile_dir);
-        if url.is_none() {
-            let mut cmd = Command::new(binary);
-            configure_engine_command(&mut cmd, path_env, profile_dir);
-            let _ = cmd.args(["service", "start"]).output();
-            for _ in 0..25 {
-                thread::sleep(Duration::from_millis(120));
-                url = Self::service_url(binary, path_env, profile_dir);
-                if url.is_some() {
-                    break;
-                }
-            }
-        }
-        url.ok_or_else(|| {
-            "Фоновый сервис OpenCode недоступен. Запустите `opencode service start`.".to_string()
-        })
-    }
-}
-
-fn config_dir() -> PathBuf {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        if !xdg.trim().is_empty() {
-            return PathBuf::from(xdg).join("opencode");
-        }
-    }
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/".to_string());
-    PathBuf::from(home).join(".config").join("opencode")
-}
-
-fn read_service_password() -> Option<String> {
-    let path = config_dir().join("service.json");
-    let text = fs::read_to_string(path).ok()?;
-    let value: Value = serde_json::from_str(&text).ok()?;
-    value
-        .get("password")
-        .and_then(Value::as_str)
-        .map(str::to_string)
 }
 
 const ENGINE_PIN: &str = include_str!("../../engine-version.json");
@@ -555,17 +534,103 @@ impl AgentEngine for OpenCodeEngine {
         Ok(parse_auth_has_credentials(&value))
     }
 
-    fn service(
+    fn start_server(
         &self,
         binary: &str,
         path_env: &str,
         profile_dir: &Path,
-    ) -> Result<EngineService, String> {
-        let url = Self::end_service_url(binary, path_env, profile_dir)?;
-        let password = read_service_password().ok_or_else(|| {
-            "Не найден пароль сервиса OpenCode (~/.config/opencode/service.json).".to_string()
-        })?;
-        Ok(EngineService { url, password })
+    ) -> Result<EngineServer, String> {
+        let mut cmd = Command::new(binary);
+        configure_engine_command(&mut cmd, path_env, profile_dir);
+        let mut child = cmd
+            .args(["serve", "--hostname", "127.0.0.1", "--port", "0"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|err| format!("Не удалось запустить сервер OpenCode: {err}"))?;
+        let Some(stdout) = child.stdout.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Не удалось захватить stdout сервера OpenCode".to_string());
+        };
+        let Some(stderr) = child.stderr.take() else {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Не удалось захватить stderr сервера OpenCode".to_string());
+        };
+
+        let stderr_tail: Arc<Mutex<VecDeque<String>>> = Arc::new(Mutex::new(VecDeque::new()));
+        let tail_err = Arc::clone(&stderr_tail);
+        thread::spawn(move || {
+            let reader = BufReader::new(stderr);
+            for line in reader.lines().map_while(Result::ok) {
+                let line = line.trim_end_matches('\r').to_string();
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let mut tail = tail_err.lock().unwrap();
+                tail.push_back(line);
+                while tail.len() > 40 {
+                    tail.pop_front();
+                }
+            }
+        });
+
+        let (tx, rx) = mpsc::channel::<Result<EngineService, String>>();
+        let tail_out = Arc::clone(&stderr_tail);
+        thread::spawn(move || {
+            let reader = BufReader::new(stdout);
+            let mut url: Option<String> = None;
+            let mut password: Option<String> = None;
+            let mut sent = false;
+            for line in reader.lines().map_while(Result::ok) {
+                if let Some(found) = parse_server_url(&line) {
+                    url = Some(found);
+                }
+                if let Some(found) = parse_server_password(&line) {
+                    password = Some(found);
+                }
+                if !sent {
+                    if let (Some(url), Some(password)) = (&url, &password) {
+                        let _ = tx.send(Ok(EngineService {
+                            url: url.clone(),
+                            password: password.clone(),
+                        }));
+                        sent = true;
+                    }
+                }
+            }
+            if !sent {
+                let detail = tail_out
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let message = if detail.trim().is_empty() {
+                    "Сервер OpenCode завершился до запуска".to_string()
+                } else {
+                    format!("Сервер OpenCode завершился до запуска: {detail}")
+                };
+                let _ = tx.send(Err(message));
+            }
+        });
+
+        match rx.recv_timeout(Duration::from_secs(20)) {
+            Ok(Ok(service)) => Ok(EngineServer { service, child }),
+            Ok(Err(message)) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(message)
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err("Сервер OpenCode не ответил вовремя".to_string())
+            }
+        }
     }
 
     fn spawn_run(
@@ -1049,5 +1114,38 @@ mod profile_tests {
             envs.get(&OsString::from("PATH")).and_then(|v| v.clone()),
             Some(OsString::from("/usr/bin:/bin"))
         );
+    }
+}
+
+#[cfg(test)]
+mod server_tests {
+    use super::*;
+
+    #[test]
+    fn parses_server_listening_url() {
+        assert_eq!(
+            parse_server_url("server listening on http://127.0.0.1:54321").as_deref(),
+            Some("http://127.0.0.1:54321")
+        );
+        assert_eq!(
+            parse_server_url("  server listening on http://127.0.0.1:9000/  ").as_deref(),
+            Some("http://127.0.0.1:9000")
+        );
+        assert_eq!(parse_server_url("server password abc"), None);
+        assert_eq!(parse_server_url("listening elsewhere"), None);
+    }
+
+    #[test]
+    fn parses_server_password() {
+        assert_eq!(
+            parse_server_password("server password s3cr3t").as_deref(),
+            Some("s3cr3t")
+        );
+        assert_eq!(
+            parse_server_password("  server password   abc123  ").as_deref(),
+            Some("abc123")
+        );
+        assert_eq!(parse_server_password("server password"), None);
+        assert_eq!(parse_server_password("server listening on http://x"), None);
     }
 }

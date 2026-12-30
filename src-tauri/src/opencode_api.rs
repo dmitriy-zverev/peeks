@@ -5,7 +5,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
 use crate::engine::{AgentEngine, OpenCodeEngine};
-use crate::opencode::{resolve_directory, TaskState};
+use crate::opencode::{ensure_service, resolve_directory, TaskState};
 
 pub type ServiceInfo = crate::engine::EngineService;
 
@@ -189,20 +189,15 @@ pub async fn get_opencode_palette(
     binary: Option<String>,
     workspace: Option<String>,
 ) -> Result<Palette, String> {
-    let (path_env, profile_dir, binary_path, cwd) = {
-        let state = app.state::<TaskState>();
+    let state = app.state::<TaskState>().inner().clone();
+    let (path_env, binary_path, cwd) = {
         let path_env = state.path_env();
-        let profile_dir = state.profile_dir();
         let binary_path = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?.binary;
         let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
-        (path_env, profile_dir, binary_path, cwd)
+        (path_env, binary_path, cwd)
     };
 
-    let service = tauri::async_runtime::spawn_blocking(move || {
-        OpenCodeEngine.service(&binary_path, &path_env, &profile_dir)
-    })
-    .await
-    .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
+    let service = ensure_service(&state, &binary_path, &path_env).await?;
 
     let client = http_client()?;
     let (commands, skills) = futures_util::try_join!(
