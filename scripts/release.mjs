@@ -24,6 +24,8 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+// GUI/launch shells on macOS often omit ~/.cargo/bin from PATH.
+process.env.PATH = `${join(homedir(), '.cargo', 'bin')}:${process.env.PATH || ''}`
 const argv = process.argv.slice(2)
 const flags = new Set(argv.filter((arg) => arg.startsWith('--')))
 const notesIdx = argv.indexOf('--notes-file')
