@@ -586,14 +586,14 @@ export function SettingsDialog({
           {binaryStatus && (
             <p
               className={cn(
-                "flex items-start gap-1.5 fs-ui-sm leading-relaxed",
+                "flex items-center gap-1.5 fs-ui-sm leading-relaxed",
                 binaryStatus.ok ? "text-muted-foreground" : "text-destructive",
               )}
             >
               {binaryStatus.ok ? (
-                <CheckCircle2 className="mt-0.5 size-3.5 shrink-0" />
+                <CheckCircle2 className="size-3.5 shrink-0" />
               ) : (
-                <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                <AlertCircle className="size-3.5 shrink-0" />
               )}
               <span className="break-all">
                 {describeBinaryStatus(binaryStatus, t)}
