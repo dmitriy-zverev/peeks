@@ -19,7 +19,10 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_notification::NotificationExt;
 
-use crate::engine::{AgentEngine, EngineRunSpec, EngineStatus, OpenCodeEngine};
+use crate::engine::{
+    ensure_managed_profile, AgentEngine, EngineRunSpec, EngineStatus, OpenCodeEngine,
+    PROFILE_DIR_NAME,
+};
 use crate::opencode_api::ServiceInfo;
 
 pub use crate::engine::ModelOption;
@@ -35,6 +38,7 @@ pub struct TaskState {
     run_counter: Arc<AtomicU64>,
     models_cache: Arc<Mutex<Option<(String, Vec<ModelOption>)>>>,
     chat: Arc<Mutex<ChatStore>>,
+    profile_dir: PathBuf,
 }
 
 struct TaskInner {
@@ -480,6 +484,8 @@ impl TaskState {
         if migrated {
             save_chat_store(&store);
         }
+        let profile_dir = data_dir.join(PROFILE_DIR_NAME);
+        let _ = ensure_managed_profile(&profile_dir);
         Self {
             inner: Arc::new(Mutex::new(TaskInner {
                 pid: None,
@@ -493,11 +499,16 @@ impl TaskState {
             run_counter: Arc::new(AtomicU64::new(0)),
             models_cache: Arc::new(Mutex::new(None)),
             chat: Arc::new(Mutex::new(store)),
+            profile_dir,
         }
     }
 
     pub fn path_env(&self) -> String {
         self.path_env.lock().unwrap().clone()
+    }
+
+    pub fn profile_dir(&self) -> PathBuf {
+        self.profile_dir.clone()
     }
 
     fn next_run_id(&self) -> u64 {
@@ -1291,6 +1302,7 @@ pub fn build_args(
     if let Some(extra) = extra_args {
         args.extend(split_shell_words(extra));
     }
+    args.push("--standalone".to_string());
     if prompt.starts_with('-') {
         args.push("--".to_string());
     }
@@ -1301,7 +1313,8 @@ pub fn build_args(
 #[tauri::command]
 pub fn check_opencode(state: State<'_, TaskState>, binary: Option<String>) -> BinaryStatus {
     let path_env = state.path_env();
-    OpenCodeEngine.status(binary.as_deref().unwrap_or(""), &path_env)
+    let profile_dir = state.profile_dir();
+    OpenCodeEngine.status(binary.as_deref().unwrap_or(""), &path_env, &profile_dir)
 }
 
 /// True when `opencode auth list --format json` reports at least one stored
@@ -1327,8 +1340,9 @@ pub fn check_opencode_auth(
     binary: Option<String>,
 ) -> Result<bool, String> {
     let path_env = state.path_env();
+    let profile_dir = state.profile_dir();
     let resolved = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?;
-    OpenCodeEngine.auth_configured(&resolved.binary, &path_env)
+    OpenCodeEngine.auth_configured(&resolved.binary, &path_env, &profile_dir)
 }
 
 #[tauri::command]
@@ -1338,9 +1352,10 @@ pub fn get_current_model(
     workspace: Option<String>,
 ) -> Result<Option<String>, String> {
     let path_env = state.path_env();
+    let profile_dir = state.profile_dir();
     let resolved = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?;
     let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
-    OpenCodeEngine.current_model(&resolved.binary, &cwd, &path_env)
+    OpenCodeEngine.current_model(&resolved.binary, &cwd, &path_env, &profile_dir)
 }
 
 #[tauri::command]
@@ -1349,12 +1364,13 @@ pub async fn list_opencode_models(
     binary: Option<String>,
     workspace: Option<String>,
 ) -> Result<Vec<ModelOption>, String> {
-    let (path_env, binary_path, cwd) = {
+    let (path_env, profile_dir, binary_path, cwd) = {
         let state = app.state::<TaskState>();
         let path_env = state.path_env();
+        let profile_dir = state.profile_dir();
         let binary_path = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?.binary;
         let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
-        (path_env, binary_path, cwd)
+        (path_env, profile_dir, binary_path, cwd)
     };
     let cache_key = format!("{binary_path}|{cwd}");
     if let Some(models) = app
@@ -1372,8 +1388,14 @@ pub async fn list_opencode_models(
     let binary_for_task = binary_path.clone();
     let cwd_for_task = cwd.clone();
     let path_env_for_task = path_env.clone();
+    let profile_for_task = profile_dir.clone();
     let models = tauri::async_runtime::spawn_blocking(move || {
-        OpenCodeEngine.models(&binary_for_task, &cwd_for_task, &path_env_for_task)
+        OpenCodeEngine.models(
+            &binary_for_task,
+            &cwd_for_task,
+            &path_env_for_task,
+            &profile_for_task,
+        )
     })
     .await
     .map_err(|err| format!("Ошибка загрузки моделей: {err}"))??;
@@ -1459,6 +1481,7 @@ pub fn run_opencode(
 
     let work_dir = resolve_directory(&cwd)?;
     let path_env = state.path_env();
+    let profile_dir = state.profile_dir();
     let binary_path = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?.binary;
     let files = files.unwrap_or_default();
     let display_prompt = display_prompt
@@ -1483,6 +1506,7 @@ pub fn run_opencode(
             state.inner().clone(),
             binary_path,
             path_env,
+            profile_dir,
             work_dir,
             command_name,
             prompt,
@@ -1512,7 +1536,8 @@ pub fn run_opencode(
         extra_args,
         session: chat_session,
     };
-    let mut child = OpenCodeEngine.spawn_run(&binary_path, &work_dir, &path_env, &spec)?;
+    let mut child =
+        OpenCodeEngine.spawn_run(&binary_path, &work_dir, &path_env, &profile_dir, &spec)?;
     let pid = child.id();
     let Some(stdout) = child.stdout.take() else {
         return Err("Не удалось захватить stdout opencode".to_string());
@@ -1743,6 +1768,7 @@ const SSE_EVENT_TYPES: &[&str] = &[
 struct CommandRunInput {
     binary_path: String,
     path_env: String,
+    profile_dir: PathBuf,
     work_dir: String,
     command: String,
     args_text: String,
@@ -1846,6 +1872,7 @@ fn start_command_run(
     task: TaskState,
     binary_path: String,
     path_env: String,
+    profile_dir: PathBuf,
     work_dir: String,
     command: String,
     args_text: String,
@@ -1876,6 +1903,7 @@ fn start_command_run(
     let input = CommandRunInput {
         binary_path,
         path_env,
+        profile_dir,
         work_dir,
         command,
         args_text,
@@ -2126,8 +2154,9 @@ async fn run_command_api(
 ) -> (bool, bool, Option<String>) {
     let binary_path = input.binary_path.clone();
     let path_env = input.path_env.clone();
+    let profile_dir = input.profile_dir.clone();
     let service = match tauri::async_runtime::spawn_blocking(move || {
-        OpenCodeEngine.service(&binary_path, &path_env)
+        OpenCodeEngine.service(&binary_path, &path_env, &profile_dir)
     })
     .await
     {
@@ -2473,10 +2502,11 @@ async fn fetch_last_exchange(
     session_id: &str,
 ) -> Result<(String, String, u32), String> {
     let path_env = state.path_env();
+    let profile_dir = state.profile_dir();
     let binary_path = OpenCodeEngine.resolve(binary.unwrap_or(""), &path_env)?.binary;
     let cwd_owned = cwd.to_string();
     let service = tauri::async_runtime::spawn_blocking(move || {
-        OpenCodeEngine.service(&binary_path, &path_env)
+        OpenCodeEngine.service(&binary_path, &path_env, &profile_dir)
     })
     .await
     .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
@@ -2634,10 +2664,11 @@ pub async fn refresh_session_tab_titles(
         return Ok(view);
     }
     let path_env = state.path_env();
+    let profile_dir = state.profile_dir();
     let binary_path = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?.binary;
     let cwd_owned = cwd.clone();
     let service = tauri::async_runtime::spawn_blocking(move || {
-        OpenCodeEngine.service(&binary_path, &path_env)
+        OpenCodeEngine.service(&binary_path, &path_env, &profile_dir)
     })
     .await
     .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
@@ -2923,10 +2954,11 @@ pub async fn list_opencode_sessions(
 ) -> Result<Vec<SessionSummary>, String> {
     let state = app.state::<TaskState>().inner().clone();
     let path_env = state.path_env();
+    let profile_dir = state.profile_dir();
     let binary_path = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?.binary;
     let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
     let service = tauri::async_runtime::spawn_blocking(move || {
-        OpenCodeEngine.service(&binary_path, &path_env)
+        OpenCodeEngine.service(&binary_path, &path_env, &profile_dir)
     })
     .await
     .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
@@ -3021,13 +3053,14 @@ pub async fn get_session_cards(
 ) -> Result<Vec<ChatCard>, String> {
     let state = app.state::<TaskState>().inner().clone();
     let path_env = state.path_env();
+    let profile_dir = state.profile_dir();
     let binary_path = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?.binary;
     let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
     let Some(session_id) = state.chat_session(&cwd) else {
         return Ok(Vec::new());
     };
     let service = tauri::async_runtime::spawn_blocking(move || {
-        OpenCodeEngine.service(&binary_path, &path_env)
+        OpenCodeEngine.service(&binary_path, &path_env, &profile_dir)
     })
     .await
     .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
@@ -3307,11 +3340,17 @@ fn local_spend_stats(session_id: &str) -> (SpendStats, SpendStats) {
     parse_local_spend(&String::from_utf8_lossy(&output.stdout))
 }
 
-async fn fetch_go_usage(binary: &str, path_env: &str, cwd: &str) -> Option<GoUsage> {
+async fn fetch_go_usage(
+    binary: &str,
+    path_env: &str,
+    profile_dir: &Path,
+    cwd: &str,
+) -> Option<GoUsage> {
     let binary = binary.to_string();
     let path_env = path_env.to_string();
+    let profile_dir = profile_dir.to_path_buf();
     let service = tauri::async_runtime::spawn_blocking(move || {
-        OpenCodeEngine.service(&binary, &path_env)
+        OpenCodeEngine.service(&binary, &path_env, &profile_dir)
     })
     .await
     .ok()?
@@ -3333,13 +3372,16 @@ pub async fn get_usage_info(
 ) -> Result<UsageInfo, String> {
     let state = app.state::<TaskState>().inner().clone();
     let path_env = state.path_env();
+    let profile_dir = state.profile_dir();
     let cwd = resolve_directory(workspace.as_deref().unwrap_or("")).unwrap_or_else(|_| home_dir());
     let session_id = state.chat_session(&cwd).unwrap_or_default();
     let binary_arg = binary.unwrap_or_default();
     let (go, spend) = futures_util::join!(
         async {
             match OpenCodeEngine.resolve(&binary_arg, &path_env) {
-                Ok(resolved) => fetch_go_usage(&resolved.binary, &path_env, &cwd).await,
+                Ok(resolved) => {
+                    fetch_go_usage(&resolved.binary, &path_env, &profile_dir, &cwd).await
+                }
                 Err(_) => None,
             }
         },
@@ -3369,10 +3411,11 @@ pub async fn select_chat_session(
     }
     let state = app.state::<TaskState>().inner().clone();
     let path_env = state.path_env();
+    let profile_dir = state.profile_dir();
     let binary_path = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?.binary;
     let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
     let service = tauri::async_runtime::spawn_blocking(move || {
-        OpenCodeEngine.service(&binary_path, &path_env)
+        OpenCodeEngine.service(&binary_path, &path_env, &profile_dir)
     })
     .await
     .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
@@ -3572,6 +3615,7 @@ mod tests {
                 "--model",
                 "provider/model",
                 "--auto",
+                "--standalone",
                 "hello"
             ]
         );
@@ -3582,7 +3626,15 @@ mod tests {
         let args = build_args("hello", &[], None, None, Some("ses_123"));
         assert_eq!(
             args,
-            vec!["run", "--format", "json", "--session", "ses_123", "hello"]
+            vec![
+                "run",
+                "--format",
+                "json",
+                "--session",
+                "ses_123",
+                "--standalone",
+                "hello"
+            ]
         );
     }
 
@@ -4325,8 +4377,10 @@ mod tests {
             prompt: "Say OK and nothing else".to_string(),
             ..EngineRunSpec::default()
         };
+        let profile_dir = std::env::temp_dir().join("snapcode-profile-smoke");
+        ensure_managed_profile(&profile_dir).expect("profile");
         let output = OpenCodeEngine
-            .spawn_run(&binary, "/tmp", &path_env, &spec)
+            .spawn_run(&binary, "/tmp", &path_env, &profile_dir, &spec)
             .expect("spawn opencode")
             .wait_with_output()
             .expect("wait for opencode");
@@ -4533,12 +4587,14 @@ mod tests {
             .expect("opencode binary in PATH")
             .binary;
         let home = home_dir();
+        let profile_dir = std::env::temp_dir().join("snapcode-profile-smoke");
+        ensure_managed_profile(&profile_dir).expect("profile");
         let current = OpenCodeEngine
-            .current_model(&binary, &home, &path_env)
+            .current_model(&binary, &home, &path_env, &profile_dir)
             .expect("current model");
         println!("current model: {current:?}");
         let models = OpenCodeEngine
-            .models(&binary, &home, &path_env)
+            .models(&binary, &home, &path_env, &profile_dir)
             .expect("model list");
         println!("models: {}", models.len());
         assert!(!models.is_empty());

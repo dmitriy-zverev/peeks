@@ -7,7 +7,7 @@ use std::{
 };
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::opencode::{
     build_args, expand_tilde, is_executable, parse_auth_has_credentials, parse_current_model,
@@ -58,6 +58,75 @@ pub struct EngineRunSpec {
     pub model: Option<String>,
     pub extra_args: Option<String>,
     pub session: Option<String>,
+}
+
+/// Directory inside Snapcode's app data that holds the managed engine profile.
+pub const PROFILE_DIR_NAME: &str = "engine-config";
+
+/// System prompt written into the managed profile for the `build` agent.
+pub const MANAGED_SYSTEM_PROMPT: &str = "You are Snapcode, a friendly and careful personal assistant. \
+Help the user get things done in plain language. Prefer read-only inspection first, keep changes \
+focused and minimal, explain consequential actions before taking them, and ask for confirmation \
+when something is ambiguous or risky.";
+
+/// Pure generator for the managed `opencode.json` profile. Rules are ordered so
+/// that explicit capabilities win over the fallback: OpenCode applies the last
+/// matching permission rule.
+pub fn managed_profile_config() -> Value {
+    json!({
+        "$schema": "https://opencode.ai/config.json",
+        "update": "disable",
+        "default_agent": "build",
+        "agents": {
+            "build": {
+                "system": MANAGED_SYSTEM_PROMPT
+            }
+        },
+        "permissions": [
+            { "action": "*", "resource": "*", "effect": "ask" },
+            { "action": "edit", "resource": "*", "effect": "ask" },
+            { "action": "shell", "resource": "*", "effect": "ask" },
+            { "action": "external_directory", "resource": "*", "effect": "ask" },
+            { "action": "execute", "resource": "*", "effect": "ask" },
+            { "action": "subagent", "resource": "*", "effect": "ask" },
+            { "action": "read", "resource": "*", "effect": "allow" },
+            { "action": "glob", "resource": "*", "effect": "allow" },
+            { "action": "grep", "resource": "*", "effect": "allow" },
+            { "action": "skill", "resource": "*", "effect": "allow" },
+            { "action": "question", "resource": "*", "effect": "allow" },
+            { "action": "webfetch", "resource": "*", "effect": "allow" },
+            { "action": "websearch", "resource": "*", "effect": "allow" }
+        ]
+    })
+}
+
+/// Serialized contents of the managed profile file.
+pub fn managed_profile_json() -> String {
+    let mut text = serde_json::to_string_pretty(&managed_profile_config())
+        .unwrap_or_else(|_| "{}".to_string());
+    text.push('\n');
+    text
+}
+
+/// Write the managed profile into `profile_dir/opencode.json`.
+pub fn ensure_managed_profile(profile_dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(profile_dir)
+        .map_err(|err| format!("Не удалось создать профиль движка: {err}"))?;
+    let path = profile_dir.join("opencode.json");
+    let contents = managed_profile_json();
+    if fs::read_to_string(&path).ok().as_deref() != Some(contents.as_str()) {
+        fs::write(&path, contents)
+            .map_err(|err| format!("Не удалось записать профиль движка: {err}"))?;
+    }
+    Ok(())
+}
+
+/// Apply PATH and the managed profile isolation variables to an engine process.
+pub fn configure_engine_command(cmd: &mut Command, path_env: &str, profile_dir: &Path) {
+    cmd.env("PATH", path_env)
+        .env("OPENCODE_CONFIG_DIR", profile_dir)
+        .env("OPENCODE_CONFIG_PROJECT_DISABLE", "1")
+        .env("OPENCODE_DISABLE_AUTOUPDATE", "1");
 }
 
 /// Engine-specific lookups needed to apply the shared resolution order.
@@ -141,23 +210,52 @@ pub fn parse_version(output: &str) -> Option<String> {
 /// auth queries, debug config, service startup and streaming runs.
 pub trait AgentEngine: Send + Sync {
     fn resolve(&self, override_path: &str, path_env: &str) -> Result<ResolvedEngine, String>;
-    fn status(&self, override_path: &str, path_env: &str) -> EngineStatus;
-    fn version(&self, binary: &str, path_env: &str) -> Option<String>;
-    fn models(&self, binary: &str, cwd: &str, path_env: &str) -> Result<Vec<ModelOption>, String>;
+    fn status(
+        &self,
+        override_path: &str,
+        path_env: &str,
+        profile_dir: &Path,
+    ) -> EngineStatus;
+    fn version(&self, binary: &str, path_env: &str, profile_dir: &Path) -> Option<String>;
+    fn models(
+        &self,
+        binary: &str,
+        cwd: &str,
+        path_env: &str,
+        profile_dir: &Path,
+    ) -> Result<Vec<ModelOption>, String>;
     fn current_model(
         &self,
         binary: &str,
         cwd: &str,
         path_env: &str,
+        profile_dir: &Path,
     ) -> Result<Option<String>, String>;
-    fn debug_config(&self, binary: &str, cwd: &str, path_env: &str) -> Result<Value, String>;
-    fn auth_configured(&self, binary: &str, path_env: &str) -> Result<bool, String>;
-    fn service(&self, binary: &str, path_env: &str) -> Result<EngineService, String>;
+    fn debug_config(
+        &self,
+        binary: &str,
+        cwd: &str,
+        path_env: &str,
+        profile_dir: &Path,
+    ) -> Result<Value, String>;
+    fn auth_configured(
+        &self,
+        binary: &str,
+        path_env: &str,
+        profile_dir: &Path,
+    ) -> Result<bool, String>;
+    fn service(
+        &self,
+        binary: &str,
+        path_env: &str,
+        profile_dir: &Path,
+    ) -> Result<EngineService, String>;
     fn spawn_run(
         &self,
         binary: &str,
         cwd: &str,
         path_env: &str,
+        profile_dir: &Path,
         spec: &EngineRunSpec,
     ) -> Result<Child, String>;
 }
@@ -196,12 +294,10 @@ impl OpenCodeEngine {
         crate::opencode_api::interrupt_session(service, session_id).await;
     }
 
-    fn service_url(binary: &str, path_env: &str) -> Option<String> {
-        let output = Command::new(binary)
-            .args(["service", "status"])
-            .env("PATH", path_env)
-            .output()
-            .ok()?;
+    fn service_url(binary: &str, path_env: &str, profile_dir: &Path) -> Option<String> {
+        let mut cmd = Command::new(binary);
+        configure_engine_command(&mut cmd, path_env, profile_dir);
+        let output = cmd.args(["service", "status"]).output().ok()?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         stdout
             .lines()
@@ -210,16 +306,19 @@ impl OpenCodeEngine {
             .map(|line| line.trim_end_matches('/').to_string())
     }
 
-    fn end_service_url(binary: &str, path_env: &str) -> Result<String, String> {
-        let mut url = Self::service_url(binary, path_env);
+    fn end_service_url(
+        binary: &str,
+        path_env: &str,
+        profile_dir: &Path,
+    ) -> Result<String, String> {
+        let mut url = Self::service_url(binary, path_env, profile_dir);
         if url.is_none() {
-            let _ = Command::new(binary)
-                .args(["service", "start"])
-                .env("PATH", path_env)
-                .output();
+            let mut cmd = Command::new(binary);
+            configure_engine_command(&mut cmd, path_env, profile_dir);
+            let _ = cmd.args(["service", "start"]).output();
             for _ in 0..25 {
                 thread::sleep(Duration::from_millis(120));
-                url = Self::service_url(binary, path_env);
+                url = Self::service_url(binary, path_env, profile_dir);
                 if url.is_some() {
                     break;
                 }
@@ -341,34 +440,44 @@ impl AgentEngine for OpenCodeEngine {
         resolve_engine(self, override_path, path_env)
     }
 
-    fn status(&self, override_path: &str, path_env: &str) -> EngineStatus {
+    fn status(
+        &self,
+        override_path: &str,
+        path_env: &str,
+        profile_dir: &Path,
+    ) -> EngineStatus {
         let resolution = self.resolve(override_path, path_env);
         let source = resolution.as_ref().ok().map(|resolved| resolved.source);
         engine_status(resolution, |binary| {
             fallback_version(
                 source.unwrap_or(EngineSource::Path),
-                self.version(binary, path_env),
+                self.version(binary, path_env, profile_dir),
             )
         })
     }
 
-    fn version(&self, binary: &str, path_env: &str) -> Option<String> {
-        let output = Command::new(binary)
-            .arg("--version")
-            .env("PATH", path_env)
-            .output()
-            .ok()?;
+    fn version(&self, binary: &str, path_env: &str, profile_dir: &Path) -> Option<String> {
+        let mut cmd = Command::new(binary);
+        configure_engine_command(&mut cmd, path_env, profile_dir);
+        let output = cmd.arg("--version").output().ok()?;
         if !output.status.success() {
             return None;
         }
         parse_version(&String::from_utf8_lossy(&output.stdout))
     }
 
-    fn models(&self, binary: &str, cwd: &str, path_env: &str) -> Result<Vec<ModelOption>, String> {
-        let output = Command::new(binary)
-            .arg("models")
+    fn models(
+        &self,
+        binary: &str,
+        cwd: &str,
+        path_env: &str,
+        profile_dir: &Path,
+    ) -> Result<Vec<ModelOption>, String> {
+        let mut cmd = Command::new(binary);
+        configure_engine_command(&mut cmd, path_env, profile_dir);
+        let output = cmd
+            .args(["models", "--standalone"])
             .current_dir(cwd)
-            .env("PATH", path_env)
             .output()
             .map_err(|err| format!("Не удалось запустить opencode: {err}"))?;
         if !output.status.success() {
@@ -389,16 +498,24 @@ impl AgentEngine for OpenCodeEngine {
         binary: &str,
         cwd: &str,
         path_env: &str,
+        profile_dir: &Path,
     ) -> Result<Option<String>, String> {
-        let value = self.debug_config(binary, cwd, path_env)?;
+        let value = self.debug_config(binary, cwd, path_env, profile_dir)?;
         Ok(parse_current_model(&value))
     }
 
-    fn debug_config(&self, binary: &str, cwd: &str, path_env: &str) -> Result<Value, String> {
-        let output = Command::new(binary)
-            .args(["debug", "config"])
+    fn debug_config(
+        &self,
+        binary: &str,
+        cwd: &str,
+        path_env: &str,
+        profile_dir: &Path,
+    ) -> Result<Value, String> {
+        let mut cmd = Command::new(binary);
+        configure_engine_command(&mut cmd, path_env, profile_dir);
+        let output = cmd
+            .args(["debug", "config", "--standalone"])
             .current_dir(cwd)
-            .env("PATH", path_env)
             .output()
             .map_err(|err| format!("Не удалось запустить opencode: {err}"))?;
         if !output.status.success() {
@@ -413,10 +530,16 @@ impl AgentEngine for OpenCodeEngine {
             .map_err(|err| format!("Некорректный ответ opencode debug config: {err}"))
     }
 
-    fn auth_configured(&self, binary: &str, path_env: &str) -> Result<bool, String> {
-        let output = Command::new(binary)
-            .args(["auth", "list", "--format", "json"])
-            .env("PATH", path_env)
+    fn auth_configured(
+        &self,
+        binary: &str,
+        path_env: &str,
+        profile_dir: &Path,
+    ) -> Result<bool, String> {
+        let mut cmd = Command::new(binary);
+        configure_engine_command(&mut cmd, path_env, profile_dir);
+        let output = cmd
+            .args(["auth", "list", "--format", "json", "--standalone"])
             .output()
             .map_err(|err| format!("Не удалось запустить opencode: {err}"))?;
         if !output.status.success() {
@@ -432,8 +555,13 @@ impl AgentEngine for OpenCodeEngine {
         Ok(parse_auth_has_credentials(&value))
     }
 
-    fn service(&self, binary: &str, path_env: &str) -> Result<EngineService, String> {
-        let url = Self::end_service_url(binary, path_env)?;
+    fn service(
+        &self,
+        binary: &str,
+        path_env: &str,
+        profile_dir: &Path,
+    ) -> Result<EngineService, String> {
+        let url = Self::end_service_url(binary, path_env, profile_dir)?;
         let password = read_service_password().ok_or_else(|| {
             "Не найден пароль сервиса OpenCode (~/.config/opencode/service.json).".to_string()
         })?;
@@ -445,6 +573,7 @@ impl AgentEngine for OpenCodeEngine {
         binary: &str,
         cwd: &str,
         path_env: &str,
+        profile_dir: &Path,
         spec: &EngineRunSpec,
     ) -> Result<Child, String> {
         let args = build_args(
@@ -454,10 +583,10 @@ impl AgentEngine for OpenCodeEngine {
             spec.extra_args.as_deref(),
             spec.session.as_deref(),
         );
-        Command::new(binary)
-            .args(&args)
+        let mut cmd = Command::new(binary);
+        configure_engine_command(&mut cmd, path_env, profile_dir);
+        cmd.args(&args)
             .current_dir(cwd)
-            .env("PATH", path_env)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -801,5 +930,124 @@ mod tests {
         assert_eq!(*resolver.calls.borrow(), vec!["bundled", "path"]);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::ffi::OsString;
+
+    fn effective_permission(config: &Value, action: &str) -> String {
+        let mut effect = "ask".to_string();
+        for rule in config["permissions"].as_array().expect("permissions array") {
+            let rule_action = rule["action"].as_str().expect("action");
+            if rule_action == "*" || rule_action == action {
+                effect = rule["effect"].as_str().expect("effect").to_string();
+            }
+        }
+        effect
+    }
+
+    #[test]
+    fn managed_profile_has_required_top_level_fields() {
+        let config = managed_profile_config();
+        assert_eq!(config["$schema"], "https://opencode.ai/config.json");
+        assert_eq!(config["update"], "disable");
+        assert_eq!(config["default_agent"], "build");
+        let system = config["agents"]["build"]["system"]
+            .as_str()
+            .expect("system prompt");
+        assert!(system.contains("Snapcode"));
+        assert!(system.to_lowercase().contains("confirm"));
+    }
+
+    #[test]
+    fn managed_profile_permission_defaults_are_safe() {
+        let config = managed_profile_config();
+        for action in [
+            "read",
+            "glob",
+            "grep",
+            "skill",
+            "question",
+            "webfetch",
+            "websearch",
+        ] {
+            assert_eq!(
+                effective_permission(&config, action),
+                "allow",
+                "{action} should be allowed"
+            );
+        }
+        for action in ["edit", "shell", "external_directory", "execute", "subagent"] {
+            assert_eq!(
+                effective_permission(&config, action),
+                "ask",
+                "{action} should require confirmation"
+            );
+        }
+        assert_eq!(effective_permission(&config, "unknown_action"), "ask");
+        let rules = config["permissions"].as_array().unwrap();
+        assert_eq!(rules.first().unwrap()["action"], "*");
+        assert_eq!(rules.first().unwrap()["effect"], "ask");
+        assert!(rules.iter().all(|rule| rule["resource"] == "*"));
+    }
+
+    #[test]
+    fn managed_profile_json_round_trips_with_newline() {
+        let text = managed_profile_json();
+        assert!(text.ends_with('\n'));
+        let parsed: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed, managed_profile_config());
+    }
+
+    #[test]
+    fn ensure_managed_profile_writes_and_updates_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "snapcode-profile-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("opencode.json"), "stale").unwrap();
+
+        ensure_managed_profile(&dir).unwrap();
+
+        let text = fs::read_to_string(dir.join("opencode.json")).unwrap();
+        let parsed: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed, managed_profile_config());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn configure_engine_command_isolates_profile() {
+        let profile = PathBuf::from("/tmp/snapcode-engine-config");
+        let mut cmd = Command::new("opencode");
+        configure_engine_command(&mut cmd, "/usr/bin:/bin", &profile);
+        let envs: HashMap<OsString, Option<OsString>> = cmd
+            .get_envs()
+            .map(|(key, value)| (key.to_os_string(), value.map(|v| v.to_os_string())))
+            .collect();
+        assert_eq!(
+            envs.get(&OsString::from("OPENCODE_CONFIG_DIR"))
+                .and_then(|v| v.clone()),
+            Some(OsString::from("/tmp/snapcode-engine-config"))
+        );
+        assert_eq!(
+            envs.get(&OsString::from("OPENCODE_CONFIG_PROJECT_DISABLE"))
+                .and_then(|v| v.clone()),
+            Some(OsString::from("1"))
+        );
+        assert_eq!(
+            envs.get(&OsString::from("OPENCODE_DISABLE_AUTOUPDATE"))
+                .and_then(|v| v.clone()),
+            Some(OsString::from("1"))
+        );
+        assert_eq!(
+            envs.get(&OsString::from("PATH")).and_then(|v| v.clone()),
+            Some(OsString::from("/usr/bin:/bin"))
+        );
     }
 }

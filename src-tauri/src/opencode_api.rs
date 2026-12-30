@@ -189,18 +189,20 @@ pub async fn get_opencode_palette(
     binary: Option<String>,
     workspace: Option<String>,
 ) -> Result<Palette, String> {
-    let (path_env, binary_path, cwd) = {
+    let (path_env, profile_dir, binary_path, cwd) = {
         let state = app.state::<TaskState>();
         let path_env = state.path_env();
+        let profile_dir = state.profile_dir();
         let binary_path = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?.binary;
         let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
-        (path_env, binary_path, cwd)
+        (path_env, profile_dir, binary_path, cwd)
     };
 
-    let service =
-        tauri::async_runtime::spawn_blocking(move || OpenCodeEngine.service(&binary_path, &path_env))
-            .await
-            .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
+    let service = tauri::async_runtime::spawn_blocking(move || {
+        OpenCodeEngine.service(&binary_path, &path_env, &profile_dir)
+    })
+    .await
+    .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
 
     let client = http_client()?;
     let (commands, skills) = futures_util::try_join!(
