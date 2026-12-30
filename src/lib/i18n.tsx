@@ -260,6 +260,7 @@ const en = {
   "model.loading": "Loading models…",
   "model.empty": "No model found",
   "model.refreshing": "Refreshing list…",
+  "model.freeBadge": "Free",
 
   "markdown.code": "code",
 
@@ -636,6 +637,7 @@ const ru: Record<TranslationKey, string> = {
   "model.loading": "Загружаем модели…",
   "model.empty": "Модель не найдена",
   "model.refreshing": "Обновляем список…",
+  "model.freeBadge": "Бесплатно",
 
   "markdown.code": "код",
 

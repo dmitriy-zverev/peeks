@@ -1,6 +1,7 @@
 import * as React from "react";
 import { Check, ChevronDown, Cpu, Loader2, Sparkles } from "lucide-react";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -17,6 +18,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { useT } from "@/lib/i18n";
+import { isFreeModel } from "@/lib/models";
 import type { ModelOption } from "@/lib/opencode";
 import { cn } from "@/lib/utils";
 
@@ -193,6 +195,14 @@ export function ModelPicker({
                         <span className="min-w-0 flex-1 truncate font-mono fs-ui-sm">
                           {item.model}
                         </span>
+                        {isFreeModel(item.id) && (
+                          <Badge
+                            variant="outline"
+                            className="h-4 shrink-0 border-primary/30 bg-primary/10 px-1.5 fs-ui-xs font-medium text-primary"
+                          >
+                            {t("model.freeBadge")}
+                          </Badge>
+                        )}
                         {selectedId === item.id && (
                           <Check className="size-3.5 shrink-0 text-primary" />
                         )}
