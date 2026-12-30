@@ -385,6 +385,7 @@ export function UsageIndicator({
   if (showGo && go) {
     const rollingPercent = Math.round(clampPercent(go.rolling.percent));
     const weeklyPercent = Math.round(clampPercent(go.weekly.percent));
+    const rollingRemaining = Math.max(0, 100 - rollingPercent);
     return (
       <Tooltip>
         <TooltipTrigger asChild>
@@ -409,16 +410,14 @@ export function UsageIndicator({
                 width={ringWidth}
               />
             </svg>
-            {hasCounter && (
-              <span
-                className={cn(
-                  "relative select-none tabular-nums leading-none",
-                  counterTextClass,
-                )}
-              >
-                {counterLabel}
-              </span>
-            )}
+            <span
+              className={cn(
+                "relative select-none tabular-nums leading-none",
+                hasCounter ? counterTextClass : "text-[11px]",
+              )}
+            >
+              {hasCounter ? counterLabel : `${rollingRemaining}%`}
+            </span>
           </span>
         </TooltipTrigger>
         <TooltipContent
