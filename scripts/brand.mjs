@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -60,9 +60,17 @@ try {
       png(art,'public/favicon.png',64)
     }
   }
-  for(const [state,opacity] of [['idle',0],['working',1],['working-alt',.35]]) {
-    const art = svg(mark('black',.8)+`<circle cx="83" cy="82" r="9" opacity="${opacity}"/>`)
-    png(art,'src-tauri/icons/tray-'+state+'.png',44)
+  png(svg(mark('black',.8)),'src-tauri/icons/tray-idle.png',44)
+  const workingSource = readFileSync(join(dir,'tray/tray-working.svg'),'utf8')
+  for(const state of ['working','done','notification']) {
+    png(readFileSync(join(dir,'tray','tray-'+state+'.svg'),'utf8'),'src-tauri/icons/tray-'+state+'.png',44)
+  }
+  // 24 frames, one full rotation: smooth menu bar spinner for the working state.
+  const frames = 24
+  for(let i=0;i<frames;i++) {
+    const deg = (360*i/frames).toFixed(1).replace(/\.0$/,'')
+    const art = workingSource.replace('translate(16.5 16)',`translate(16.5 16) rotate(${deg})`)
+    png(art,`src-tauri/icons/tray-working-${String(i).padStart(2,'0')}.png`,44)
   }
 } finally {
   rmSync(temp,{recursive:true,force:true})

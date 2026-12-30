@@ -1616,7 +1616,7 @@ pub fn run_opencode(
     task.cancelled.store(false, Ordering::SeqCst);
     task.exited.store(false, Ordering::SeqCst);
 
-    crate::tray::set_tray_working(&app, true);
+    crate::tray::set_tray_state(&app, crate::tray::TrayState::Working);
 
     let _ = app.emit("opencode-event", OpenCodeEvent::Started { run_id, pid });
 
@@ -1730,9 +1730,16 @@ pub fn run_opencode(
             }
         }
         task_wait.running.store(false, Ordering::SeqCst);
-        crate::tray::set_tray_working(&app_wait, false);
 
         let success = status.map(|s| s.success()).unwrap_or(false) && !cancelled;
+        let tray_state = if cancelled {
+            crate::tray::TrayState::Idle
+        } else if success {
+            crate::tray::TrayState::Done
+        } else {
+            crate::tray::TrayState::Notification
+        };
+        crate::tray::set_tray_state(&app_wait, tray_state);
 
         let error = if success || cancelled {
             None
@@ -1947,7 +1954,7 @@ fn start_command_run(
     task.running.store(true, Ordering::SeqCst);
     task.cancelled.store(false, Ordering::SeqCst);
     task.exited.store(false, Ordering::SeqCst);
-    crate::tray::set_tray_working(&app, true);
+    crate::tray::set_tray_state(&app, crate::tray::TrayState::Working);
     let _ = app.emit("opencode-event", OpenCodeEvent::Started { run_id, pid: 0 });
 
     let app_for_task = app.clone();
@@ -1978,7 +1985,14 @@ fn start_command_run(
         }
         task_for_async.exited.store(true, Ordering::SeqCst);
         task_for_async.running.store(false, Ordering::SeqCst);
-        crate::tray::set_tray_working(&app_for_task, false);
+        let tray_state = if cancelled_final {
+            crate::tray::TrayState::Idle
+        } else if success {
+            crate::tray::TrayState::Done
+        } else {
+            crate::tray::TrayState::Notification
+        };
+        crate::tray::set_tray_state(&app_for_task, tray_state);
         let _ = app_for_task.emit(
             "opencode-event",
             OpenCodeEvent::Done {

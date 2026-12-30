@@ -1,6 +1,6 @@
 use std::{
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
         Mutex, OnceLock,
     },
     thread,
@@ -15,10 +15,60 @@ use tauri::{
 
 use crate::opencode::{cleanup_all_temp_screenshots, stop_task, TaskState};
 
-static WORKING: AtomicBool = AtomicBool::new(false);
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TrayState {
+    Idle = 0,
+    Working = 1,
+    Done = 2,
+    Notification = 3,
+}
+
+impl TrayState {
+    fn from_u8(value: u8) -> Self {
+        match value {
+            1 => TrayState::Working,
+            2 => TrayState::Done,
+            3 => TrayState::Notification,
+            _ => TrayState::Idle,
+        }
+    }
+}
+
+static STATE: AtomicU8 = AtomicU8::new(TrayState::Idle as u8);
+static ANIM_GEN: AtomicU64 = AtomicU64::new(0);
 static LANG_EN: AtomicBool = AtomicBool::new(false);
-static PULSE_RUNNING: AtomicBool = AtomicBool::new(false);
+static ICON_LOCK: Mutex<()> = Mutex::new(());
 static TOGGLE_DISPLAY: OnceLock<Mutex<String>> = OnceLock::new();
+
+const WORKING_FRAMES: [tauri::image::Image<'static>; 24] = [
+    tauri::include_image!("./icons/tray-working-00.png"),
+    tauri::include_image!("./icons/tray-working-01.png"),
+    tauri::include_image!("./icons/tray-working-02.png"),
+    tauri::include_image!("./icons/tray-working-03.png"),
+    tauri::include_image!("./icons/tray-working-04.png"),
+    tauri::include_image!("./icons/tray-working-05.png"),
+    tauri::include_image!("./icons/tray-working-06.png"),
+    tauri::include_image!("./icons/tray-working-07.png"),
+    tauri::include_image!("./icons/tray-working-08.png"),
+    tauri::include_image!("./icons/tray-working-09.png"),
+    tauri::include_image!("./icons/tray-working-10.png"),
+    tauri::include_image!("./icons/tray-working-11.png"),
+    tauri::include_image!("./icons/tray-working-12.png"),
+    tauri::include_image!("./icons/tray-working-13.png"),
+    tauri::include_image!("./icons/tray-working-14.png"),
+    tauri::include_image!("./icons/tray-working-15.png"),
+    tauri::include_image!("./icons/tray-working-16.png"),
+    tauri::include_image!("./icons/tray-working-17.png"),
+    tauri::include_image!("./icons/tray-working-18.png"),
+    tauri::include_image!("./icons/tray-working-19.png"),
+    tauri::include_image!("./icons/tray-working-20.png"),
+    tauri::include_image!("./icons/tray-working-21.png"),
+    tauri::include_image!("./icons/tray-working-22.png"),
+    tauri::include_image!("./icons/tray-working-23.png"),
+];
+/// 24 frames at 25 fps: one full rotation per ~0.96 s, smooth and cheap.
+const WORKING_FRAME_DELAY: Duration = Duration::from_millis(40);
 
 const TRAY_ID: &str = "main-tray";
 const DEFAULT_TOGGLE_ACCELERATOR: &str = "CommandOrControl+Shift+Space";
@@ -190,7 +240,7 @@ pub fn update_tray_shortcuts(app: AppHandle, toggle: String, screenshot: String)
         *display = pretty_shortcut(&toggle);
     }
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_tooltip(Some(tooltip_for(WORKING.load(Ordering::SeqCst))));
+        let _ = tray.set_tooltip(Some(tooltip_for(current_state() == TrayState::Working)));
     }
 }
 
@@ -229,7 +279,7 @@ pub fn set_app_language(app: AppHandle, language: String) {
         let _ = items.quit.set_text(if en { "Quit" } else { "Выход" });
     }
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_tooltip(Some(tooltip_for(WORKING.load(Ordering::SeqCst))));
+        let _ = tray.set_tooltip(Some(tooltip_for(current_state() == TrayState::Working)));
     }
     if let Some(window) = app.get_webview_window("settings") {
         let _ = window.set_title(if en {
@@ -240,48 +290,67 @@ pub fn set_app_language(app: AppHandle, language: String) {
     }
 }
 
-/// Switch the tray icon between idle and a pulsing "working in background" state.
-pub fn set_tray_working(app: &AppHandle, working: bool) {
-    WORKING.store(working, Ordering::SeqCst);
+fn current_state() -> TrayState {
+    TrayState::from_u8(STATE.load(Ordering::SeqCst))
+}
+
+fn static_icon(state: TrayState) -> tauri::image::Image<'static> {
+    match state {
+        TrayState::Working => WORKING_FRAMES[0].clone(),
+        TrayState::Done => tauri::include_image!("./icons/tray-done.png"),
+        TrayState::Notification => tauri::include_image!("./icons/tray-notification.png"),
+        TrayState::Idle => tauri::include_image!("./icons/tray-idle.png"),
+    }
+}
+
+/// Apply the icon for `state`. Caller must hold `ICON_LOCK`.
+fn apply_state_locked(app: &AppHandle, state: TrayState) {
     let Some(tray) = app.tray_by_id(TRAY_ID) else {
         return;
     };
-
     // `set_icon` resets the macOS template flag (the icon would render as solid
     // black pixels, invisible on a dark menu bar). Always use the templated
     // setter so macOS tints the icon like the system status items.
-    if !working {
-        let _ = tray.set_icon_templated(Some(tauri::include_image!("./icons/tray-idle.png")));
-        let _ = tray.set_tooltip(Some(tooltip_for(false)));
+    let _ = tray.set_icon_templated(Some(static_icon(state)));
+    let _ = tray.set_tooltip(Some(tooltip_for(state == TrayState::Working)));
+}
+
+/// Switch the tray icon between idle, working (animated), done and notification.
+pub fn set_tray_state(app: &AppHandle, state: TrayState) {
+    {
+        let _guard = ICON_LOCK.lock().unwrap();
+        STATE.store(state as u8, Ordering::SeqCst);
+        apply_state_locked(app, state);
+    }
+
+    if state != TrayState::Working {
         return;
     }
 
-    let _ = tray.set_icon_templated(Some(tauri::include_image!("./icons/tray-working.png")));
-    let _ = tray.set_tooltip(Some(tooltip_for(true)));
-
-    if PULSE_RUNNING.swap(true, Ordering::SeqCst) {
-        return;
-    }
-
+    let generation = ANIM_GEN.fetch_add(1, Ordering::SeqCst) + 1;
     let app = app.clone();
     thread::spawn(move || {
-        let mut alt = true;
-        while WORKING.load(Ordering::SeqCst) {
-            if let Some(tray) = app.tray_by_id(TRAY_ID) {
-                let image = if alt {
-                    tauri::include_image!("./icons/tray-working-alt.png")
-                } else {
-                    tauri::include_image!("./icons/tray-working.png")
-                };
-                let _ = tray.set_icon_templated(Some(image));
+        let mut frame = 1usize;
+        loop {
+            thread::sleep(WORKING_FRAME_DELAY);
+            let _guard = ICON_LOCK.lock().unwrap();
+            if ANIM_GEN.load(Ordering::SeqCst) != generation
+                || STATE.load(Ordering::SeqCst) != TrayState::Working as u8
+            {
+                break;
             }
-            alt = !alt;
-            thread::sleep(Duration::from_millis(550));
+            if let Some(tray) = app.tray_by_id(TRAY_ID) {
+                let _ = tray.set_icon_templated(Some(WORKING_FRAMES[frame].clone()));
+            }
+            frame = (frame + 1) % WORKING_FRAMES.len();
         }
-        if let Some(tray) = app.tray_by_id(TRAY_ID) {
-            let _ = tray.set_icon_templated(Some(tauri::include_image!("./icons/tray-idle.png")));
-            let _ = tray.set_tooltip(Some(tooltip_for(false)));
-        }
-        PULSE_RUNNING.store(false, Ordering::SeqCst);
     });
+}
+
+/// Return to the idle icon once the user has seen a finished/notification state.
+pub fn acknowledge_tray_state(app: &AppHandle) {
+    let state = current_state();
+    if matches!(state, TrayState::Done | TrayState::Notification) {
+        set_tray_state(app, TrayState::Idle);
+    }
 }

@@ -295,6 +295,7 @@ pub fn show(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
+    crate::tray::acknowledge_tray_state(app);
     position_window(&window, None);
     let window_for_main = window.clone();
     let _ = app.run_on_main_thread(move || {
