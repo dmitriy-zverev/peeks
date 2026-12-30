@@ -1,16 +1,13 @@
-use std::{path::PathBuf, process::Command, thread, time::Duration};
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
 
-use crate::opencode::{resolve_binary, resolve_directory, TaskState};
+use crate::engine::{AgentEngine, OpenCodeEngine};
+use crate::opencode::{resolve_directory, TaskState};
 
-#[derive(Debug, Clone)]
-pub struct ServiceInfo {
-    pub url: String,
-    pub password: String,
-}
+pub type ServiceInfo = crate::engine::EngineService;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct CommandOption {
@@ -29,66 +26,6 @@ pub struct SkillOption {
 pub struct Palette {
     pub commands: Vec<CommandOption>,
     pub skills: Vec<SkillOption>,
-}
-
-pub fn config_dir() -> PathBuf {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
-        if !xdg.trim().is_empty() {
-            return PathBuf::from(xdg).join("opencode");
-        }
-    }
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/".to_string());
-    PathBuf::from(home).join(".config").join("opencode")
-}
-
-fn service_url(binary: &str, path_env: &str) -> Option<String> {
-    let output = Command::new(binary)
-        .args(["service", "status"])
-        .env("PATH", path_env)
-        .output()
-        .ok()?;
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    stdout
-        .lines()
-        .map(str::trim)
-        .find(|line| line.starts_with("http://") || line.starts_with("https://"))
-        .map(|line| line.trim_end_matches('/').to_string())
-}
-
-fn read_service_password() -> Option<String> {
-    let path = config_dir().join("service.json");
-    let text = std::fs::read_to_string(path).ok()?;
-    let value: Value = serde_json::from_str(&text).ok()?;
-    value
-        .get("password")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-}
-
-/// Locate the OpenCode background service (starting it if needed) and read its
-/// Basic-auth password. `opencode run` uses the same shared service by default.
-pub fn ensure_service(binary: &str, path_env: &str) -> Result<ServiceInfo, String> {
-    let mut url = service_url(binary, path_env);
-    if url.is_none() {
-        let _ = Command::new(binary)
-            .args(["service", "start"])
-            .env("PATH", path_env)
-            .output();
-        for _ in 0..25 {
-            thread::sleep(Duration::from_millis(120));
-            url = service_url(binary, path_env);
-            if url.is_some() {
-                break;
-            }
-        }
-    }
-    let url = url.ok_or_else(|| {
-        "Фоновый сервис OpenCode недоступен. Запустите `opencode service start`.".to_string()
-    })?;
-    let password = read_service_password().ok_or_else(|| {
-        "Не найден пароль сервиса OpenCode (~/.config/opencode/service.json).".to_string()
-    })?;
-    Ok(ServiceInfo { url, password })
 }
 
 pub fn http_client() -> Result<reqwest::Client, String> {
@@ -227,7 +164,9 @@ pub async fn fetch_commands(
     service: &ServiceInfo,
     cwd: &str,
 ) -> Result<Vec<CommandOption>, String> {
-    let value = fetch_json(client, service, "/api/command", cwd).await?;
+    let value = OpenCodeEngine
+        .fetch_json(client, service, "/api/command", cwd)
+        .await?;
     Ok(parse_commands(&value))
 }
 
@@ -236,7 +175,9 @@ pub async fn fetch_skills(
     service: &ServiceInfo,
     cwd: &str,
 ) -> Result<Vec<SkillOption>, String> {
-    let value = fetch_json(client, service, "/api/skill", cwd).await?;
+    let value = OpenCodeEngine
+        .fetch_json(client, service, "/api/skill", cwd)
+        .await?;
     Ok(parse_skills(&value))
 }
 
@@ -251,13 +192,13 @@ pub async fn get_opencode_palette(
     let (path_env, binary_path, cwd) = {
         let state = app.state::<TaskState>();
         let path_env = state.path_env();
-        let binary_path = resolve_binary(binary.as_deref().unwrap_or(""), &path_env)?;
+        let binary_path = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?.binary;
         let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
         (path_env, binary_path, cwd)
     };
 
     let service =
-        tauri::async_runtime::spawn_blocking(move || ensure_service(&binary_path, &path_env))
+        tauri::async_runtime::spawn_blocking(move || OpenCodeEngine.service(&binary_path, &path_env))
             .await
             .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
 

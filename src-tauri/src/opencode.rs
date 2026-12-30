@@ -19,7 +19,10 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_notification::NotificationExt;
 
-use crate::opencode_api::{self, ServiceInfo};
+use crate::engine::{AgentEngine, EngineRunSpec, EngineStatus, OpenCodeEngine};
+use crate::opencode_api::ServiceInfo;
+
+pub use crate::engine::ModelOption;
 
 /// Shared state of the single background OpenCode task.
 #[derive(Clone)]
@@ -962,19 +965,7 @@ pub enum OpenCodeEvent {
     },
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct BinaryStatus {
-    pub ok: bool,
-    pub path: Option<String>,
-    pub message: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ModelOption {
-    pub id: String,
-    pub provider: String,
-    pub model: String,
-}
+pub type BinaryStatus = EngineStatus;
 
 fn model_ref_to_string(value: &Value) -> Option<String> {
     match value {
@@ -1066,54 +1057,6 @@ pub fn parse_models_output(stdout: &str) -> Vec<ModelOption> {
         });
     }
     models
-}
-
-pub fn get_current_model_blocking(
-    binary_path: &str,
-    cwd: &str,
-    path_env: &str,
-) -> Result<Option<String>, String> {
-    let output = Command::new(binary_path)
-        .args(["debug", "config"])
-        .current_dir(cwd)
-        .env("PATH", path_env)
-        .output()
-        .map_err(|err| format!("Не удалось запустить opencode: {err}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            "Не удалось прочитать конфигурацию OpenCode".to_string()
-        } else {
-            stderr
-        });
-    }
-    let value: Value = serde_json::from_slice(&output.stdout)
-        .map_err(|err| format!("Некорректный ответ opencode debug config: {err}"))?;
-    Ok(parse_current_model(&value))
-}
-
-pub fn list_models_blocking(
-    binary_path: &str,
-    cwd: &str,
-    path_env: &str,
-) -> Result<Vec<ModelOption>, String> {
-    let output = Command::new(binary_path)
-        .arg("models")
-        .current_dir(cwd)
-        .env("PATH", path_env)
-        .output()
-        .map_err(|err| format!("Не удалось запустить opencode: {err}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            "Не удалось получить список моделей OpenCode".to_string()
-        } else {
-            stderr
-        });
-    }
-    Ok(parse_models_output(&String::from_utf8_lossy(
-        &output.stdout,
-    )))
 }
 
 /// Translate one NDJSON line from `opencode run --format json` into UI events.
@@ -1236,14 +1179,14 @@ pub fn resolve_directory(input: &str) -> Result<String, String> {
     Ok(canonical.to_string_lossy().into_owned())
 }
 
-fn is_executable(path: &Path) -> bool {
+pub(crate) fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     path.metadata()
         .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
         .unwrap_or(false)
 }
 
-fn search_in_path(name: &str, path_env: &str) -> Option<String> {
+pub(crate) fn search_in_path(name: &str, path_env: &str) -> Option<String> {
     let mut dirs: Vec<String> = path_env
         .split(':')
         .filter(|s| !s.is_empty())
@@ -1266,30 +1209,6 @@ fn search_in_path(name: &str, path_env: &str) -> Option<String> {
         }
     }
     None
-}
-
-/// Find the `opencode` binary via an explicit override or a login-shell PATH.
-pub fn resolve_binary(override_path: &str, path_env: &str) -> Result<String, String> {
-    let override_path = override_path.trim();
-    if !override_path.is_empty() {
-        let expanded = expand_tilde(override_path);
-        if expanded.contains('/') {
-            let path = Path::new(&expanded);
-            return if is_executable(path) {
-                Ok(expanded)
-            } else {
-                Err(format!(
-                    "Бинарник opencode не найден или не исполняемый: {expanded}"
-                ))
-            };
-        }
-        return search_in_path(override_path, path_env)
-            .ok_or_else(|| format!("Бинарник «{override_path}» не найден в PATH"));
-    }
-    search_in_path("opencode", path_env).ok_or_else(|| {
-        "opencode не найден в PATH. Установите OpenCode или укажите путь к бинарнику в настройках."
-            .to_string()
-    })
 }
 
 /// Minimal POSIX-like word splitting for the "extra CLI flags" setting.
@@ -1382,18 +1301,7 @@ pub fn build_args(
 #[tauri::command]
 pub fn check_opencode(state: State<'_, TaskState>, binary: Option<String>) -> BinaryStatus {
     let path_env = state.path_env();
-    match resolve_binary(binary.as_deref().unwrap_or(""), &path_env) {
-        Ok(path) => BinaryStatus {
-            ok: true,
-            path: Some(path),
-            message: None,
-        },
-        Err(message) => BinaryStatus {
-            ok: false,
-            path: None,
-            message: Some(message),
-        },
-    }
+    OpenCodeEngine.status(binary.as_deref().unwrap_or(""), &path_env)
 }
 
 /// True when `opencode auth list --format json` reports at least one stored
@@ -1413,33 +1321,14 @@ pub fn parse_auth_has_credentials(value: &Value) -> bool {
         .unwrap_or(false)
 }
 
-pub fn has_auth_blocking(binary_path: &str, path_env: &str) -> Result<bool, String> {
-    let output = Command::new(binary_path)
-        .args(["auth", "list", "--format", "json"])
-        .env("PATH", path_env)
-        .output()
-        .map_err(|err| format!("Не удалось запустить opencode: {err}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(if stderr.is_empty() {
-            "Не удалось проверить авторизацию OpenCode".to_string()
-        } else {
-            stderr
-        });
-    }
-    let value: Value = serde_json::from_slice(&output.stdout)
-        .map_err(|err| format!("Некорректный ответ opencode auth list: {err}"))?;
-    Ok(parse_auth_has_credentials(&value))
-}
-
 #[tauri::command]
 pub fn check_opencode_auth(
     state: State<'_, TaskState>,
     binary: Option<String>,
 ) -> Result<bool, String> {
     let path_env = state.path_env();
-    let binary_path = resolve_binary(binary.as_deref().unwrap_or(""), &path_env)?;
-    has_auth_blocking(&binary_path, &path_env)
+    let resolved = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?;
+    OpenCodeEngine.auth_configured(&resolved.binary, &path_env)
 }
 
 #[tauri::command]
@@ -1449,9 +1338,9 @@ pub fn get_current_model(
     workspace: Option<String>,
 ) -> Result<Option<String>, String> {
     let path_env = state.path_env();
-    let binary_path = resolve_binary(binary.as_deref().unwrap_or(""), &path_env)?;
+    let resolved = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?;
     let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
-    get_current_model_blocking(&binary_path, &cwd, &path_env)
+    OpenCodeEngine.current_model(&resolved.binary, &cwd, &path_env)
 }
 
 #[tauri::command]
@@ -1463,7 +1352,7 @@ pub async fn list_opencode_models(
     let (path_env, binary_path, cwd) = {
         let state = app.state::<TaskState>();
         let path_env = state.path_env();
-        let binary_path = resolve_binary(binary.as_deref().unwrap_or(""), &path_env)?;
+        let binary_path = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?.binary;
         let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
         (path_env, binary_path, cwd)
     };
@@ -1484,7 +1373,7 @@ pub async fn list_opencode_models(
     let cwd_for_task = cwd.clone();
     let path_env_for_task = path_env.clone();
     let models = tauri::async_runtime::spawn_blocking(move || {
-        list_models_blocking(&binary_for_task, &cwd_for_task, &path_env_for_task)
+        OpenCodeEngine.models(&binary_for_task, &cwd_for_task, &path_env_for_task)
     })
     .await
     .map_err(|err| format!("Ошибка загрузки моделей: {err}"))??;
@@ -1570,7 +1459,7 @@ pub fn run_opencode(
 
     let work_dir = resolve_directory(&cwd)?;
     let path_env = state.path_env();
-    let binary_path = resolve_binary(binary.as_deref().unwrap_or(""), &path_env)?;
+    let binary_path = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?.binary;
     let files = files.unwrap_or_default();
     let display_prompt = display_prompt
         .map(|value| value.trim().to_string())
@@ -1616,29 +1505,14 @@ pub fn run_opencode(
     }
 
     let chat_session = task.chat_session(&work_dir);
-    let args = build_args(
-        &prompt,
-        &files,
-        model.as_deref(),
-        extra_args.as_deref(),
-        chat_session.as_deref(),
-    );
-
-    let mut command = Command::new(&binary_path);
-    command
-        .args(&args)
-        .current_dir(&work_dir)
-        .env("PATH", &path_env)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let mut child = match command.spawn() {
-        Ok(child) => child,
-        Err(err) => {
-            return Err(format!("Не удалось запустить opencode: {err}"));
-        }
+    let spec = EngineRunSpec {
+        prompt,
+        files: files.clone(),
+        model,
+        extra_args,
+        session: chat_session,
     };
+    let mut child = OpenCodeEngine.spawn_run(&binary_path, &work_dir, &path_env, &spec)?;
     let pid = child.id();
     let Some(stdout) = child.stdout.take() else {
         return Err("Не удалось захватить stdout opencode".to_string());
@@ -2253,7 +2127,7 @@ async fn run_command_api(
     let binary_path = input.binary_path.clone();
     let path_env = input.path_env.clone();
     let service = match tauri::async_runtime::spawn_blocking(move || {
-        opencode_api::ensure_service(&binary_path, &path_env)
+        OpenCodeEngine.service(&binary_path, &path_env)
     })
     .await
     {
@@ -2267,7 +2141,7 @@ async fn run_command_api(
             )
         }
     };
-    let client = match opencode_api::http_client() {
+    let client = match OpenCodeEngine.http_client() {
         Ok(client) => client,
         Err(error) => return (false, false, Some(error)),
     };
@@ -2350,7 +2224,7 @@ async fn run_command_api(
     }
 
     if task.cancelled.load(Ordering::SeqCst) {
-        opencode_api::interrupt_session(&service, &session_id).await;
+        OpenCodeEngine.interrupt_session(&service, &session_id).await;
         return (false, true, None);
     }
 
@@ -2368,7 +2242,7 @@ async fn run_command_api(
     {
         Ok(response) => response,
         Err(error) => {
-            opencode_api::interrupt_session(&service, &session_id).await;
+            OpenCodeEngine.interrupt_session(&service, &session_id).await;
             return (
                 false,
                 false,
@@ -2380,7 +2254,7 @@ async fn run_command_api(
     };
     if !sse_response.status().is_success() {
         let status = sse_response.status().as_u16();
-        opencode_api::interrupt_session(&service, &session_id).await;
+        OpenCodeEngine.interrupt_session(&service, &session_id).await;
         return (
             false,
             false,
@@ -2416,14 +2290,14 @@ async fn run_command_api(
     {
         Ok(response) => response,
         Err(error) => {
-            opencode_api::interrupt_session(&service, &session_id).await;
+            OpenCodeEngine.interrupt_session(&service, &session_id).await;
             return (false, false, Some(format!("OpenCode API: {error}")));
         }
     };
     let command_status = command_response.status();
     if !command_status.is_success() {
         let body = command_response.text().await.unwrap_or_default();
-        opencode_api::interrupt_session(&service, &session_id).await;
+        OpenCodeEngine.interrupt_session(&service, &session_id).await;
         return (
             false,
             false,
@@ -2542,7 +2416,7 @@ pub fn stop_task(state: &TaskState) {
 
     if let Some((session_id, service)) = api_session {
         tauri::async_runtime::spawn(async move {
-            opencode_api::interrupt_session(&service, &session_id).await;
+            OpenCodeEngine.interrupt_session(&service, &session_id).await;
         });
         return;
     }
@@ -2599,15 +2473,15 @@ async fn fetch_last_exchange(
     session_id: &str,
 ) -> Result<(String, String, u32), String> {
     let path_env = state.path_env();
-    let binary_path = resolve_binary(binary.unwrap_or(""), &path_env)?;
+    let binary_path = OpenCodeEngine.resolve(binary.unwrap_or(""), &path_env)?.binary;
     let cwd_owned = cwd.to_string();
     let service = tauri::async_runtime::spawn_blocking(move || {
-        opencode_api::ensure_service(&binary_path, &path_env)
+        OpenCodeEngine.service(&binary_path, &path_env)
     })
     .await
     .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
-    let client = opencode_api::http_client()?;
-    let value = opencode_api::fetch_json(
+    let client = OpenCodeEngine.http_client()?;
+    let value = OpenCodeEngine.fetch_json(
         &client,
         &service,
         &format!("/api/session/{session_id}/message?order=desc&limit=50"),
@@ -2760,15 +2634,15 @@ pub async fn refresh_session_tab_titles(
         return Ok(view);
     }
     let path_env = state.path_env();
-    let binary_path = resolve_binary(binary.as_deref().unwrap_or(""), &path_env)?;
+    let binary_path = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?.binary;
     let cwd_owned = cwd.clone();
     let service = tauri::async_runtime::spawn_blocking(move || {
-        opencode_api::ensure_service(&binary_path, &path_env)
+        OpenCodeEngine.service(&binary_path, &path_env)
     })
     .await
     .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
-    let client = opencode_api::http_client()?;
-    let value = opencode_api::fetch_json(
+    let client = OpenCodeEngine.http_client()?;
+    let value = OpenCodeEngine.fetch_json(
         &client,
         &service,
         "/api/session?parentID=null&archived=false&order=desc&limit=200",
@@ -3049,15 +2923,15 @@ pub async fn list_opencode_sessions(
 ) -> Result<Vec<SessionSummary>, String> {
     let state = app.state::<TaskState>().inner().clone();
     let path_env = state.path_env();
-    let binary_path = resolve_binary(binary.as_deref().unwrap_or(""), &path_env)?;
+    let binary_path = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?.binary;
     let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
     let service = tauri::async_runtime::spawn_blocking(move || {
-        opencode_api::ensure_service(&binary_path, &path_env)
+        OpenCodeEngine.service(&binary_path, &path_env)
     })
     .await
     .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
-    let client = opencode_api::http_client()?;
-    let value = opencode_api::fetch_json(
+    let client = OpenCodeEngine.http_client()?;
+    let value = OpenCodeEngine.fetch_json(
         &client,
         &service,
         "/api/session?parentID=null&archived=false&order=desc&limit=200",
@@ -3147,17 +3021,17 @@ pub async fn get_session_cards(
 ) -> Result<Vec<ChatCard>, String> {
     let state = app.state::<TaskState>().inner().clone();
     let path_env = state.path_env();
-    let binary_path = resolve_binary(binary.as_deref().unwrap_or(""), &path_env)?;
+    let binary_path = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?.binary;
     let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
     let Some(session_id) = state.chat_session(&cwd) else {
         return Ok(Vec::new());
     };
     let service = tauri::async_runtime::spawn_blocking(move || {
-        opencode_api::ensure_service(&binary_path, &path_env)
+        OpenCodeEngine.service(&binary_path, &path_env)
     })
     .await
     .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
-    let client = opencode_api::http_client()?;
+    let client = OpenCodeEngine.http_client()?;
     let mut cards: Vec<ChatCard> = Vec::new();
     let mut cursor: Option<String> = None;
     for _ in 0..20 {
@@ -3167,7 +3041,7 @@ pub async fn get_session_cards(
         } else {
             params.push(("order", "asc"));
         }
-        let value = match opencode_api::fetch_json_query(
+        let value = match OpenCodeEngine.fetch_json_query(
             &client,
             &service,
             &format!("/api/session/{session_id}/message"),
@@ -3437,13 +3311,13 @@ async fn fetch_go_usage(binary: &str, path_env: &str, cwd: &str) -> Option<GoUsa
     let binary = binary.to_string();
     let path_env = path_env.to_string();
     let service = tauri::async_runtime::spawn_blocking(move || {
-        opencode_api::ensure_service(&binary, &path_env)
+        OpenCodeEngine.service(&binary, &path_env)
     })
     .await
     .ok()?
     .ok()?;
-    let client = opencode_api::http_client().ok()?;
-    let value = opencode_api::fetch_json(&client, &service, "/api/experimental/usage/limits", cwd)
+    let client = OpenCodeEngine.http_client().ok()?;
+    let value = OpenCodeEngine.fetch_json(&client, &service, "/api/experimental/usage/limits", cwd)
         .await
         .ok()?;
     parse_go_usage(&value)
@@ -3464,8 +3338,8 @@ pub async fn get_usage_info(
     let binary_arg = binary.unwrap_or_default();
     let (go, spend) = futures_util::join!(
         async {
-            match resolve_binary(&binary_arg, &path_env) {
-                Ok(binary_path) => fetch_go_usage(&binary_path, &path_env, &cwd).await,
+            match OpenCodeEngine.resolve(&binary_arg, &path_env) {
+                Ok(resolved) => fetch_go_usage(&resolved.binary, &path_env, &cwd).await,
                 Err(_) => None,
             }
         },
@@ -3495,15 +3369,15 @@ pub async fn select_chat_session(
     }
     let state = app.state::<TaskState>().inner().clone();
     let path_env = state.path_env();
-    let binary_path = resolve_binary(binary.as_deref().unwrap_or(""), &path_env)?;
+    let binary_path = OpenCodeEngine.resolve(binary.as_deref().unwrap_or(""), &path_env)?.binary;
     let cwd = resolve_directory(workspace.as_deref().unwrap_or(""))?;
     let service = tauri::async_runtime::spawn_blocking(move || {
-        opencode_api::ensure_service(&binary_path, &path_env)
+        OpenCodeEngine.service(&binary_path, &path_env)
     })
     .await
     .map_err(|err| format!("Ошибка запуска сервиса OpenCode: {err}"))??;
-    let client = opencode_api::http_client()?;
-    let value = opencode_api::fetch_json(
+    let client = OpenCodeEngine.http_client()?;
+    let value = OpenCodeEngine.fetch_json(
         &client,
         &service,
         &format!("/api/session/{session_id}/message?order=desc&limit=50"),
@@ -4443,14 +4317,19 @@ mod tests {
     #[ignore]
     fn real_opencode_smoke() {
         let path_env = std::env::var("PATH").unwrap_or_default();
-        let binary = resolve_binary("", &path_env).expect("opencode binary in PATH");
-        let args = build_args("Say OK and nothing else", &[], None, None, None);
-        let output = Command::new(&binary)
-            .args(&args)
-            .current_dir("/tmp")
-            .env("PATH", &path_env)
-            .output()
-            .expect("spawn opencode");
+        let binary = OpenCodeEngine
+            .resolve("", &path_env)
+            .expect("opencode binary in PATH")
+            .binary;
+        let spec = EngineRunSpec {
+            prompt: "Say OK and nothing else".to_string(),
+            ..EngineRunSpec::default()
+        };
+        let output = OpenCodeEngine
+            .spawn_run(&binary, "/tmp", &path_env, &spec)
+            .expect("spawn opencode")
+            .wait_with_output()
+            .expect("wait for opencode");
         assert!(
             output.status.success(),
             "opencode failed: {}",
@@ -4649,11 +4528,18 @@ mod tests {
     #[ignore]
     fn real_models_smoke() {
         let path_env = std::env::var("PATH").unwrap_or_default();
-        let binary = resolve_binary("", &path_env).expect("opencode binary in PATH");
+        let binary = OpenCodeEngine
+            .resolve("", &path_env)
+            .expect("opencode binary in PATH")
+            .binary;
         let home = home_dir();
-        let current = get_current_model_blocking(&binary, &home, &path_env).expect("current model");
+        let current = OpenCodeEngine
+            .current_model(&binary, &home, &path_env)
+            .expect("current model");
         println!("current model: {current:?}");
-        let models = list_models_blocking(&binary, &home, &path_env).expect("model list");
+        let models = OpenCodeEngine
+            .models(&binary, &home, &path_env)
+            .expect("model list");
         println!("models: {}", models.len());
         assert!(!models.is_empty());
     }

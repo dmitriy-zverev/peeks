@@ -1,3 +1,4 @@
+mod engine;
 mod fonts;
 mod opencode;
 mod opencode_api;
