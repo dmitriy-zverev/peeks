@@ -1,6 +1,6 @@
 [package]
 name = "peeks"
-version = "0.4.1"
+version = "0.4.2"
 description = "Spotlight-style macOS client for OpenCode"
 authors = ["dmitriy-zverev"]
 edition = "2021"

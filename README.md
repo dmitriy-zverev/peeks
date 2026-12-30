@@ -21,7 +21,7 @@ No separate OpenCode CLI install is needed: Peeks ships a checksum-verified
 sidecar (`v2.7.0`), starts an app-private local server in the background, and
 keeps its configuration isolated from global and project OpenCode configs.
 
-- Version: `0.4.1`
+- Version: `0.4.2`
 - Platform: macOS 10.15+ (Apple Silicon and Intel)
 - Interface: Russian and English, monochrome theme (white, black and shades of gray)
 - Detailed architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
@@ -501,7 +501,7 @@ through a skeleton placeholder. It is maximally minimalist: every option has a
 fields.
 
 At the very bottom of the settings window the app version is shown (`Version
-0.4.1`); hover the CPU icon next to it to see the bundled engine version
+0.4.2`); hover the CPU icon next to it to see the bundled engine version
 (`Engine 2.7.0`).
 
 ![Settings window](docs/screenshots/05-settings.png)
@@ -550,7 +550,7 @@ open src-tauri/target/universal-apple-darwin/release/bundle/macos/Peeks.app
 Local build artifacts:
 
 - `src-tauri/target/universal-apple-darwin/release/bundle/macos/Peeks.app`
-- `src-tauri/target/universal-apple-darwin/release/bundle/dmg/Peeks_0.4.1_universal.dmg`
+- `src-tauri/target/universal-apple-darwin/release/bundle/dmg/Peeks_0.4.2_universal.dmg`
 
 ### Requirements
 
