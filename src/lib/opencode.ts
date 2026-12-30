@@ -5,6 +5,17 @@ import {
   type TranslationKey,
 } from "@/lib/i18n";
 
+export interface PermissionRequest {
+  run_id: number;
+  request_id: string;
+  action: string;
+  resources: string[];
+  message: string | null;
+  target: string;
+}
+
+export type PermissionDecision = "once" | "always" | "reject";
+
 export type OpenCodeEvent =
   | { kind: "started"; run_id: number; pid: number }
   | { kind: "text"; run_id: number; part_id: string; text: string }
@@ -20,6 +31,7 @@ export type OpenCodeEvent =
   | { kind: "log"; run_id: number; line: string }
   | { kind: "stderr"; run_id: number; line: string }
   | { kind: "error"; run_id: number; message: string }
+  | ({ kind: "permission_requested" } & PermissionRequest)
   | {
       kind: "done";
       run_id: number;

@@ -174,7 +174,7 @@ const en = {
     "Connect an OpenCode provider or subscription and choose a model. The token is stored locally.",
   "setup.authCommandLabel": "Sign in from a terminal:",
   "setup.authHint":
-    "After signing in, click “Check again”. Local models and custom providers are configured in ~/.config/opencode/opencode.json.",
+    "After signing in, click “Check again”. Snapcode manages its own engine profile, so your global ~/.config/opencode does not affect the assistant.",
   "setup.step3Title": "Verify in Snapcode",
   "setup.step3Hint":
     "Click “Check again”. When ready, the guide closes and you can send your first prompt. / commands and @ skills are picked up automatically.",
@@ -350,6 +350,21 @@ const en = {
   "task.recurDaily": "Daily at {time}",
   "task.recurWeekdaysStandard": "Weekdays at {time}",
   "task.recurWeekdaysList": "{days} at {time}",
+  "permission.title": "Confirmation required",
+  "permission.description":
+    "OpenCode wants to do something that needs your approval.",
+  "permission.actionLabel": "Action",
+  "permission.targetLabel": "Target",
+  "permission.reasonLabel": "Reason",
+  "permission.action.edit": "Edit files",
+  "permission.action.shell": "Run a shell command",
+  "permission.action.external_directory": "Access another directory",
+  "permission.action.execute": "Execute an action",
+  "permission.action.subagent": "Run a sub-agent",
+  "permission.action.unknown": "Perform an action",
+  "permission.allowOnce": "Allow once",
+  "permission.allowSession": "Allow for session",
+  "permission.deny": "Deny",
 } as const;
 
 export type TranslationKey = keyof typeof en;
@@ -526,7 +541,7 @@ const ru: Record<TranslationKey, string> = {
     "Подключите провайдера или подписку OpenCode и выберите модель. Токен сохранится локально.",
   "setup.authCommandLabel": "Войти в терминале:",
   "setup.authHint":
-    "После входа нажмите «Проверить снова». Локальные модели и нестандартные провайдеры настраиваются в ~/.config/opencode/opencode.json.",
+    "После входа нажмите «Проверить снова». Snapcode управляет профилем движка сам, поэтому глобальный ~/.config/opencode не влияет на ассистента.",
   "setup.step3Title": "Проверьте в Snapcode",
   "setup.step3Hint":
     "Нажмите «Проверить снова». Если всё готово, гайд закроется и можно отправлять первый запрос. Команды / и скиллы @ подхватятся автоматически.",
@@ -702,6 +717,21 @@ const ru: Record<TranslationKey, string> = {
   "task.recurDaily": "Ежедневно в {time}",
   "task.recurWeekdaysStandard": "По будням в {time}",
   "task.recurWeekdaysList": "{days} в {time}",
+  "permission.title": "Требуется подтверждение",
+  "permission.description":
+    "OpenCode хочет выполнить действие, которое требует вашего разрешения.",
+  "permission.actionLabel": "Действие",
+  "permission.targetLabel": "Объект",
+  "permission.reasonLabel": "Причина",
+  "permission.action.edit": "Изменение файлов",
+  "permission.action.shell": "Выполнение команды",
+  "permission.action.external_directory": "Доступ к другой папке",
+  "permission.action.execute": "Выполнение действия",
+  "permission.action.subagent": "Запуск субагента",
+  "permission.action.unknown": "Выполнение действия",
+  "permission.allowOnce": "Разрешить один раз",
+  "permission.allowSession": "Разрешить на сессию",
+  "permission.deny": "Запретить",
 };
 
 export const translations: Record<Language, Record<TranslationKey, string>> = {

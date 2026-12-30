@@ -33,6 +33,7 @@ import { SessionTabs } from "@/components/SessionTabs";
 import { TasksPopover } from "@/components/TasksPopover";
 import { CopyButton } from "@/components/CopyButton";
 import { ModelPicker } from "@/components/ModelPicker";
+import { PermissionDialog } from "@/components/PermissionDialog";
 import { PromptInput } from "@/components/PromptInput";
 import { SetupGuide } from "@/components/SetupGuide";
 import {
@@ -78,6 +79,8 @@ import {
   type CommandOption,
   type ModelOption,
   type OpenCodeEvent,
+  type PermissionDecision,
+  type PermissionRequest,
   type ChatCard,
   type Palette,
   type RunPhase,
@@ -193,6 +196,8 @@ export default function App() {
   const [dragging, setDragging] = React.useState(false);
   const [toast, setToast] = React.useState<string | null>(null);
   const [setupGuideOpen, setSetupGuideOpen] = React.useState(false);
+  const [pendingPermission, setPendingPermission] =
+    React.useState<PermissionRequest | null>(null);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [updateAvailable, setUpdateAvailable] = React.useState<string | null>(
     null,
@@ -283,6 +288,8 @@ export default function App() {
   const suppressBlurUntilRef = React.useRef(0);
   const capturingRef = React.useRef(false);
   const activeRunIdRef = React.useRef<number | null>(null);
+  const pendingPermissionRef = React.useRef<PermissionRequest | null>(null);
+  pendingPermissionRef.current = pendingPermission;
   const partsRef = React.useRef<{ id: string; text: string }[]>([]);
   const partsFlushTimerRef = React.useRef<number | null>(null);
   const partsDirtyRef = React.useRef(false);
@@ -457,6 +464,7 @@ export default function App() {
     setRunning(false);
     setStopping(false);
     setPhase("idle");
+    setPendingPermission(null);
   }, []);
 
   const showToast = React.useCallback((message: string) => {
@@ -1623,6 +1631,17 @@ export default function App() {
     if (ev.kind === "started") {
       activeRunIdRef.current = ev.run_id;
     }
+    if (ev.kind === "permission_requested") {
+      setPendingPermission({
+        run_id: ev.run_id,
+        request_id: ev.request_id,
+        action: ev.action,
+        resources: ev.resources,
+        message: ev.message,
+        target: ev.target,
+      });
+      return;
+    }
 
     const backgroundScheduled =
       scheduledActiveRef.current &&
@@ -1640,6 +1659,7 @@ export default function App() {
 
     switch (ev.kind) {
       case "started":
+        setPendingPermission(null);
         break;
       case "step_start":
         setPhase("thinking");
@@ -1662,9 +1682,11 @@ export default function App() {
         break;
       }
       case "error":
+        setPendingPermission(null);
         setError(ev.message);
         break;
       case "done":
+        setPendingPermission(null);
         if (partsFlushTimerRef.current !== null) {
           window.clearTimeout(partsFlushTimerRef.current);
           partsFlushTimerRef.current = null;
@@ -1828,7 +1850,7 @@ export default function App() {
     const handler = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.isComposing) return;
       const overlay = document.querySelector(
-        '[data-slot="dialog-content"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="tooltip-content"]',
+        '[data-slot="dialog-content"], [data-slot="permission-dialog"], [data-slot="popover-content"], [data-slot="dropdown-menu-content"], [data-slot="tooltip-content"]',
       );
       if (overlay) return;
       event.preventDefault();
@@ -1902,7 +1924,8 @@ export default function App() {
   // layout (open_menu_space/close_menu_space) so the card never moves when a
   // dropdown is opened. Settings live in a separate modal window.
   const anyMenuOpen = openMenu !== null;
-  const chatExpanded = hasResponse || setupGuideOpen;
+  const chatExpanded =
+    hasResponse || setupGuideOpen || pendingPermission !== null;
   const cardFillsWindow = chatExpanded;
 
   const compactHeight =
@@ -2339,6 +2362,7 @@ export default function App() {
     setError(null);
     setCancelled(false);
     setStopping(false);
+    setPendingPermission(null);
     setRunning(true);
     setPhase("thinking");
     scrollResponseToTop();
@@ -2401,8 +2425,27 @@ export default function App() {
     tr,
   ]);
 
+  const handlePermissionDecision = React.useCallback(
+    async (decision: PermissionDecision) => {
+      const request = pendingPermissionRef.current;
+      setPendingPermission(null);
+      if (!request) return;
+      try {
+        await invoke("reply_permission", {
+          runId: request.run_id,
+          requestId: request.request_id,
+          decision,
+        });
+      } catch (err) {
+        showToast(describeError(err));
+      }
+    },
+    [showToast],
+  );
+
   const stopTask = React.useCallback(async () => {
     if (!running || stopping) return;
+    setPendingPermission(null);
     setStopping(true);
     try {
       await invoke("stop_opencode");
@@ -2572,6 +2615,7 @@ export default function App() {
       setSentAttachmentCount(0);
       setError(null);
       setCancelled(false);
+      setPendingPermission(null);
       setRunning(true);
       setStopping(false);
       setPhase("thinking");
@@ -3580,6 +3624,13 @@ export default function App() {
               {t("app.dropOverlay")}
             </div>
           </div>
+        )}
+
+        {pendingPermission && (
+          <PermissionDialog
+            request={pendingPermission}
+            onDecision={(decision) => void handlePermissionDecision(decision)}
+          />
         )}
 
         {/* Transient toast */}

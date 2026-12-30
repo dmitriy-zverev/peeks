@@ -71,7 +71,7 @@ function StatusRow({
 }
 
 function shellQuotePath(path: string): string {
-  return /\s/.test(path) ? `"${path}"` : path;
+  return `"${path.replace(/(["\\])/g, "\\$1")}"`;
 }
 
 export function SetupGuide({

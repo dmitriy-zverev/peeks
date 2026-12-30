@@ -34,4 +34,53 @@ describe("SetupGuide", () => {
     expect(text).not.toMatch(/opencode\.ai\/install/i);
     expect(text).not.toMatch(/Homebrew/i);
   });
+
+  it("shows a quoted resolved binary path for auth login and no global config hint", () => {
+    const { container } = render(
+      <I18nProvider lang="ru">
+        <SetupGuide
+          binaryOk={true}
+          binaryMessage={null}
+          binaryPath="/Applications/My App/opencode"
+          binarySource="bundled"
+          binaryVersion="2.7.0"
+          authOk={false}
+          currentModel={null}
+          checking={false}
+          onRecheck={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+
+    expect(
+      screen.getByText('"/Applications/My App/opencode" auth login'),
+    ).toBeInTheDocument();
+    const text = container.textContent ?? "";
+    expect(text).not.toContain("настраиваются в ~/.config/opencode");
+    expect(text).toContain("Snapcode управляет профилем движка");
+  });
+
+  it("falls back to plain opencode auth login when no binary path is resolved", () => {
+    render(
+      <I18nProvider lang="en">
+        <SetupGuide
+          binaryOk={false}
+          binaryMessage="not found"
+          binaryPath={null}
+          binarySource={null}
+          binaryVersion={null}
+          authOk={false}
+          currentModel={null}
+          checking={false}
+          onRecheck={vi.fn()}
+          onOpenSettings={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+
+    expect(screen.getByText("opencode auth login")).toBeInTheDocument();
+  });
 });
