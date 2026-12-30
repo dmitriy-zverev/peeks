@@ -12,6 +12,7 @@ import {
 import {
   isPermissionGranted,
   requestPermission,
+  sendNotification,
 } from "@tauri-apps/plugin-notification";
 import {
   AlertTriangle,
@@ -2537,6 +2538,26 @@ export default function App() {
       scheduledRunIdRef.current = null;
       activeRunIdRef.current = null;
       if (task) {
+        const windowVisible = await getCurrentWindow()
+          .isVisible()
+          .catch(() => false);
+        const otherWorkspace = workspaceRef.current !== task.workspace;
+        if (!windowVisible || otherWorkspace) {
+          const prompt =
+            task.prompt.length > 80
+              ? `${task.prompt.slice(0, 77)}…`
+              : task.prompt;
+          try {
+            sendNotification({
+              title: "Snapcode",
+              body: tr(success ? "task.notifySuccess" : "task.notifyFailure", {
+                prompt,
+              }),
+            });
+          } catch {
+            // Notifications are optional — ignore permission errors.
+          }
+        }
         try {
           await invoke("complete_task_run", {
             taskId: task.id,
@@ -2550,7 +2571,7 @@ export default function App() {
       void loadTasks();
       processScheduledRef.current();
     },
-    [loadTasks],
+    [loadTasks, tr],
   );
 
   finishScheduledRef.current = (success, error) => {
@@ -2587,6 +2608,7 @@ export default function App() {
         binary: settingsRef.current.opencodePath.trim() || null,
         command: null,
         skills: null,
+        notify: false,
       });
     } catch (err) {
       const message = describeError(err);

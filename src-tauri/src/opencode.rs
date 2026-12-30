@@ -501,7 +501,7 @@ impl TaskState {
         self.run_counter.fetch_add(1, Ordering::SeqCst) + 1
     }
 
-    fn is_running(&self) -> bool {
+    pub(crate) fn is_running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
     }
 
@@ -1521,7 +1521,9 @@ pub fn run_opencode(
     binary: Option<String>,
     command: Option<String>,
     skills: Option<Vec<String>>,
+    notify: Option<bool>,
 ) -> Result<u64, String> {
+    let notify = notify.unwrap_or(true);
     let command_name = command
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
@@ -1563,6 +1565,7 @@ pub fn run_opencode(
             files,
             model,
             skills,
+            notify,
         );
     }
 
@@ -1789,7 +1792,7 @@ pub fn run_opencode(
             },
         );
 
-        if !cancelled {
+        if notify && !cancelled {
             let window_visible = app_wait
                 .get_webview_window("main")
                 .and_then(|w| w.is_visible().ok())
@@ -1940,6 +1943,7 @@ fn start_command_run(
     files: Vec<String>,
     model: Option<String>,
     skills: Vec<String>,
+    notify: bool,
 ) -> Result<u64, String> {
     let run_id = task.next_run_id();
     {
@@ -2003,7 +2007,7 @@ fn start_command_run(
                 error: if cancelled_final { None } else { error },
             },
         );
-        if !cancelled_final {
+        if notify && !cancelled_final {
             let window_visible = app_for_task
                 .get_webview_window("main")
                 .and_then(|w| w.is_visible().ok())
@@ -4612,5 +4616,39 @@ mod tests {
         let models = list_models_blocking(&binary, &home, &path_env).expect("model list");
         println!("models: {}", models.len());
         assert!(!models.is_empty());
+    }
+
+    #[test]
+    fn background_scheduled_run_persists_only_in_its_own_workspace_chat() {
+        let dir = temp_state_dir("background_chat");
+        let state = TaskState::new(String::new(), dir.clone());
+
+        // User's visible workspace has its own prompt/answer.
+        state.chat_start_exchange("/tmp/ws-active", 1, "active prompt", 0);
+        state.chat_update_outcome("/tmp/ws-active", 1, "active answer".into(), false, None);
+
+        // A scheduled run executes against another workspace.
+        state.chat_start_exchange("/tmp/ws-task", 2, "scheduled prompt", 0);
+        state.chat_update_outcome("/tmp/ws-task", 2, "scheduled answer".into(), false, None);
+
+        let active = state.chat_view("/tmp/ws-active").unwrap();
+        assert_eq!(active.user_prompt, "active prompt");
+        assert_eq!(active.response, "active answer");
+
+        let task = state.chat_view("/tmp/ws-task").unwrap();
+        assert_eq!(task.user_prompt, "scheduled prompt");
+        assert_eq!(task.response, "scheduled answer");
+
+        // Both survive a backend restart independently.
+        let reloaded = TaskState::new(String::new(), dir.clone());
+        assert_eq!(
+            reloaded.chat_view("/tmp/ws-active").unwrap().response,
+            "active answer"
+        );
+        assert_eq!(
+            reloaded.chat_view("/tmp/ws-task").unwrap().response,
+            "scheduled answer"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

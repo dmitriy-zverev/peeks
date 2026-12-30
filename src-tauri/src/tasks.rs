@@ -17,6 +17,15 @@ use tauri::{AppHandle, Emitter, State};
 /// Upper bound on the number of stored scheduled tasks.
 pub const MAX_TASKS: usize = 200;
 
+/// Upper bound for a single condition-variable sleep. Sleep/wake and system
+/// clock changes can move wall-clock deadlines relative to a relative wait;
+/// re-checking at most once a minute keeps deadlines accurate without a busy
+/// or per-second polling loop (and is skipped entirely when no task is pending).
+pub const MAX_SCHEDULER_WAIT_MS: u64 = 60_000;
+
+/// Emits the lightweight `task-due` notification to the frontend.
+type DueCallback = Box<dyn Fn(serde_json::Value) + Send>;
+
 static NEXT_TASK_ID: AtomicU64 = AtomicU64::new(1);
 
 pub fn now_millis() -> i64 {
@@ -609,6 +618,13 @@ pub struct TaskManager {
 
 impl TaskManager {
     pub fn new(app: AppHandle, data_dir: PathBuf) -> Self {
+        let emitter: DueCallback = Box::new(move |payload| {
+            let _ = app.emit("task-due", payload);
+        });
+        Self::new_with_emitter(data_dir, emitter)
+    }
+
+    fn new_with_emitter(data_dir: PathBuf, emitter: DueCallback) -> Self {
         let store = Arc::new(Mutex::new(TaskStore::new(data_dir)));
         let wake = Arc::new((Mutex::new(0u64), Condvar::new()));
         let shutdown = Arc::new(AtomicBool::new(false));
@@ -618,7 +634,7 @@ impl TaskManager {
         let handle = thread::Builder::new()
             .name("snapcode-scheduler".to_string())
             .spawn(move || {
-                scheduler_loop(app, worker_store, worker_wake, worker_shutdown);
+                scheduler_loop(emitter, worker_store, worker_wake, worker_shutdown);
             })
             .ok();
         TaskManager {
@@ -689,6 +705,15 @@ impl TaskManager {
         self.with_store(|store| store.claim_due(now))
     }
 
+    /// Refuse to claim while another OpenCode run owns the single run slot.
+    /// The due task stays untouched and will be claimed after the run finishes.
+    pub fn claim_due_if_idle(&self, busy: bool, now: i64) -> Option<ScheduledTask> {
+        if busy {
+            return None;
+        }
+        self.claim_due(now)
+    }
+
     pub fn complete(
         &self,
         id: &str,
@@ -717,38 +742,95 @@ impl Drop for TaskManager {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SchedulerWait {
+    /// Due work was already announced; wait for a mutation/claim or shutdown.
+    UntilMutation,
+    /// Wait up to this bound or until a mutation wakes the worker.
+    Sleep(Duration),
+    /// No pending tasks at all; wait indefinitely for a mutation/shutdown.
+    Idle,
+}
+
+fn scheduler_wait(has_due: bool, earliest_future: Option<i64>, now: i64) -> SchedulerWait {
+    if has_due {
+        return SchedulerWait::UntilMutation;
+    }
+    match earliest_future {
+        Some(at) => {
+            let remaining = at.saturating_sub(now).max(0) as u64;
+            SchedulerWait::Sleep(Duration::from_millis(
+                remaining.min(MAX_SCHEDULER_WAIT_MS),
+            ))
+        }
+        None => SchedulerWait::Idle,
+    }
+}
+
+/// Pure scheduler tick: computes which due tasks still need a notification and
+/// how long the worker should sleep. Kept separate from threads and AppHandle
+/// so catch-up/dedup/clock-change behaviour is unit-testable.
+struct SchedulerCore {
+    notified: HashMap<String, i64>,
+}
+
+impl SchedulerCore {
+    fn new() -> Self {
+        SchedulerCore {
+            notified: HashMap::new(),
+        }
+    }
+
+    fn tick(&mut self, store: &TaskStore, now: i64) -> (Option<Vec<String>>, SchedulerWait) {
+        let (due, earliest_future) = store.due_and_earliest(now);
+        let due_map: HashMap<String, i64> = due.iter().cloned().collect();
+        self.notified
+            .retain(|id, at| due_map.get(id) == Some(at));
+        let newly_due: Vec<String> = due
+            .iter()
+            .filter(|(id, _)| !self.notified.contains_key(id))
+            .map(|(id, _)| id.clone())
+            .collect();
+        if !newly_due.is_empty() {
+            for (id, at) in &due {
+                self.notified.insert(id.clone(), *at);
+            }
+        }
+        let wait = scheduler_wait(!due.is_empty(), earliest_future, now);
+        (
+            if newly_due.is_empty() {
+                None
+            } else {
+                Some(newly_due)
+            },
+            wait,
+        )
+    }
+}
+
 fn scheduler_loop(
-    app: AppHandle,
+    emit_due: DueCallback,
     store: Arc<Mutex<TaskStore>>,
     wake: Arc<(Mutex<u64>, Condvar)>,
     shutdown: Arc<AtomicBool>,
 ) {
-    let mut notified: HashMap<String, i64> = HashMap::new();
+    let mut core = SchedulerCore::new();
     loop {
         if shutdown.load(Ordering::SeqCst) {
             break;
         }
         let generation = { *wake.0.lock().unwrap() };
         let now = now_millis();
-        let (due, earliest_future) = { store.lock().unwrap().due_and_earliest(now) };
-
-        let due_map: HashMap<String, i64> = due.iter().cloned().collect();
-        notified.retain(|id, at| due_map.get(id) == Some(at));
-
-        let newly_due: Vec<String> = due
-            .iter()
-            .filter(|(id, _)| !notified.contains_key(id))
-            .map(|(id, _)| id.clone())
-            .collect();
-        if !newly_due.is_empty() {
-            for (id, at) in &due {
-                notified.insert(id.clone(), *at);
-            }
+        let (newly_due, wait) = {
+            let store = store.lock().unwrap();
+            core.tick(&store, now)
+        };
+        if let Some(ids) = newly_due {
             let payload = serde_json::json!({
-                "task_ids": newly_due,
+                "task_ids": ids,
                 "due_at": now,
             });
-            let _ = app.emit("task-due", payload);
+            emit_due(payload);
         }
 
         let (lock, condvar) = &*wake;
@@ -757,21 +839,16 @@ fn scheduler_loop(
             break;
         }
         if *generation_now == generation {
-            if due.is_empty() {
-                if let Some(at) = earliest_future {
-                    let remaining = at.saturating_sub(now_millis()).max(0) as u64;
-                    drop(
-                        condvar
-                            .wait_timeout(generation_now, Duration::from_millis(remaining))
-                            .unwrap(),
-                    );
-                } else {
+            match wait {
+                SchedulerWait::UntilMutation => {
                     drop(condvar.wait(generation_now).unwrap());
                 }
-            } else {
-                // Due tasks were already announced and nothing changed yet;
-                // sleep until a mutation (claim/create/complete) or shutdown.
-                drop(condvar.wait(generation_now).unwrap());
+                SchedulerWait::Sleep(duration) => {
+                    drop(condvar.wait_timeout(generation_now, duration).unwrap());
+                }
+                SchedulerWait::Idle => {
+                    drop(condvar.wait(generation_now).unwrap());
+                }
             }
         }
     }
@@ -819,8 +896,11 @@ pub fn delete_task(state: State<'_, TaskManager>, task_id: String) -> Result<(),
 }
 
 #[tauri::command]
-pub fn claim_due_task(state: State<'_, TaskManager>) -> Option<ScheduledTask> {
-    state.claim_due(now_millis())
+pub fn claim_due_task(
+    state: State<'_, TaskManager>,
+    task_state: State<'_, crate::opencode::TaskState>,
+) -> Option<ScheduledTask> {
+    state.claim_due_if_idle(task_state.is_running(), now_millis())
 }
 
 #[tauri::command]
@@ -1383,6 +1463,7 @@ mod tests {
 
     #[test]
     fn update_changes_prompt_and_schedule_and_persists() {
+        with_tz(|| {
         let dir = temp_dir("update");
         let mut store = TaskStore::new(dir.clone());
         let task = store
@@ -1440,6 +1521,7 @@ mod tests {
             "task_schedule_invalid"
         );
         let _ = std::fs::remove_dir_all(&dir);
+        });
     }
 
     #[test]
@@ -1520,6 +1602,156 @@ mod tests {
 
         let reloaded = TaskStore::new(dir.clone());
         assert!(reloaded.list().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn mock_manager(dir: PathBuf) -> (TaskManager, Arc<Mutex<Vec<Value>>>) {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&events);
+        let emitter: DueCallback = Box::new(move |payload| {
+            sink.lock().unwrap().push(payload);
+        });
+        (TaskManager::new_with_emitter(dir, emitter), events)
+    }
+
+    #[test]
+    fn scheduler_wait_is_bounded_and_never_polls_idle() {
+        assert_eq!(scheduler_wait(false, None, 1_000), SchedulerWait::Idle);
+        assert_eq!(
+            scheduler_wait(false, Some(11_000), 1_000),
+            SchedulerWait::Sleep(Duration::from_millis(10_000))
+        );
+        assert_eq!(
+            scheduler_wait(false, Some(10_000_000), 1_000),
+            SchedulerWait::Sleep(Duration::from_millis(MAX_SCHEDULER_WAIT_MS))
+        );
+        assert_eq!(
+            scheduler_wait(true, Some(11_000), 10_000),
+            SchedulerWait::UntilMutation
+        );
+    }
+
+    #[test]
+    fn scheduler_core_announces_due_once_even_if_claim_is_missed_then_claims_once() {
+        let dir = temp_dir("core_catchup");
+        let mut store = TaskStore::new(dir.clone());
+        let task = store
+            .create("late".into(), "/tmp/ws".into(), once(5_000), 1_000)
+            .unwrap();
+        let mut core = SchedulerCore::new();
+
+        // Event is emitted before any listener exists; repeated ticks do not spam.
+        let (newly, wait) = core.tick(&store, 50_000);
+        assert_eq!(newly, Some(vec![task.id.clone()]));
+        assert_eq!(wait, SchedulerWait::UntilMutation);
+        let (newly, _) = core.tick(&store, 50_001);
+        assert_eq!(newly, None);
+
+        // Startup claim catches the overdue occurrence exactly once.
+        let claimed = store.claim_due(50_000).expect("overdue task");
+        assert_eq!(claimed.id, task.id);
+        assert!(store.claim_due(50_000).is_none());
+
+        let (newly, wait) = core.tick(&store, 50_002);
+        assert_eq!(newly, None);
+        assert_eq!(wait, SchedulerWait::Idle);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn busy_run_defers_claim_without_advancing_task() {
+        let dir = temp_dir("busy_defer");
+        let (manager, _events) = mock_manager(dir.clone());
+        let task = manager
+            .create("busy".into(), "/tmp/ws".into(), once(5_000), 1_000)
+            .unwrap();
+
+        // While OpenCode is busy, the due task stays pending and untouched.
+        assert!(manager.claim_due_if_idle(true, 50_000).is_none());
+        let stored = manager.list();
+        assert_eq!(stored.len(), 1);
+        assert!(stored[0].enabled);
+        assert_eq!(stored[0].next_run_at, Some(5_000));
+        assert_eq!(stored[0].last_status, None);
+
+        let claimed = manager
+            .claim_due_if_idle(false, 50_000)
+            .expect("claimed once idle");
+        assert_eq!(claimed.id, task.id);
+        assert!(manager.claim_due_if_idle(false, 50_000).is_none());
+        manager.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_recurring_run_does_not_retry_and_waits_for_next_slot() {
+        let dir = temp_dir("no_retry");
+        let mut store = TaskStore::new(dir.clone());
+        let task = store
+            .create("ping".into(), "/tmp/ws".into(), interval(1, 1_000), 1_000)
+            .unwrap();
+        assert_eq!(task.next_run_at, Some(61_000));
+        store.claim_due(61_000).unwrap();
+        let failed = store
+            .complete(&task.id, false, Some("boom".into()), 61_500)
+            .unwrap();
+        assert!(failed.enabled);
+        assert_eq!(failed.next_run_at, Some(121_000));
+        assert!(store.claim_due(61_500).is_none());
+
+        let mut core = SchedulerCore::new();
+        let (newly, wait) = core.tick(&store, 61_500);
+        assert_eq!(newly, None);
+        assert_eq!(
+            wait,
+            SchedulerWait::Sleep(Duration::from_millis(59_500))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn manager_emits_overdue_task_once_on_startup_and_shuts_down_cleanly() {
+        let dir = temp_dir("manager_startup");
+        let now = now_millis();
+        let mut store = TaskStore::new(dir.clone());
+        let task = store
+            .create(
+                "startup".into(),
+                "/tmp/ws".into(),
+                once(now - 1_000),
+                now - 2_000,
+            )
+            .unwrap();
+        drop(store);
+
+        let (manager, events) = mock_manager(dir.clone());
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while events.lock().unwrap().is_empty()
+            && std::time::Instant::now() < deadline
+        {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let emitted = events.lock().unwrap().clone();
+        assert_eq!(emitted.len(), 1);
+        let ids = emitted[0]["task_ids"].as_array().unwrap();
+        assert_eq!(ids.len(), 1);
+        assert_eq!(ids[0].as_str(), Some(task.id.as_str()));
+
+        // Event may be lost before the frontend listener attaches; startup
+        // claim still delivers the overdue occurrence exactly once.
+        let claimed = manager
+            .claim_due_if_idle(false, now_millis())
+            .expect("startup catch-up");
+        assert_eq!(claimed.id, task.id);
+        assert!(manager.claim_due_if_idle(false, now_millis()).is_none());
+
+        thread::sleep(Duration::from_millis(80));
+        assert_eq!(events.lock().unwrap().len(), 1);
+
+        let start = std::time::Instant::now();
+        manager.shutdown();
+        manager.shutdown();
+        assert!(start.elapsed() < Duration::from_secs(1));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
