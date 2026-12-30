@@ -231,6 +231,23 @@ export function PromptInput({
         </div>
       )}
 
+      {taskMode && !running && (
+        <div className="mb-1.5 flex px-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            className="h-6 gap-1 px-1.5 fs-ui-sm text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+            onClick={onCancelTaskMode}
+            aria-label={t("task.cancelLabel")}
+            title={t("task.cancelTooltip")}
+          >
+            <X className="size-3" />
+            <span>{t("task.cancelLabel")}</span>
+          </Button>
+        </div>
+      )}
+
       <div className="prompt-input flex items-start gap-1 rounded-xl border border-input bg-background p-1 transition-colors focus-within:border-ring focus-within:bg-background focus-within:ring-2 focus-within:ring-ring">
         <Tooltip>
           <TooltipTrigger asChild>
@@ -299,26 +316,6 @@ export function PromptInput({
           provider={modelProvider}
         />
 
-        {taskMode && !running && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                className="icon-hit size-8 shrink-0 rounded-lg text-muted-foreground hover:text-foreground"
-                onClick={onCancelTaskMode}
-                aria-label={t("task.cancelAria")}
-              >
-                <X className="size-4" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">
-              {t("task.cancelTooltip")}
-            </TooltipContent>
-          </Tooltip>
-        )}
-
         {taskMode && !running ? (
           <Popover open={scheduleOpen} onOpenChange={onScheduleOpenChange}>
             <PopoverAnchor asChild>
@@ -343,9 +340,10 @@ export function PromptInput({
               align="end"
               side={scheduleFlipUp ? "top" : "bottom"}
               sideOffset={scheduleFlipUp ? 16 : 6}
+              collisionPadding={8}
               onOpenAutoFocus={(event) => event.preventDefault()}
               onCloseAutoFocus={(event) => event.preventDefault()}
-              className="w-[340px] max-w-[calc(100vw-32px)] gap-0 overflow-hidden p-0"
+              className="max-h-[calc(100vh-24px)] w-[340px] max-w-[calc(100vw-32px)] gap-0 overflow-x-hidden overflow-y-auto p-0"
             >
               <SchedulePopoverContent
                 prompt={value}

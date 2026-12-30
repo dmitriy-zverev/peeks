@@ -945,7 +945,7 @@ export default function App() {
       try {
         const placement = await invoke<{ flip_up: boolean; lift: number }>(
           "open_menu_space",
-          { compactHeight: compactHeightRef.current, menuHeight: 420 },
+          { compactHeight: compactHeightRef.current, menuHeight: 680 },
         );
         if (seq !== scheduleSeqRef.current) {
           void invoke("close_menu_space", {
