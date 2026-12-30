@@ -53,7 +53,30 @@ struct TaskInner {
     /// Active command executed through the OpenCode HTTP API: (session id, service).
     api_session: Option<(String, ServiceInfo)>,
     run_id: u64,
+    pending_permission: Option<PendingPermission>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingPermission {
+    pub request_id: String,
+    pub session_id: String,
+    pub run_id: u64,
+    pub action: String,
+    pub resources: Vec<String>,
+    pub message: Option<String>,
+    pub target: String,
+    pub timestamp: u128,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PermissionReplyPlan {
+    pub pending: PendingPermission,
+    pub decision: &'static str,
+    pub message: Option<&'static str>,
+}
+
+pub const PERMISSION_DENIED_MESSAGE: &str =
+    "Пользователь отклонил это действие. Не повторяйте его; продолжите задачу другим безопасным способом.";
 
 const MAX_PROMPT_HISTORY: usize = 100;
 static NEXT_TAB_ID: AtomicU64 = AtomicU64::new(1);
@@ -498,6 +521,7 @@ impl TaskState {
                 pid: None,
                 api_session: None,
                 run_id: 0,
+                pending_permission: None,
             })),
             path_env: Arc::new(Mutex::new(path_env)),
             running: Arc::new(AtomicBool::new(false)),
@@ -563,6 +587,100 @@ impl TaskState {
             let _ = server.child.kill();
             let _ = server.child.wait();
         }
+    }
+
+    pub(crate) fn register_permission(&self, pending: PendingPermission) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.pending_permission = Some(pending);
+    }
+
+    pub(crate) fn pending_permission(&self) -> Option<PendingPermission> {
+        self.inner.lock().unwrap().pending_permission.clone()
+    }
+
+    pub(crate) fn clear_pending_permission(&self) -> Option<PendingPermission> {
+        self.inner.lock().unwrap().pending_permission.take()
+    }
+
+    pub(crate) fn clear_pending_if_request(&self, request_id: &str) -> Option<PendingPermission> {
+        let mut inner = self.inner.lock().unwrap();
+        let matches = inner
+            .pending_permission
+            .as_ref()
+            .map(|pending| pending.request_id == request_id)
+            .unwrap_or(false);
+        if matches {
+            inner.pending_permission.take()
+        } else {
+            None
+        }
+    }
+
+    /// Validate a reply against the pending request bound to `run_id`, remove
+    /// it and build the engine reply payload.
+    pub(crate) fn resolve_permission(
+        &self,
+        run_id: u64,
+        request_id: &str,
+        decision: &str,
+    ) -> Result<PermissionReplyPlan, String> {
+        let decision = match decision.trim() {
+            "once" => "once",
+            "always" => "always",
+            "reject" => "reject",
+            other => return Err(format!("Неизвестное решение по разрешению: {other}")),
+        };
+        let mut inner = self.inner.lock().unwrap();
+        let Some(pending) = inner.pending_permission.as_ref() else {
+            return Err("Запрос разрешения устарел или не найден".to_string());
+        };
+        if pending.run_id != run_id || pending.request_id != request_id {
+            return Err("Запрос разрешения устарел или не относится к текущему запуску".to_string());
+        }
+        let pending = inner.pending_permission.take().unwrap();
+        let message = if decision == "reject" {
+            Some(PERMISSION_DENIED_MESSAGE)
+        } else {
+            None
+        };
+        Ok(PermissionReplyPlan {
+            pending,
+            decision,
+            message,
+        })
+    }
+
+    /// Drop a pending permission and best-effort deny it in the engine.
+    pub(crate) fn reject_pending_permission(&self, run_id: Option<u64>) {
+        let pending = {
+            let mut inner = self.inner.lock().unwrap();
+            let matches = inner
+                .pending_permission
+                .as_ref()
+                .map(|pending| run_id.map(|run| pending.run_id == run).unwrap_or(true))
+                .unwrap_or(false);
+            if matches {
+                inner.pending_permission.take()
+            } else {
+                None
+            }
+        };
+        let Some(pending) = pending else {
+            return;
+        };
+        let Some(service) = self.active_service() else {
+            return;
+        };
+        tauri::async_runtime::spawn(async move {
+            let _ = post_permission_reply(
+                &service,
+                &pending.session_id,
+                &pending.request_id,
+                "reject",
+                Some(PERMISSION_DENIED_MESSAGE),
+            )
+            .await;
+        });
     }
 
     fn next_run_id(&self) -> u64 {
@@ -1033,6 +1151,14 @@ pub enum OpenCodeEvent {
     Error {
         run_id: u64,
         message: String,
+    },
+    PermissionRequested {
+        run_id: u64,
+        request_id: String,
+        action: String,
+        resources: Vec<String>,
+        message: Option<String>,
+        target: String,
     },
     Done {
         run_id: u64,
@@ -1568,18 +1694,39 @@ pub fn run_opencode(
 
     if let Some(command_name) = command_name {
         let skills = skills.unwrap_or_default();
-        return start_command_run(
+        return start_api_run(
             app,
             state.inner().clone(),
             binary_path,
             path_env,
             work_dir,
-            command_name,
-            prompt,
             display_prompt,
             files,
             model,
-            skills,
+            ApiRunKind::Command {
+                command: command_name,
+                args_text: prompt,
+                skills,
+            },
+            notify_always,
+        );
+    }
+
+    let has_extra_args = extra_args
+        .as_deref()
+        .map(|value| !value.trim().is_empty())
+        .unwrap_or(false);
+    if !has_extra_args {
+        return start_api_run(
+            app,
+            state.inner().clone(),
+            binary_path,
+            path_env,
+            work_dir,
+            display_prompt,
+            files,
+            model,
+            ApiRunKind::Prompt { text: prompt },
             notify_always,
         );
     }
@@ -1593,6 +1740,7 @@ pub fn run_opencode(
         }
         inner.run_id = run_id;
     }
+    task.reject_pending_permission(None);
 
     let chat_session = task.chat_session(&work_dir);
     let spec = EngineRunSpec {
@@ -1818,6 +1966,121 @@ pub fn run_opencode(
     Ok(run_id)
 }
 
+/// Build a plain-language target for a permission request from its resources
+/// or metadata, truncated to keep the confirmation dialog readable.
+pub fn permission_target(
+    action: &str,
+    resources: &[String],
+    metadata: Option<&Value>,
+    message: Option<&str>,
+) -> String {
+    let cleaned: Vec<&str> = resources
+        .iter()
+        .map(|resource| resource.trim())
+        .filter(|resource| !resource.is_empty())
+        .collect();
+    let mut target = if !cleaned.is_empty() {
+        cleaned.join(", ")
+    } else {
+        metadata
+            .and_then(Value::as_object)
+            .and_then(|object| {
+                [
+                    "command",
+                    "cmd",
+                    "filePath",
+                    "file_path",
+                    "path",
+                    "url",
+                    "query",
+                    "description",
+                    "title",
+                    "name",
+                ]
+                .iter()
+                .find_map(|key| {
+                    object
+                        .get(*key)
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|text| !text.is_empty())
+                        .map(str::to_string)
+                })
+            })
+            .unwrap_or_default()
+    };
+    if target.is_empty() {
+        target = message
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .unwrap_or(action)
+            .to_string();
+    }
+    if target.chars().count() > 200 {
+        let mut short: String = target.chars().take(199).collect();
+        short.push('…');
+        target = short;
+    }
+    target
+}
+
+async fn post_permission_reply(
+    service: &ServiceInfo,
+    session_id: &str,
+    request_id: &str,
+    decision: &str,
+    message: Option<&str>,
+) -> Result<(), String> {
+    let client = OpenCodeEngine.http_client()?;
+    let url = format!(
+        "{}/api/session/{}/permission/{}/reply",
+        service.url.trim_end_matches('/'),
+        session_id,
+        request_id
+    );
+    let mut body = json!({ "decision": decision });
+    if let Some(message) = message {
+        body["message"] = json!(message);
+    }
+    let response = client
+        .post(&url)
+        .basic_auth("opencode", Some(&service.password))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|err| format!("OpenCode API: {err}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        let text = response.text().await.unwrap_or_default();
+        return Err(format!(
+            "OpenCode API: {}",
+            extract_api_error(&text, status.as_u16())
+        ));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn reply_permission(
+    state: State<'_, TaskState>,
+    run_id: u64,
+    request_id: String,
+    decision: String,
+) -> Result<(), String> {
+    let plan = state.resolve_permission(run_id, &request_id, &decision)?;
+    let service = state
+        .active_service()
+        .ok_or_else(|| "Сервер OpenCode недоступен".to_string())?;
+    post_permission_reply(
+        &service,
+        &plan.pending.session_id,
+        &plan.pending.request_id,
+        plan.decision,
+        plan.message,
+    )
+    .await
+}
+
 const SSE_EVENT_TYPES: &[&str] = &[
     "session.step.started",
     "session.text.delta",
@@ -1829,18 +2092,29 @@ const SSE_EVENT_TYPES: &[&str] = &[
     "session.execution.succeeded",
     "session.execution.failed",
     "session.execution.interrupted",
+    "permission.asked",
+    "permission.replied",
 ];
 
-struct CommandRunInput {
+enum ApiRunKind {
+    Command {
+        command: String,
+        args_text: String,
+        skills: Vec<String>,
+    },
+    Prompt {
+        text: String,
+    },
+}
+
+struct ApiRunInput {
     binary_path: String,
     path_env: String,
     work_dir: String,
-    command: String,
-    args_text: String,
     display_prompt: String,
     files: Vec<String>,
     model: Option<String>,
-    skills: Vec<String>,
+    kind: ApiRunKind,
 }
 
 fn parse_model_ref(model: &str) -> Option<Value> {
@@ -1932,18 +2206,16 @@ fn derive_tool_title(input: Option<&Value>) -> Option<String> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn start_command_run(
+fn start_api_run(
     app: AppHandle,
     task: TaskState,
     binary_path: String,
     path_env: String,
     work_dir: String,
-    command: String,
-    args_text: String,
     display_prompt: String,
     files: Vec<String>,
     model: Option<String>,
-    skills: Vec<String>,
+    kind: ApiRunKind,
     notify_always: bool,
 ) -> Result<u64, String> {
     let run_id = task.next_run_id();
@@ -1956,6 +2228,8 @@ fn start_command_run(
         inner.api_session = None;
         inner.pid = None;
     }
+    // A new run invalidates any stale permission prompt from a previous run.
+    task.reject_pending_permission(None);
     task.running.store(true, Ordering::SeqCst);
     task.cancelled.store(false, Ordering::SeqCst);
     task.exited.store(false, Ordering::SeqCst);
@@ -1964,16 +2238,14 @@ fn start_command_run(
 
     let app_for_task = app.clone();
     let task_for_async = task.clone();
-    let input = CommandRunInput {
+    let input = ApiRunInput {
         binary_path,
         path_env,
         work_dir,
-        command,
-        args_text,
         display_prompt,
         files,
         model,
-        skills,
+        kind,
     };
 
     tauri::async_runtime::spawn(async move {
@@ -2000,6 +2272,7 @@ fn start_command_run(
             crate::tray::TrayState::Notification
         };
         crate::tray::set_tray_state(&app_for_task, tray_state);
+        task_for_async.reject_pending_permission(Some(run_id));
         let notify_detail = if success {
             task_for_async
                 .chat_view(&notify_workspace)
@@ -2039,6 +2312,7 @@ fn start_command_run(
 
 fn handle_api_event(
     app: &AppHandle,
+    task: &TaskState,
     run_id: u64,
     session_id: &str,
     payload: &str,
@@ -2204,6 +2478,66 @@ fn handle_api_event(
                 Some(format!("OpenCode прервал выполнение ({reason})")),
             ));
         }
+        "permission.asked" => {
+            let Some(data) = data else { return None };
+            let request_id = data
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if request_id.is_empty() {
+                return None;
+            }
+            let action = data
+                .get("action")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown")
+                .to_string();
+            let resources: Vec<String> = data
+                .get("resources")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let message = data
+                .get("message")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            let metadata = data.get("metadata");
+            let target = permission_target(&action, &resources, metadata, message.as_deref());
+            task.register_permission(PendingPermission {
+                request_id: request_id.clone(),
+                session_id: session_id.to_string(),
+                run_id,
+                action: action.clone(),
+                resources: resources.clone(),
+                message: message.clone(),
+                target: target.clone(),
+                timestamp: now_millis(),
+            });
+            emit(OpenCodeEvent::PermissionRequested {
+                run_id,
+                request_id,
+                action,
+                resources,
+                message,
+                target,
+            });
+        }
+        "permission.replied" => {
+            if let Some(request_id) = data
+                .and_then(|d| d.get("requestID"))
+                .and_then(Value::as_str)
+            {
+                task.clear_pending_if_request(request_id);
+            }
+        }
         _ => {}
     }
     None
@@ -2213,7 +2547,7 @@ async fn run_command_api(
     app: &AppHandle,
     task: &TaskState,
     run_id: u64,
-    input: CommandRunInput,
+    input: ApiRunInput,
 ) -> (bool, bool, Option<String>) {
     let service = match ensure_service(task, &input.binary_path, &input.path_env).await {
         Ok(service) => service,
@@ -2225,8 +2559,19 @@ async fn run_command_api(
     };
 
     let existing_session = task.chat_session(&input.work_dir);
+    let title = match &input.kind {
+        ApiRunKind::Command { command, .. } => format!("/{command}"),
+        ApiRunKind::Prompt { text } => {
+            let title = derive_tab_title(text);
+            if title.is_empty() {
+                "Snapcode".to_string()
+            } else {
+                title
+            }
+        }
+    };
     let mut session_body = json!({
-        "title": format!("/{}", input.command),
+        "title": title,
         "location": { "directory": input.work_dir },
     });
     if let Some(model) = input.model.as_deref().and_then(parse_model_ref) {
@@ -2340,29 +2685,50 @@ async fn run_command_api(
         );
     }
 
-    let mut command_body = json!({
-        "name": input.command,
-        "text": input.args_text,
-    });
     let file_entries: Vec<Value> = input
         .files
         .iter()
         .filter(|path| Path::new(path).is_file())
         .map(|path| json!({ "uri": path_to_file_url(path) }))
         .collect();
-    if !file_entries.is_empty() {
-        command_body["files"] = Value::Array(file_entries);
-    }
-    if !input.skills.is_empty() {
-        let skills: Vec<Value> = input.skills.iter().map(|id| json!({ "id": id })).collect();
-        command_body["skills"] = Value::Array(skills);
-    }
+    let (request_url, request_body, failure_prefix) = match &input.kind {
+        ApiRunKind::Command {
+            command,
+            args_text,
+            skills,
+        } => {
+            let mut body = json!({
+                "name": command,
+                "text": args_text,
+            });
+            if !file_entries.is_empty() {
+                body["files"] = Value::Array(file_entries);
+            }
+            if !skills.is_empty() {
+                let skills: Vec<Value> = skills.iter().map(|id| json!({ "id": id })).collect();
+                body["skills"] = Value::Array(skills);
+            }
+            (
+                format!("{}/api/session/{}/command", service.url, session_id),
+                body,
+                format!("Команда /{command} не выполнена: "),
+            )
+        }
+        ApiRunKind::Prompt { text } => (
+            format!("{}/api/session/{}/prompt", service.url, session_id),
+            json!({
+                "text": text,
+                "files": Value::Array(file_entries),
+                "delivery": "steer",
+            }),
+            "Не удалось отправить запрос в OpenCode: ".to_string(),
+        ),
+    };
 
-    let command_url = format!("{}/api/session/{}/command", service.url, session_id);
-    let command_response = match client
-        .post(&command_url)
+    let request_response = match client
+        .post(&request_url)
         .basic_auth("opencode", Some(&service.password))
-        .json(&command_body)
+        .json(&request_body)
         .send()
         .await
     {
@@ -2372,17 +2738,16 @@ async fn run_command_api(
             return (false, false, Some(format!("OpenCode API: {error}")));
         }
     };
-    let command_status = command_response.status();
-    if !command_status.is_success() {
-        let body = command_response.text().await.unwrap_or_default();
+    let request_status = request_response.status();
+    if !request_status.is_success() {
+        let body = request_response.text().await.unwrap_or_default();
         OpenCodeEngine.interrupt_session(&service, &session_id).await;
         return (
             false,
             false,
             Some(format!(
-                "Команда /{} не выполнена: {}",
-                input.command,
-                extract_api_error(&body, command_status.as_u16())
+                "{failure_prefix}{}",
+                extract_api_error(&body, request_status.as_u16())
             )),
         );
     }
@@ -2436,6 +2801,7 @@ async fn run_command_api(
                     data_lines.clear();
                     if let Some(result) = handle_api_event(
                         app,
+                        task,
                         run_id,
                         &session_id,
                         &payload,
@@ -2483,6 +2849,7 @@ async fn run_command_api(
 }
 
 pub fn stop_task(state: &TaskState) {
+    state.reject_pending_permission(None);
     let (pid, api_session) = {
         let inner = state.inner.lock().unwrap();
         (inner.pid, inner.api_session.clone())
@@ -4647,5 +5014,163 @@ mod tests {
             "scheduled answer"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod permission_tests {
+    use super::*;
+
+    fn pending(run_id: u64, request_id: &str) -> PendingPermission {
+        PendingPermission {
+            request_id: request_id.to_string(),
+            session_id: "ses_1".to_string(),
+            run_id,
+            action: "shell".to_string(),
+            resources: vec!["rm -rf build".to_string()],
+            message: None,
+            target: "rm -rf build".to_string(),
+            timestamp: 1,
+        }
+    }
+
+    fn temp_state(name: &str) -> TaskState {
+        let dir = std::env::temp_dir().join(format!(
+            "snapcode_permission_test_{name}_{}",
+            now_millis()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        TaskState::new(String::new(), dir)
+    }
+
+    #[test]
+    fn permission_target_uses_resources_first() {
+        assert_eq!(
+            permission_target("shell", &["rm -rf build".to_string()], None, None),
+            "rm -rf build"
+        );
+        assert_eq!(
+            permission_target(
+                "edit",
+                &["/tmp/a.txt".to_string(), "/tmp/b.txt".to_string()],
+                None,
+                None
+            ),
+            "/tmp/a.txt, /tmp/b.txt"
+        );
+    }
+
+    #[test]
+    fn permission_target_falls_back_to_metadata_message_and_action() {
+        let metadata = json!({ "command": "  ls -la  " });
+        assert_eq!(
+            permission_target("shell", &[], Some(&metadata), None),
+            "ls -la"
+        );
+        assert_eq!(
+            permission_target("shell", &[], Some(&json!({})), Some("нужен доступ к сети")),
+            "нужен доступ к сети"
+        );
+        assert_eq!(permission_target("custom_action", &[], None, None), "custom_action");
+    }
+
+    #[test]
+    fn permission_target_truncates_long_values() {
+        let long = "x".repeat(300);
+        let target = permission_target("shell", &[long], None, None);
+        assert_eq!(target.chars().count(), 200);
+        assert!(target.ends_with('…'));
+    }
+
+    #[test]
+    fn sse_stream_subscribes_to_permission_events() {
+        assert!(SSE_EVENT_TYPES.contains(&"permission.asked"));
+        assert!(SSE_EVENT_TYPES.contains(&"permission.replied"));
+    }
+
+    #[test]
+    fn pending_permission_add_and_reply_once() {
+        let state = temp_state("reply_once");
+        state.register_permission(pending(7, "per_1"));
+        assert!(state.pending_permission().is_some());
+
+        let plan = state.resolve_permission(7, "per_1", "once").unwrap();
+        assert_eq!(plan.decision, "once");
+        assert_eq!(plan.message, None);
+        assert_eq!(plan.pending.request_id, "per_1");
+        assert_eq!(plan.pending.session_id, "ses_1");
+        assert!(state.pending_permission().is_none());
+
+        // Replaying the same id now fails as stale.
+        assert!(state.resolve_permission(7, "per_1", "always").is_err());
+    }
+
+    #[test]
+    fn pending_permission_reject_carries_denial_message() {
+        let state = temp_state("reject");
+        state.register_permission(pending(7, "per_2"));
+
+        let plan = state.resolve_permission(7, "per_2", "reject").unwrap();
+        assert_eq!(plan.decision, "reject");
+        let message = plan.message.expect("denial message");
+        assert!(message.contains("отклонил"));
+        assert!(message.contains("продолжите"));
+        assert!(state.pending_permission().is_none());
+    }
+
+    #[test]
+    fn pending_permission_rejects_unknown_decision_and_keeps_pending() {
+        let state = temp_state("unknown_decision");
+        state.register_permission(pending(7, "per_3"));
+        assert!(state.resolve_permission(7, "per_3", "maybe").is_err());
+        assert!(state.pending_permission().is_some());
+    }
+
+    #[test]
+    fn pending_permission_mismatch_run_or_request_keeps_pending() {
+        let state = temp_state("mismatch");
+        state.register_permission(pending(7, "per_4"));
+
+        assert!(state.resolve_permission(8, "per_4", "once").is_err());
+        assert!(state.resolve_permission(7, "per_other", "once").is_err());
+        assert_eq!(state.pending_permission().unwrap().request_id, "per_4");
+
+        let plan = state.resolve_permission(7, "per_4", "always").unwrap();
+        assert_eq!(plan.decision, "always");
+        assert!(state.pending_permission().is_none());
+    }
+
+    #[test]
+    fn cancellation_clears_and_returns_pending_for_rejection() {
+        let state = temp_state("cancel");
+        state.register_permission(pending(7, "per_5"));
+
+        let cleared = state.clear_pending_permission().expect("pending cleared");
+        assert_eq!(cleared.request_id, "per_5");
+        assert!(state.pending_permission().is_none());
+        // Cancel/spawn rejection clears synchronously even without a live server.
+        state.reject_pending_permission(None);
+        assert!(state.pending_permission().is_none());
+    }
+
+    #[test]
+    fn new_run_rejects_only_matching_or_all_pending() {
+        let state = temp_state("new_run");
+        state.register_permission(pending(7, "per_6"));
+        state.reject_pending_permission(Some(8));
+        assert!(state.pending_permission().is_some());
+
+        state.reject_pending_permission(Some(7));
+        assert!(state.pending_permission().is_none());
+    }
+
+    #[test]
+    fn engine_replied_event_clears_matching_request_only() {
+        let state = temp_state("replied");
+        state.register_permission(pending(7, "per_7"));
+        assert!(state.clear_pending_if_request("per_other").is_none());
+        assert!(state.pending_permission().is_some());
+        assert!(state.clear_pending_if_request("per_7").is_some());
+        assert!(state.pending_permission().is_none());
     }
 }

@@ -123,6 +123,7 @@ pub fn run() {
             opencode::frontend_ready,
             opencode::run_opencode,
             opencode::stop_opencode,
+            opencode::reply_permission,
             opencode::get_chat_state,
             opencode::get_session_tabs,
             opencode::open_session_tab,
