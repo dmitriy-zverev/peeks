@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Check, ChevronDown, Cpu, Loader2, Sparkles } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, Cpu, Loader2, Sparkles } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -177,7 +177,10 @@ export function ModelPicker({
               </div>
             ) : error && models.length === 0 ? (
               <div className="space-y-2 px-2.5 py-4 fs-ui-sm leading-relaxed text-destructive">
-                <div className="break-words">{error}</div>
+                <div className="flex items-start gap-1.5">
+                  <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                  <span>{t("model.loadError")}</span>
+                </div>
                 <Button
                   type="button"
                   variant="outline"

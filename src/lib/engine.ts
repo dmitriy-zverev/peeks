@@ -1,3 +1,4 @@
+import { sanitizeUserMessage } from "@/lib/errors";
 import type { Translate } from "@/lib/i18n";
 import type { BinaryStatus, EngineSource } from "@/lib/opencode";
 
@@ -22,7 +23,10 @@ export function describeBinaryStatus(
   t: Translate,
 ): string {
   if (!status.ok) {
-    return status.message ?? t("engine.notFound");
+    return (
+      sanitizeUserMessage(status.message, t, "engine.notFound") ??
+      t("engine.notFound")
+    );
   }
   const path = status.path ?? "";
   const version = status.version ?? t("engine.versionUnknown");

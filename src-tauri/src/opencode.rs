@@ -2312,6 +2312,36 @@ fn path_to_file_url(path: &str) -> String {
     out
 }
 
+/// Hide internal runtime/API errors from user-visible task notifications.
+fn public_error_message(message: &str) -> String {
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let technical = trimmed.len() > 240
+        || trimmed.contains('\n')
+        || trimmed.contains('\r')
+        || trimmed.starts_with('{')
+        || trimmed.starts_with('[')
+        || trimmed.contains("ClientError")
+        || trimmed.contains("UnexpectedStatus")
+        || trimmed.contains("bun:ffi")
+        || trimmed.contains("/$bunfs/")
+        || trimmed.contains("TypeError")
+        || trimmed.contains("ReferenceError")
+        || trimmed.contains("SyntaxError")
+        || trimmed.contains(" at ")
+        || trimmed.contains("[cause]")
+        || trimmed.contains("HTTP 5")
+        || trimmed.contains("Internal Server Error")
+        || trimmed.contains("panicked");
+    if technical {
+        "Не удалось выполнить задачу".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 fn extract_api_error(body: &str, status: u16) -> String {
     if let Ok(value) = serde_json::from_str::<Value>(body) {
         if let Some(message) = value.get("message").and_then(Value::as_str) {
@@ -2439,7 +2469,10 @@ fn start_api_run(
                 .map(|view| view.response)
                 .unwrap_or_default()
         } else {
-            error.clone().unwrap_or_default()
+            error
+                .as_deref()
+                .map(public_error_message)
+                .unwrap_or_default()
         };
         let _ = app_for_task.emit(
             "opencode-event",

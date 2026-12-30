@@ -110,6 +110,11 @@ import {
 } from "@/lib/i18n";
 import { useDelayedFlag } from "@/lib/useDelayedFlag";
 import {
+  friendlyErrorMessage,
+  rawErrorMessage,
+  sanitizeUserMessage,
+} from "@/lib/errors";
+import {
   formatLocalDateTime,
   translateTaskError,
   type ScheduledTask,
@@ -144,15 +149,6 @@ const MENU_HEIGHTS: Record<MenuKind, number> = {
   tasks: 460,
 };
 
-function describeError(error: unknown): string {
-  if (typeof error === "string") return error;
-  if (error instanceof Error) return error.message;
-  try {
-    return JSON.stringify(error);
-  } catch {
-    return String(error);
-  }
-}
 
 export default function App() {
   const [hydrated, setHydrated] = React.useState(false);
@@ -265,6 +261,12 @@ export default function App() {
   const t: Translate = React.useMemo(
     () => (key, params) => translate(settings.language, key, params),
     [settings.language],
+  );
+
+  const friendly = React.useCallback(
+    (error: unknown, fallbackKey: TranslationKey = "error.generic") =>
+      friendlyErrorMessage(error, tr, fallbackKey),
+    [tr],
   );
 
   const runningRef = React.useRef(running);
@@ -428,7 +430,7 @@ export default function App() {
       replaceParts(
         state?.response ? [{ id: "restored", text: state.response }] : [],
       );
-      setError(state?.error ?? null);
+      setError(sanitizeUserMessage(state?.error ?? null, tr, "app.chatError"));
       setCancelled(Boolean(state?.cancelled));
       setExternalRunning(false);
       setStopping(false);
@@ -481,8 +483,8 @@ export default function App() {
         typeof patch === "function" ? patch(previous) : { ...previous, ...patch };
       settingsRef.current = next;
       setSettings(next);
-      void saveSettings(next).catch((err) => {
-        showToast(tr("app.saveSettingsError", { error: describeError(err) }));
+      void saveSettings(next).catch(() => {
+        showToast(tr("app.saveSettingsError"));
       });
     },
     [showToast, tr],
@@ -519,7 +521,7 @@ export default function App() {
         setModels(list);
         setConnectedProviders(Array.isArray(providers) ? providers : []);
       } catch (err) {
-        setModelsError(describeError(err));
+        setModelsError(friendly(err, "model.loadError"));
       } finally {
         if (modelsInFlightRef.current === key) {
           modelsInFlightRef.current = null;
@@ -664,7 +666,7 @@ export default function App() {
         );
       }
       setSentAttachmentCount(state.attachments ?? 0);
-      setError(state.error ?? null);
+      setError(sanitizeUserMessage(state.error ?? null, tr, "app.chatError"));
       setCancelled(Boolean(state.cancelled));
     },
     [replaceParts, resetCardNavigation],
@@ -774,7 +776,7 @@ export default function App() {
           paletteDataRef.current = EMPTY_PALETTE;
           paletteKeyRef.current = null;
           setPaletteData(EMPTY_PALETTE);
-          setPaletteError(describeError(err));
+          setPaletteError(friendly(err, "palette.loadError"));
           return EMPTY_PALETTE;
         })
         .finally(() => {
@@ -811,7 +813,7 @@ export default function App() {
         setSessions(Array.isArray(list) ? list : []);
       } catch (err) {
         if (seq !== sessionsSeqRef.current) return;
-        setSessionsError(describeError(err));
+        setSessionsError(friendly(err, "app.sessionsLoadError"));
       } finally {
         if (seq === sessionsSeqRef.current) setSessionsLoading(false);
       }
@@ -1049,9 +1051,9 @@ export default function App() {
     closeOpenMenuRef.current();
     suppressBlur(3000);
     void invoke("open_settings_window").catch((err) => {
-      showToast(describeError(err));
+      showToast(friendly(err, "app.openSettingsError"));
     });
-  }, [showToast, suppressBlur]);
+  }, [friendly, showToast, suppressBlur]);
 
   const refreshBinaryStatus = React.useCallback(
     async (path: string): Promise<BinaryStatus | null> => {
@@ -1067,13 +1069,13 @@ export default function App() {
           path: null,
           source: null,
           version: null,
-          message: describeError(err),
+          message: friendly(err, "engine.notFound"),
         };
         setBinaryStatus(status);
         return status;
       }
     },
-    [],
+    [friendly],
   );
 
   // Detect whether OpenCode is ready to use (binary + provider/auth + model).
@@ -1198,11 +1200,11 @@ export default function App() {
         await invoke("show_main_window");
       }
     } catch (err) {
-      showToast(describeError(err));
+      showToast(friendly(err, "app.screenshotError"));
     } finally {
       capturingRef.current = false;
     }
-  }, [addAttachment, showToast, suppressBlur]);
+  }, [addAttachment, friendly, showToast, suppressBlur]);
   screenshotFlowRef.current = triggerScreenshot;
 
   const pickImages = React.useCallback(async () => {
@@ -1225,11 +1227,11 @@ export default function App() {
         await addAttachment(path, false);
       }
     } catch (err) {
-      showToast(describeError(err));
+      showToast(friendly(err, "app.pickImagesError"));
     } finally {
       suppressBlur(300);
     }
-  }, [addAttachment, showToast, suppressBlur]);
+  }, [addAttachment, friendly, showToast, suppressBlur]);
 
   const handlePasteImages = React.useCallback(
     async (files: File[]) => {
@@ -1245,13 +1247,11 @@ export default function App() {
           });
           await addAttachment(path, true);
         } catch (err) {
-          showToast(
-            tr("app.pasteImageError", { error: describeError(err) }),
-          );
+          showToast(friendly(err, "app.pasteImageError"));
         }
       }
     },
-    [addAttachment, showToast, tr],
+    [addAttachment, friendly, showToast, tr],
   );
 
   // ---------------------------------------------------------------------------
@@ -1285,13 +1285,13 @@ export default function App() {
         if (typeof selected !== "string" || !selected) return null;
         return await invoke<string>("resolve_workspace", { path: selected });
       } catch (err) {
-        showToast(describeError(err));
+        showToast(friendly(err, "app.pickWorkspaceError"));
         return null;
       } finally {
         suppressBlur(400);
       }
     },
-    [homeDir, showToast, suppressBlur, tr],
+    [friendly, homeDir, showToast, suppressBlur, tr],
   );
 
   const chooseWorkspace = React.useCallback(async () => {
@@ -1309,9 +1309,9 @@ export default function App() {
       workspaceRef.current = resolved;
       mutateSettings({ lastWorkspace: resolved });
     } catch (err) {
-      showToast(describeError(err));
+      showToast(tr("app.defaultWorkspaceError"));
     }
-  }, [mutateSettings, showToast]);
+  }, [mutateSettings, showToast, tr]);
 
   // ---------------------------------------------------------------------------
   // Shortcuts
@@ -1342,7 +1342,7 @@ export default function App() {
           await register(combo, handler);
           registeredShortcutsRef.current.push(combo);
         } catch (err) {
-          errors.push(`${label} «${combo}»: ${describeError(err)}`);
+          errors.push(`${label} «${combo}»: ${friendly(err, "app.hotkeyUnavailable")}`);
         }
       };
 
@@ -1666,7 +1666,7 @@ export default function App() {
       if (ev.kind === "done") {
         finishScheduledRef.current(
           Boolean(ev.success && !ev.cancelled && !ev.error),
-          ev.error,
+          ev.error ? sanitizeUserMessage(ev.error, tr, "app.chatError") : null,
         );
       }
       return;
@@ -1698,7 +1698,7 @@ export default function App() {
       }
       case "error":
         setPendingPermissions([]);
-        setError(ev.message);
+        setError(friendly(ev.message, "app.chatError"));
         break;
       case "done":
         setPendingPermissions([]);
@@ -1714,11 +1714,13 @@ export default function App() {
         setStopping(false);
         setPhase("idle");
         if (ev.cancelled) setCancelled(true);
-        if (ev.error) setError((prev) => prev ?? ev.error);
+        if (ev.error) {
+          setError((prev) => prev ?? friendly(ev.error, "app.chatError"));
+        }
         if (scheduledActiveRef.current) {
           finishScheduledRef.current(
             Boolean(ev.success && !ev.cancelled && !ev.error),
-            ev.error,
+            ev.error ? sanitizeUserMessage(ev.error, tr, "app.chatError") : null,
           );
         }
         if (workspaceRef.current) {
@@ -1889,7 +1891,9 @@ export default function App() {
   const displayAttachments = viewedCard
     ? viewedCard.attachments
     : sentAttachmentCount;
-  const displayError = viewedCard ? null : error;
+  const displayError = viewedCard
+    ? null
+    : sanitizeUserMessage(error, t, "app.chatError");
   const displayCancelled = viewedCard ? false : cancelled;
   const displayRunning = viewedCard ? false : running || externalRunning;
   // Skeleton appears only when the first response takes noticeably long, then
@@ -2218,7 +2222,7 @@ export default function App() {
         try {
           cards = await loadSessionCards();
         } catch (err) {
-          showToast(describeError(err));
+          showToast(friendly(err, "app.chatHistoryError"));
           return;
         }
         if (cards.length === 0 || historyCardsRef.current !== cards) return;
@@ -2420,7 +2424,7 @@ export default function App() {
       historyDraftRef.current = prompt;
       attachmentsRef.current = sentAttachments;
       setAttachments(sentAttachments);
-      setError(describeError(err));
+      setError(friendly(err, "app.chatError"));
     }
   }, [
     input,
@@ -2450,14 +2454,14 @@ export default function App() {
           decision,
         });
       } catch (err) {
-        showToast(describeError(err));
+        showToast(friendly(err, "app.permissionError"));
       } finally {
         setPendingPermissions((queue) =>
           removePermission(queue, request.request_id),
         );
       }
     },
-    [showToast],
+    [friendly, showToast],
   );
 
   const stopTask = React.useCallback(async () => {
@@ -2468,9 +2472,9 @@ export default function App() {
       await invoke("stop_opencode");
     } catch (err) {
       setStopping(false);
-      showToast(describeError(err));
+      showToast(friendly(err, "app.stopError"));
     }
-  }, [running, stopping, showToast]);
+  }, [friendly, running, stopping, showToast]);
 
   const handleScheduleOpenChange = React.useCallback(
     (open: boolean) => {
@@ -2500,7 +2504,7 @@ export default function App() {
           schedule,
         });
       } catch (err) {
-        return translateTaskError(describeError(err), tr);
+        return translateTaskError(rawErrorMessage(err), tr);
       }
       void loadTasks();
       closeSchedule();
@@ -2548,7 +2552,7 @@ export default function App() {
           schedule,
         });
       } catch (err) {
-        return translateTaskError(describeError(err), tr);
+        return translateTaskError(rawErrorMessage(err), tr);
       }
       await loadTasks();
       showToast(tr("task.updatedToast"));
@@ -2565,7 +2569,7 @@ export default function App() {
           enabled,
         });
       } catch (err) {
-        showToast(translateTaskError(describeError(err), tr));
+        showToast(translateTaskError(rawErrorMessage(err), tr));
       }
       await loadTasks();
     },
@@ -2584,7 +2588,7 @@ export default function App() {
       try {
         await invoke("delete_task", { taskId: task.id });
       } catch (err) {
-        showToast(translateTaskError(describeError(err), tr));
+        showToast(translateTaskError(rawErrorMessage(err), tr));
         await loadTasks();
       }
     },
@@ -2653,12 +2657,13 @@ export default function App() {
         notifyAlways: workspaceRef.current !== task.workspace,
       });
     } catch (err) {
-      const message = describeError(err);
+      const raw = rawErrorMessage(err);
+      const message = friendly(err, "task.errorGeneric");
       if (visible) {
         setRunning(false);
         setPhase("idle");
       }
-      if (message.includes("уже выполняется")) {
+      if (raw.includes("уже выполняется")) {
         // Another run owns the single OpenCode slot; retry once it finishes.
         scheduledActiveRef.current = false;
         scheduledTaskRef.current = null;
@@ -2697,7 +2702,7 @@ export default function App() {
       return;
     }
     scheduledRunIdRef.current = runId;
-  }, [replaceParts, scrollResponseToTop, loadTasks]);
+  }, [friendly, replaceParts, scrollResponseToTop, loadTasks]);
 
   const processScheduled = React.useCallback(async () => {
     if (!hydratedRef.current) return;
@@ -2792,7 +2797,7 @@ export default function App() {
       setInputExtra(0);
       textareaRef.current?.focus();
     } catch (err) {
-      showToast(describeError(err));
+      showToast(friendly(err, "app.newChatError"));
       if (workspaceRef.current) void refreshTabs(workspaceRef.current);
     } finally {
       switchingSessionRef.current = false;
@@ -2801,6 +2806,7 @@ export default function App() {
     applyTabsView,
     closePromptPalette,
     closeSchedule,
+    friendly,
     refreshTabs,
     showToast,
     stopLocalRunForSwitch,
@@ -2824,7 +2830,7 @@ export default function App() {
         });
         applyTabsView(view, true);
       } catch (err) {
-        showToast(describeError(err));
+        showToast(friendly(err, "app.openChatError"));
       } finally {
         switchingSessionRef.current = false;
         setSwitchingSessionId(null);
@@ -2833,6 +2839,7 @@ export default function App() {
     [
       applyTabsView,
       closePromptPalette,
+      friendly,
       handleMenuOpenChange,
       showToast,
       stopLocalRunForSwitch,
@@ -2858,7 +2865,7 @@ export default function App() {
         });
         applyTabsView(view, true);
       } catch (err) {
-        showToast(describeError(err));
+        showToast(friendly(err, "app.openChatError"));
         if (workspaceRef.current) void refreshTabs(workspaceRef.current);
       } finally {
         switchingSessionRef.current = false;
@@ -2867,6 +2874,7 @@ export default function App() {
     [
       applyTabsView,
       closePromptPalette,
+      friendly,
       refreshTabs,
       showToast,
       stopLocalRunForSwitch,
@@ -2908,13 +2916,20 @@ export default function App() {
           applyTabsMeta(result.tabs);
         }
       } catch (err) {
-        showToast(describeError(err));
+        showToast(friendly(err, "app.openChatError"));
         if (workspaceRef.current) void refreshTabs(workspaceRef.current);
       } finally {
         switchingSessionRef.current = false;
       }
     },
-    [applyTabsMeta, applyTabsView, refreshTabs, showToast, stopLocalRunForSwitch],
+    [
+      applyTabsMeta,
+      applyTabsView,
+      friendly,
+      refreshTabs,
+      showToast,
+      stopLocalRunForSwitch,
+    ],
   );
 
   React.useEffect(() => {
@@ -2996,9 +3011,7 @@ export default function App() {
             path: next.defaultWorkspace || "",
           });
         } catch (err) {
-          return tr("app.defaultWorkspaceError", {
-          error: describeError(err),
-        });
+          return friendly(err, "app.defaultWorkspaceError");
         }
       }
       const merged: Settings = {
@@ -3009,9 +3022,7 @@ export default function App() {
       try {
         await saveSettings(merged);
       } catch (err) {
-        return tr("app.saveSettingsError", {
-          error: describeError(err),
-        });
+        return friendly(err, "app.saveSettingsError");
       }
       settingsRef.current = merged;
       setSettings(merged);
@@ -3019,7 +3030,7 @@ export default function App() {
       try {
         await invoke("set_autostart", { enabled: merged.launchAtLogin });
       } catch (err) {
-        return tr("app.autostartError", { error: describeError(err) });
+        return friendly(err, "app.autostartError");
       }
 
       if (ws !== workspaceRef.current) {
@@ -3054,7 +3065,7 @@ export default function App() {
           .catch((err) =>
             emitTo("settings", "settings-save-result", {
               id,
-              error: describeError(err),
+              error: friendly(err, "app.saveSettingsError"),
             }),
           )
           .catch(() => {});

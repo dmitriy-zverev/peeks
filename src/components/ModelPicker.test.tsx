@@ -67,4 +67,31 @@ describe("ModelPicker free badges", () => {
     expect(screen.getAllByText("Подключено")).toHaveLength(1);
     expect(screen.getByText("DeepSeek")).toBeInTheDocument();
   });
+
+  it("hides technical errors behind a friendly message", () => {
+    render(
+      <I18nProvider lang="ru">
+        <ModelPicker
+          open={true}
+          onOpenChange={vi.fn()}
+          value=""
+          currentModel={null}
+          models={[]}
+          connectedProviders={[]}
+          loading={false}
+          error={
+            'ClientError: UnexpectedStatus: 500 at <anonymous> (/$bunfs/root/chunk-brfcqj3a.js:2:1215) at cli.models'
+          }
+          onSelect={vi.fn()}
+          onRetry={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+
+    expect(
+      screen.getByText("Не удалось загрузить модели. Попробуйте ещё раз."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/ClientError|UnexpectedStatus|bunfs/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Повторить" })).toBeInTheDocument();
+  });
 });

@@ -22,6 +22,7 @@ import {
   formatLocalDateTime,
   formatRelativeTime,
   formatScheduleSummary,
+  translateTaskError,
   type ScheduledTask,
   type TaskSchedule,
 } from "@/lib/tasks";
@@ -245,9 +246,9 @@ function TasksPopoverContent({
                 {task.last_status === "failed" && task.last_error && (
                   <span
                     className="w-full truncate text-destructive"
-                    title={task.last_error}
+                    title={translateTaskError(task.last_error, t)}
                   >
-                    {task.last_error}
+                    {translateTaskError(task.last_error, t)}
                   </span>
                 )}
               </div>

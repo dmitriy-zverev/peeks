@@ -30,6 +30,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { describeBinaryStatus } from "@/lib/engine";
+import { friendlyErrorMessage, sanitizeUserMessage } from "@/lib/errors";
 import { useT, type Language } from "@/lib/i18n";
 import type {
   BinaryStatus,
@@ -46,16 +47,6 @@ import {
   type UpdateChannel,
 } from "@/lib/settings";
 import { cn, prettyShortcut } from "@/lib/utils";
-
-function describeError(error: unknown): string {
-  if (typeof error === "string") return error;
-  if (error instanceof Error) return error.message;
-  try {
-    return JSON.stringify(error);
-  } catch {
-    return String(error);
-  }
-}
 
 type HotkeyField = "toggle" | "screenshot";
 
@@ -321,11 +312,14 @@ export function SettingsDialog({
       });
       setUpdateState({ kind: "ready", version });
     } catch (err) {
-      setUpdateState({ kind: "error", message: describeError(err) });
+      setUpdateState({
+        kind: "error",
+        message: friendlyErrorMessage(err, t, "settings.updateFailed"),
+      });
     } finally {
       updateBusyRef.current = false;
     }
-  }, [draft.updateChannel]);
+  }, [draft.updateChannel, t]);
 
   const installUpdate = React.useCallback(
     async (version: string) => {
@@ -336,12 +330,15 @@ export function SettingsDialog({
         await invoke("install_update", { channel: draft.updateChannel });
         setUpdateState({ kind: "idle" });
       } catch (err) {
-        setUpdateState({ kind: "error", message: describeError(err) });
+        setUpdateState({
+          kind: "error",
+          message: friendlyErrorMessage(err, t, "settings.updateFailed"),
+        });
       } finally {
         updateBusyRef.current = false;
       }
     },
-    [draft.updateChannel],
+    [draft.updateChannel, t],
   );
 
   React.useEffect(() => {
@@ -446,18 +443,24 @@ export function SettingsDialog({
         fontFamily: draft.fontFamily.trim() || DEFAULT_FONT_FAMILY,
       });
       if (error) {
-        setSaveError(error);
+        setSaveError(
+          sanitizeUserMessage(error, t, "app.saveSettingsError") ?? error,
+        );
       } else {
         onOpenChange(false);
       }
     } catch (error) {
-      setSaveError(String(error));
+      setSaveError(friendlyErrorMessage(error, t, "app.saveSettingsError"));
     } finally {
       setSaving(false);
     }
   };
 
-  const visibleError = saveError ?? shortcutError;
+  const visibleError = sanitizeUserMessage(
+    saveError ?? shortcutError,
+    t,
+    "error.generic",
+  );
   const modelHelp = `${t("settings.modelHint")}${
     currentModel ? t("settings.modelNow", { model: currentModel }) : ""
   }.`;
@@ -943,7 +946,7 @@ export function SettingsDialog({
                   variant="outline"
                   size="sm"
                   className={updateControlButtonClass}
-                  title={updateState.message}
+                  title={t("settings.updateFailed")}
                   onClick={() => void checkAndDownload()}
                 >
                   <AlertCircle className="size-3.5 shrink-0 text-destructive" />

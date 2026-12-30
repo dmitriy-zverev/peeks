@@ -170,7 +170,7 @@ export function PromptPalette({
         <div className="space-y-2 px-3 py-4 fs-ui-sm text-destructive">
           <div className="flex items-start gap-1.5">
             <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-            <span className="break-words">{error}</span>
+            <span>{t("palette.loadError")}</span>
           </div>
           <Button type="button" variant="outline" size="xs" onClick={onRetry}>
             {t("common.retry")}

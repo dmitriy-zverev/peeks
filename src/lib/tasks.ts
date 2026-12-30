@@ -1,3 +1,4 @@
+import { sanitizeUserMessage } from "@/lib/errors";
 import type { Language, Translate, TranslationKey } from "@/lib/i18n";
 
 export type TaskSchedule =
@@ -289,5 +290,8 @@ export function translateTaskError(message: string, tr: Translate): string {
   for (const [code, key] of Object.entries(TASK_ERROR_KEYS)) {
     if (message.includes(code)) return tr(key);
   }
-  return message;
+  return (
+    sanitizeUserMessage(message, tr, "task.errorGeneric") ??
+    tr("task.errorGeneric")
+  );
 }

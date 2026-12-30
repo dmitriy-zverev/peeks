@@ -124,7 +124,7 @@ export function ChatHistoryMenu({
               </div>
             ) : error && sessions.length === 0 ? (
               <div className="space-y-2 px-3 py-4 fs-ui-sm leading-relaxed text-destructive">
-                <div className="break-words">{error}</div>
+                <div>{t("app.chatsLoadError")}</div>
                 <Button
                   type="button"
                   variant="outline"

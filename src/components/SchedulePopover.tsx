@@ -4,6 +4,7 @@ import { AlertCircle, Check, Clock, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { friendlyErrorMessage } from "@/lib/errors";
 import { useI18n, type TranslationKey } from "@/lib/i18n";
 import {
   formatLocalDateTime,
@@ -290,7 +291,7 @@ export function SchedulePopoverContent({
       const result = await onConfirm(effectivePrompt, schedule);
       if (result) setError(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(friendlyErrorMessage(err, t, "task.errorGeneric"));
     } finally {
       setBusy(false);
     }

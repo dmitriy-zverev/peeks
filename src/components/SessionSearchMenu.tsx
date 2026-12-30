@@ -192,7 +192,7 @@ export function SessionSearchMenu({
               </div>
             ) : error && sessions.length === 0 ? (
               <div className="space-y-2 px-3 py-4 fs-ui-sm leading-relaxed text-destructive">
-                <div className="break-words">{error}</div>
+                <div>{t("app.sessionsLoadError")}</div>
                 <Button
                   type="button"
                   variant="outline"

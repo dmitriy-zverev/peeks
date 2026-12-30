@@ -9,6 +9,7 @@ import {
 import { CopyButton } from "@/components/CopyButton";
 import { Button } from "@/components/ui/button";
 import { describeBinaryStatus, engineSourceLabel } from "@/lib/engine";
+import { sanitizeUserMessage } from "@/lib/errors";
 import { useT } from "@/lib/i18n";
 import type { BinaryStatus, EngineSource } from "@/lib/opencode";
 
@@ -102,7 +103,8 @@ export function SetupGuide({
       ? t("setup.checking")
       : binaryOk
         ? describeBinaryStatus(status, t)
-        : (binaryMessage ?? t("setup.notFoundShort"));
+        : (sanitizeUserMessage(binaryMessage, t, "engine.notFound") ??
+          t("setup.notFoundShort"));
   const authCommand = `${binaryPath ? shellQuotePath(binaryPath) : "opencode"} auth login`;
 
   return (

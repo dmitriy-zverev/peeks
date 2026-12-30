@@ -4,6 +4,7 @@ import { emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { Skeleton } from "@/components/ui/skeleton";
+import { friendlyErrorMessage } from "@/lib/errors";
 import {
   I18nProvider,
   translate,
@@ -18,16 +19,6 @@ import {
   loadSettings,
   type Settings,
 } from "@/lib/settings";
-
-function describeError(error: unknown): string {
-  if (typeof error === "string") return error;
-  if (error instanceof Error) return error.message;
-  try {
-    return JSON.stringify(error);
-  } catch {
-    return String(error);
-  }
-}
 
 function applyAppearance(settings: Settings) {
   const root = document.documentElement;
@@ -231,7 +222,7 @@ export default function SettingsWindow() {
         void emitTo("main", "settings-save-request", {
           id,
           settings: next,
-        }).catch((err) => finish(describeError(err)));
+        }).catch((err) => finish(friendlyErrorMessage(err, tr, "app.saveSettingsError")));
       });
     },
     [tr],
