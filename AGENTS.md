@@ -17,6 +17,13 @@ Default five-role vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `
 
 Single-context: `GLOSSARY.md` at repo root and ADRs in `docs/adr/`. See `docs/agents/domain.md`.
 
+## Версионирование и релизы
+
+- Не бампать версию на каждое отдельное изменение. Patch-версию (например, `0.3.2` → `0.3.3`) и релиз выпускать, когда с прошлого релиза набралось **от трёх изменений** (фич или фиксов); после релиза счётчик начинается заново.
+- Если пользователь явно просит выпустить версию раньше — выпустить по его просьбе, даже если изменений меньше трёх.
+- Бамп версии затрагивает `package.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock`, `src-tauri/tauri.conf.json` и версию в `README.md`; коммит — `chore: release vX.Y.Z`, затем тег `vX.Y.Z`.
+- GitHub-facing текст релиза (название, заметки, коммиты) — на английском.
+
 ## Дизайн: только токенная система
 
 - Все визуальные значения берутся из токенной системы проекта в `src/tokens.css` (подключается из `src/index.css`): семантические CSS-переменные (`--background`, `--foreground`, `--primary`, `--muted`, `--border`, `--ring`, `--radius*`), типографика `--app-font-size` / `--app-font-family` и классы `fs-*`, а также готовые компоненты `src/components/ui/*`.
