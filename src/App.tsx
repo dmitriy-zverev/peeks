@@ -2297,7 +2297,7 @@ export default function App() {
       showToast(tr("task.busy"));
       return;
     }
-    // `/task` is a Snapcode-local command: never forwarded to OpenCode.
+    // `/task` is a Peeks-local command: never forwarded to OpenCode.
     const taskMatch = /^\/task(?:\s+([\s\S]*))?$/.exec(prompt);
     if (taskMatch) {
       closePromptPalette();

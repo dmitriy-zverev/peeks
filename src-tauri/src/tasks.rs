@@ -676,7 +676,7 @@ impl TaskManager {
         let worker_wake = Arc::clone(&wake);
         let worker_shutdown = Arc::clone(&shutdown);
         let handle = thread::Builder::new()
-            .name("snapcode-scheduler".to_string())
+            .name("peeks-scheduler".to_string())
             .spawn(move || {
                 scheduler_loop(emitter, worker_store, worker_wake, worker_shutdown);
             })
@@ -969,7 +969,7 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("snapcode_tasks_{name}_{}", now_millis()));
+        let dir = std::env::temp_dir().join(format!("peeks_tasks_{name}_{}", now_millis()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

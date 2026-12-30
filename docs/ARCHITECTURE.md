@@ -1,4 +1,4 @@
-# Архитектура Snapcode
+# Архитектура Peeks
 
 Документ описывает, как устроены Rust-бэкенд и React-фронтенд, как они
 обмениваются командами и событиями, как интегрирован `opencode` и как
@@ -23,7 +23,7 @@
 └────────────────────────────────────────────────────────────────┘
                                │ shell
                                ▼
-              встроенный sidecar: Snapcode.app/Contents/MacOS/opencode
+              встроенный sidecar: Peeks.app/Contents/MacOS/opencode
               (override из настроек → sidecar → login-shell PATH)
               opencode serve (приватный сервер) + SSE API
               opencode models / debug config / auth list --standalone
@@ -162,7 +162,7 @@ AppKit создавал основное окно уже в режиме accesso
      и отправляются как `OpenCodeEvent::Stderr`.
    - **waiter**: ждёт процесс, джойнит потоки чтения, сбрасывает состояние,
      отправляет `Done` и, если окно скрыто и задача не была отменена, вызывает
-     системное уведомление `Snapcode` / «OpenCode завершил задачу» (или
+     системное уведомление `Peeks` / «OpenCode завершил задачу» (или
      «…с ошибкой»).
 
 Формат NDJSON `opencode run --format json` (v2.7):
@@ -229,7 +229,7 @@ AppKit создавал основное окно уже в режиме accesso
 - Если `run_opencode` получает `command`, задача идёт не через
   `opencode run`, а через HTTP API OpenCode (как TUI):
   1. `POST /api/session` с `title: "/<command>"`, `location.directory = cwd`
-     и выбранной моделью (если задана в Snapcode);
+     и выбранной моделью (если задана в Peeks);
   2. подписка на SSE `GET /api/event?types=...` (текст, шаги, инструменты,
      завершение/ошибка/прерывание, `permission.asked`/`permission.replied`);
   3. `POST /api/session/{id}/command` с `{ name, text: arguments, files?,
@@ -765,5 +765,5 @@ interface Settings {
   выравнивание, направление меню) проверялись в Playwright с мок-реализацией
   Tauri IPC, а критичные сценарии (реальный ответ `opencode`, остановка,
   фоновая работа при скрытом окне, неизменность позиции окна при открытии
-  меню, показ Snapcode и окна настроек поверх полноэкранного приложения на
+  меню, показ Peeks и окна настроек поверх полноэкранного приложения на
   том же Space с фокусом в textarea) — на реальном Tauri-приложении.

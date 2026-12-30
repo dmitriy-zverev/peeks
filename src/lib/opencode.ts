@@ -173,7 +173,7 @@ export interface Attachment {
   path: string;
   name: string;
   preview: string;
-  /** Temporary file created by Snapcode (screenshot or pasted image). */
+  /** Temporary file created by Peeks (screenshot or pasted image). */
   temp: boolean;
 }
 

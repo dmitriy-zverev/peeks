@@ -7,7 +7,7 @@
 
 ### Issue tracker
 
-Issues live in GitHub Issues (`dmitriy-zverev/snapcode`), managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues live in GitHub Issues (`dmitriy-zverev/peeks`), managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

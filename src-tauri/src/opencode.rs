@@ -1725,7 +1725,7 @@ pub fn get_home_dir() -> String {
     home_dir()
 }
 
-/// Default workspace: the Snapcode project folder when it is available on this
+/// Default workspace: the Peeks project folder when it is available on this
 /// machine (development or a local build), otherwise the user's home directory.
 pub fn default_workspace() -> String {
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -1734,7 +1734,7 @@ pub fn default_workspace() -> String {
     }
     let home = home_dir();
     candidates.push(
-        PathBuf::from(&home).join("Documents/workspace/github.com/dmitriy-zverev/snapcode"),
+        PathBuf::from(&home).join("Documents/workspace/github.com/dmitriy-zverev/peeks"),
     );
     for candidate in candidates {
         if candidate.join("engine-version.json").is_file() {
@@ -1774,7 +1774,7 @@ fn truncate_notification_text(text: &str, max_chars: usize) -> String {
     short
 }
 
-/// Reuses the existing Snapcode notification builder for normal and scheduled
+/// Reuses the existing Peeks notification builder for normal and scheduled
 /// runs, optionally including the prompt and a short result/error excerpt.
 pub(crate) fn send_task_notification(
     app: &AppHandle,
@@ -1797,7 +1797,7 @@ pub(crate) fn send_task_notification(
         body.push_str(" — ");
         body.push_str(&truncate_notification_text(detail, 80));
     }
-    let _ = app.notification().builder().title("Snapcode").body(body).show();
+    let _ = app.notification().builder().title("Peeks").body(body).show();
 }
 
 #[tauri::command]
@@ -2724,7 +2724,7 @@ async fn run_command_api(
         ApiRunKind::Prompt { text } => {
             let title = derive_tab_title(text);
             if title.is_empty() {
-                "Snapcode".to_string()
+                "Peeks".to_string()
             } else {
                 title
             }
@@ -3320,7 +3320,7 @@ fn read_stored_exchange(session_id: &str) -> Option<StoredExchange> {
 
 /// Pull the latest exchange of the stored session from OpenCode's own storage
 /// so responses produced by another client (TUI, Desktop, another session
-/// runner) appear in Snapcode without resending the prompt.
+/// runner) appear in Peeks without resending the prompt.
 #[tauri::command]
 pub async fn sync_chat_state(
     state: State<'_, TaskState>,
@@ -4206,7 +4206,7 @@ mod tests {
 
     #[test]
     fn persists_chat_session_and_exchange_per_workspace() {
-        let dir = std::env::temp_dir().join(format!("snapcode_chat_test_{}", now_millis()));
+        let dir = std::env::temp_dir().join(format!("peeks_chat_test_{}", now_millis()));
         std::fs::create_dir_all(&dir).unwrap();
         let state = TaskState::new(String::new(), dir.clone());
         assert_eq!(state.chat_session("/tmp/ws-a"), None);
@@ -4257,7 +4257,7 @@ mod tests {
     }
 
     fn temp_state_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("snapcode_{name}_{}", now_millis()));
+        let dir = std::env::temp_dir().join(format!("peeks_{name}_{}", now_millis()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -4936,7 +4936,7 @@ mod tests {
             prompt: "Say OK and nothing else".to_string(),
             ..EngineRunSpec::default()
         };
-        let profile_dir = std::env::temp_dir().join("snapcode-profile-smoke");
+        let profile_dir = std::env::temp_dir().join("peeks-profile-smoke");
         ensure_managed_profile(&profile_dir).expect("profile");
         let output = OpenCodeEngine
             .spawn_run(&binary, "/tmp", &path_env, &profile_dir, &spec)
@@ -5146,7 +5146,7 @@ mod tests {
             .expect("opencode binary in PATH")
             .binary;
         let home = home_dir();
-        let profile_dir = std::env::temp_dir().join("snapcode-profile-smoke");
+        let profile_dir = std::env::temp_dir().join("peeks-profile-smoke");
         ensure_managed_profile(&profile_dir).expect("profile");
         let current = OpenCodeEngine
             .current_model(&binary, &home, &path_env, &profile_dir)
@@ -5213,7 +5213,7 @@ mod permission_tests {
 
     fn temp_state(name: &str) -> TaskState {
         let dir = std::env::temp_dir().join(format!(
-            "snapcode_permission_test_{name}_{}",
+            "peeks_permission_test_{name}_{}",
             now_millis()
         ));
         std::fs::create_dir_all(&dir).unwrap();
@@ -5446,7 +5446,7 @@ mod permission_tests {
     }
 
     #[test]
-    fn default_workspace_points_at_snapcode_project_when_available() {
+    fn default_workspace_points_at_peeks_project_when_available() {
         let workspace = default_workspace();
         assert!(Path::new(&workspace).join("engine-version.json").is_file());
         let resolved = resolve_workspace(String::new()).unwrap();

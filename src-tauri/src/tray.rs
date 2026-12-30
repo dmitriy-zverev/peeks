@@ -134,14 +134,14 @@ fn tooltip_for(working: bool) -> String {
     let hotkey = toggle_display();
     if is_english() {
         if working {
-            format!("Snapcode — working in background · {hotkey}")
+            format!("Peeks — working in background · {hotkey}")
         } else {
-            format!("Snapcode — ready · {hotkey}")
+            format!("Peeks — ready · {hotkey}")
         }
     } else if working {
-        format!("Snapcode — работает в фоне · {hotkey}")
+        format!("Пикс — работает в фоне · {hotkey}")
     } else {
-        format!("Snapcode — готов · {hotkey}")
+        format!("Пикс — готов · {hotkey}")
     }
 }
 
@@ -283,9 +283,9 @@ pub fn set_app_language(app: AppHandle, language: String) {
     }
     if let Some(window) = app.get_webview_window("settings") {
         let _ = window.set_title(if en {
-            "Snapcode Settings"
+            "Peeks Settings"
         } else {
-            "Настройки Snapcode"
+            "Настройки Пикса"
         });
     }
 }

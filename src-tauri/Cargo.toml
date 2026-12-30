@@ -1,5 +1,5 @@
 [package]
-name = "snapcode"
+name = "peeks"
 version = "0.4.1"
 description = "Spotlight-style macOS client for OpenCode"
 authors = ["dmitriy-zverev"]
@@ -7,7 +7,7 @@ edition = "2021"
 rust-version = "1.77.2"
 
 [lib]
-name = "snapcode_lib"
+name = "peeks_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

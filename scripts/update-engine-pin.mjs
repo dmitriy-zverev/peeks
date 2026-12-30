@@ -6,7 +6,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const defaultPinPath = join(root, 'engine-version.json')
 const CHECKSUMS_ASSET = 'SHA256SUMS'
 const UPSTREAM_REPOS = ['anomalyco/opencode', 'sst/opencode']
-const USER_AGENT = 'snapcode-engine-update'
+const USER_AGENT = 'peeks-engine-update'
 
 export const ARTIFACT_SPECS = {
   'aarch64-apple-darwin': { asset: 'opencode-darwin-arm64.zip', binary: 'opencode' },

@@ -24,7 +24,7 @@ import { DEFAULT_SETTINGS, type Settings } from "@/lib/settings";
 
 const bundledStatus: BinaryStatus = {
   ok: true,
-  path: "/Applications/Snapcode.app/Contents/MacOS/opencode",
+  path: "/Applications/Peeks.app/Contents/MacOS/opencode",
   source: "bundled",
   version: "2.7.0",
   message: null,

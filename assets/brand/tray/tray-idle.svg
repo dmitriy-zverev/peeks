@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 22 22">
+  <defs><clipPath id="cut"><path clip-rule="evenodd" d="M0 0H22V22H0Z M16.5 10.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 1 0 0 -11"/></clipPath></defs>
+  <g ><g transform="translate(1 1) scale(.2)"><g transform="translate(50 50) scale(1) translate(-50 -52)" fill="black"><path fill-rule="evenodd" d="M6 62V50Q6 24 33 24H67Q94 24 94 50V62C85 60 78 65 77 73H23C22 65 15 60 6 62ZM19 46a7 11 0 1 0 14 0a7 11 0 1 0 -14 0M37 46a7 11 0 1 0 14 0a7 11 0 1 0 -14 0"/><path d="M0 75C0 61 21 61 21 75C21 80 15 81 14 76C14 81 7 81 7 76C6 81 0 80 0 75Z"/><path transform="translate(79 0)" d="M0 75C0 61 21 61 21 75C21 80 15 81 14 76C14 81 7 81 7 76C6 81 0 80 0 75Z"/></g></g></g>
+  <g transform="translate(16.5 16) rotate(0)"></g>
+</svg>

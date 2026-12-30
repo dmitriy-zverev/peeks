@@ -77,14 +77,14 @@ const en = {
   "tabs.closeAria": "Close tab: {title}",
   "tabs.runningAria": "Running",
 
-  "settings.title": "Snapcode Settings",
+  "settings.title": "Peeks Settings",
   "settings.subtitle":
     "Working directory, model, hotkeys and appearance. Settings are saved to disk.",
   "settings.closeAria": "Close settings",
   "settings.defaultWorkspace": "Default working directory",
   "settings.choose": "Choose…",
   "settings.defaultWorkspaceHint":
-    "Used on startup until you pick another folder in the current session. Empty uses the Snapcode project folder on this Mac.",
+    "Used on startup until you pick another folder in the current session. Empty uses the Peeks project folder on this Mac.",
   "settings.model": "Default model",
   "settings.modelHint":
     "You can also pick a model in the window header. Empty uses the current model from OpenCode settings",
@@ -97,7 +97,7 @@ const en = {
   "settings.check": "Check",
   "settings.resetToBundled": "Reset to bundled",
   "settings.binaryHint":
-    "Snapcode uses its bundled verified OpenCode engine by default. Enter a path only to override it with your own binary; leave empty to use the bundled engine.",
+    "Peeks uses its bundled verified OpenCode engine by default. Enter a path only to override it with your own binary; leave empty to use the bundled engine.",
   "settings.setupGuideLink": "How to set up OpenCode",
   "settings.hotkeys": "Hotkeys",
   "settings.hotkeyToggle": "Window toggle",
@@ -149,13 +149,13 @@ const en = {
   "settings.helpAria": "More info",
   "settings.launchAtLogin": "Launch at login",
   "settings.launchAtLoginHelp":
-    "Snapcode starts automatically in the background when you log in to macOS and lives in the menu bar.",
+    "Peeks starts automatically in the background when you log in to macOS and lives in the menu bar.",
   "settings.themeHelp":
     "System follows the macOS appearance. All themes are monochrome: white, black and shades of gray.",
   "settings.languageHelp":
     "Language of the interface, tray menu, notifications and hotkey hints.",
   "settingsWindow.closedError": "Settings window closed",
-  "settingsWindow.timeoutError": "Snapcode did not respond to saving settings",
+  "settingsWindow.timeoutError": "Peeks did not respond to saving settings",
   "settingsWindow.pickTitle": "Choose working directory",
 
   "engine.sourceBundled": "bundled",
@@ -169,13 +169,13 @@ const en = {
   "engine.notFound": "OpenCode engine not found",
   "engine.versionUnknown": "—",
 
-  "setup.title": "Snapcode setup",
+  "setup.title": "Peeks setup",
   "setup.intro":
-    "Snapcode ships with a bundled OpenCode engine — nothing to install. Just connect a model provider.",
+    "Peeks ships with a bundled OpenCode engine — nothing to install. Just connect a model provider.",
   "setup.closeAria": "Close guide",
   "setup.step1Title": "Bundled OpenCode engine",
   "setup.engineHint":
-    "Snapcode uses its verified bundled engine. No OpenCode install or PATH setup is required.",
+    "Peeks uses its verified bundled engine. No OpenCode install or PATH setup is required.",
   "setup.engineLabel": "OpenCode engine",
   "setup.engineSourceLabel": "Source",
   "setup.step2Title": "Sign in to a model provider",
@@ -183,8 +183,8 @@ const en = {
     "Connect an OpenCode provider or subscription and choose a model. The token is stored locally.",
   "setup.authCommandLabel": "Sign in from a terminal:",
   "setup.authHint":
-    "After signing in, click “Check again”. Snapcode manages its own engine profile, so your global ~/.config/opencode does not affect the assistant.",
-  "setup.step3Title": "Verify in Snapcode",
+    "After signing in, click “Check again”. Peeks manages its own engine profile, so your global ~/.config/opencode does not affect the assistant.",
+  "setup.step3Title": "Verify in Peeks",
   "setup.step3Hint":
     "Click “Check again”. When ready, the guide closes and you can send your first prompt. / commands and @ skills are picked up automatically.",
   "setup.binaryLabel": "OpenCode engine",
@@ -454,14 +454,14 @@ const ru: Record<TranslationKey, string> = {
   "tabs.closeAria": "Закрыть вкладку: {title}",
   "tabs.runningAria": "Выполняется",
 
-  "settings.title": "Настройки Snapcode",
+  "settings.title": "Настройки Пикса",
   "settings.subtitle":
     "Рабочая директория, модель, хоткеи и внешний вид. Настройки сохраняются на диск.",
   "settings.closeAria": "Закрыть настройки",
   "settings.defaultWorkspace": "Рабочая директория по умолчанию",
   "settings.choose": "Выбрать…",
   "settings.defaultWorkspaceHint":
-    "Используется при запуске, пока вы не выбрали другую папку в текущей сессии. Пусто — папка проекта Snapcode на этом Mac.",
+    "Используется при запуске, пока вы не выбрали другую папку в текущей сессии. Пусто — папка проекта Пикса на этом Mac.",
   "settings.model": "Модель по умолчанию",
   "settings.modelHint":
     "Модель также выбирается в шапке окна. Пусто означает текущую модель из настроек OpenCode",
@@ -474,7 +474,7 @@ const ru: Record<TranslationKey, string> = {
   "settings.check": "Проверить",
   "settings.resetToBundled": "Сбросить на встроенный",
   "settings.binaryHint":
-    "По умолчанию Snapcode использует встроенный проверенный движок OpenCode. Укажите путь, только чтобы заменить его своим бинарником; пустое поле — встроенный движок.",
+    "По умолчанию Пикс использует встроенный проверенный движок OpenCode. Укажите путь, только чтобы заменить его своим бинарником; пустое поле — встроенный движок.",
   "settings.setupGuideLink": "Как настроить OpenCode",
   "settings.hotkeys": "Горячие клавиши",
   "settings.hotkeyToggle": "Быстрый вызов окна",
@@ -526,14 +526,14 @@ const ru: Record<TranslationKey, string> = {
   "settings.helpAria": "Подробнее",
   "settings.launchAtLogin": "Запускать при старте системы",
   "settings.launchAtLoginHelp":
-    "Snapcode будет автоматически запускаться в фоне при входе в macOS и жить в строке меню.",
+    "Пикс будет автоматически запускаться в фоне при входе в macOS и жить в строке меню.",
   "settings.themeHelp":
     "Системная следует настройке macOS. Все темы монохромные: белый, чёрный и оттенки серого.",
   "settings.languageHelp":
     "Язык интерфейса, меню трея, уведомлений и подсказок горячих клавиш.",
   "settingsWindow.closedError": "Окно настроек закрыто",
   "settingsWindow.timeoutError":
-    "Snapcode не ответил на сохранение настроек",
+    "Пикс не ответил на сохранение настроек",
   "settingsWindow.pickTitle": "Выберите рабочую директорию",
 
   "engine.sourceBundled": "встроенный",
@@ -547,13 +547,13 @@ const ru: Record<TranslationKey, string> = {
   "engine.notFound": "Движок OpenCode не найден",
   "engine.versionUnknown": "—",
 
-  "setup.title": "Настройка Snapcode",
+  "setup.title": "Настройка Пикса",
   "setup.intro":
-    "Snapcode поставляется со встроенным движком OpenCode — устанавливать ничего не нужно. Осталось подключить провайдера модели.",
+    "Пикс поставляется со встроенным движком OpenCode — устанавливать ничего не нужно. Осталось подключить провайдера модели.",
   "setup.closeAria": "Закрыть гайд",
   "setup.step1Title": "Встроенный движок OpenCode",
   "setup.engineHint":
-    "Snapcode использует проверенный встроенный движок. Устанавливать OpenCode или настраивать PATH не нужно.",
+    "Пикс использует проверенный встроенный движок. Устанавливать OpenCode или настраивать PATH не нужно.",
   "setup.engineLabel": "Движок OpenCode",
   "setup.engineSourceLabel": "Источник",
   "setup.step2Title": "Вход у провайдера модели",
@@ -561,8 +561,8 @@ const ru: Record<TranslationKey, string> = {
     "Подключите провайдера или подписку OpenCode и выберите модель. Токен сохранится локально.",
   "setup.authCommandLabel": "Войти в терминале:",
   "setup.authHint":
-    "После входа нажмите «Проверить снова». Snapcode управляет профилем движка сам, поэтому глобальный ~/.config/opencode не влияет на ассистента.",
-  "setup.step3Title": "Проверьте в Snapcode",
+    "После входа нажмите «Проверить снова». Пикс управляет профилем движка сам, поэтому глобальный ~/.config/opencode не влияет на ассистента.",
+  "setup.step3Title": "Проверьте в Пиксе",
   "setup.step3Hint":
     "Нажмите «Проверить снова». Если всё готово, гайд закроется и можно отправлять первый запрос. Команды / и скиллы @ подхватятся автоматически.",
   "setup.binaryLabel": "Движок OpenCode",

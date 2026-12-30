@@ -58,7 +58,7 @@ pub fn run() {
                 use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
                 let app_menu = Submenu::with_items(
                     app,
-                    "Snapcode",
+                    "Peeks",
                     true,
                     &[
                         &PredefinedMenuItem::about(app, None, None)?,
@@ -169,7 +169,7 @@ pub fn run() {
 
     let mut app = builder
         .build(tauri::generate_context!())
-        .expect("error while building Snapcode");
+        .expect("error while building Peeks");
 
     // The accessory policy must be in effect before AppKit creates the main
     // window; switching it after window creation prevents that window from

@@ -11,7 +11,7 @@ describe("SetupGuide", () => {
         <SetupGuide
           binaryOk={true}
           binaryMessage={null}
-          binaryPath="/Applications/Snapcode.app/Contents/MacOS/opencode"
+          binaryPath="/Applications/Peeks.app/Contents/MacOS/opencode"
           binarySource="bundled"
           binaryVersion="2.7.0"
           authOk={false}
@@ -59,7 +59,7 @@ describe("SetupGuide", () => {
     ).toBeInTheDocument();
     const text = container.textContent ?? "";
     expect(text).not.toContain("настраиваются в ~/.config/opencode");
-    expect(text).toContain("Snapcode управляет профилем движка");
+    expect(text).toContain("Пикс управляет профилем движка");
   });
 
   it("falls back to plain opencode auth login when no binary path is resolved", () => {

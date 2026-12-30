@@ -22,7 +22,7 @@ const UNIVERSAL_TARGET = 'universal-apple-darwin'
 const STUB_REPLY = 'Привет из мока'
 const STUB_TITLE = 'Smoke session'
 const MANAGED_SYSTEM_PROMPT =
-  'You are Snapcode, a friendly and careful personal assistant. Help the user get things done in plain language. Prefer read-only inspection first, keep changes focused and minimal, explain consequential actions before taking them, and ask for confirmation when something is ambiguous or risky.'
+  'You are Peeks (Пикс in Russian), a friendly and careful personal assistant. Help the user get things done in plain language. Prefer read-only inspection first, keep changes focused and minimal, explain consequential actions before taking them, and ask for confirmation when something is ambiguous or risky.'
 const MANAGED_PERMISSIONS = [
   { action: '*', resource: '*', effect: 'ask' },
   { action: 'edit', resource: '*', effect: 'ask' },
@@ -639,7 +639,7 @@ async function main() {
   console.log(`[smoke] binary: ${binaryPath}`)
   console.log(`[smoke] pinned version: ${expectedVersion}`)
 
-  const tempRoot = mkdtempSync(join(tmpdir(), 'snapcode-smoke-'))
+  const tempRoot = mkdtempSync(join(tmpdir(), 'peeks-smoke-'))
   const profileDir = join(tempRoot, 'config')
   const workspaceDir = join(tempRoot, 'work')
   mkdirSync(profileDir, { recursive: true })

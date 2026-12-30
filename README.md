@@ -1,23 +1,23 @@
-# Snapcode
+# Peeks
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/brand/logo-white.svg">
-    <img src="assets/brand/logo.svg" alt="Snapcode" width="320">
+    <img src="assets/brand/logo.svg" alt="Peeks" width="320">
   </picture>
 </p>
 
-**Snapcode** is a lightweight native macOS client for the [OpenCode](https://opencode.ai)
-agent, in the spirit of Spotlight / Raycast.
+**Peeks** is a personal AI assistant for macOS powered by [OpenCode](https://opencode.ai).
+Ask a question, draft a reply, explore files or work on code from any app.
 
 Press `⌘⇧Space` at any time and a compact window appears above all windows,
 including full-screen apps. Type a prompt, attach a screenshot or image, and
-send — Snapcode runs its **bundled, pinned OpenCode engine** in the selected
+send — Peeks runs its **bundled, pinned OpenCode engine** in the selected
 folder, streams the response and continues **the same session** after the app is
 closed and reopened. The app lives in the Menu Bar, takes no Dock space, and
 keeps running in the background while the agent works.
 
-No separate OpenCode CLI install is needed: Snapcode ships a checksum-verified
+No separate OpenCode CLI install is needed: Peeks ships a checksum-verified
 sidecar (`v2.7.0`), starts an app-private local server in the background, and
 keeps its configuration isolated from global and project OpenCode configs.
 
@@ -26,7 +26,7 @@ keeps its configuration isolated from global and project OpenCode configs.
 - Interface: Russian and English, monochrome theme (white, black and shades of gray)
 - Detailed architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
-![Snapcode chat window](docs/screenshots/02-chat.png)
+![Peeks chat window](docs/screenshots/02-chat.png)
 
 ---
 
@@ -59,7 +59,7 @@ keeps its configuration isolated from global and project OpenCode configs.
 
 ## Auto-update
 
-Snapcode updates itself through GitHub Releases (the `tauri-plugin-updater`
+Peeks updates itself through GitHub Releases (the `tauri-plugin-updater`
 plugin, minisign-signed updates). Auto-update is built in starting with version
 **0.2.1**: if you are on 0.2.0, update manually once — after that updates arrive
 automatically.
@@ -74,11 +74,11 @@ automatically.
   "Check for updates…".
 - Updates are verified by signature: the public key is embedded in
   `tauri.conf.json`, the private key lives locally with the maintainer
-  (`~/.tauri/snapcode.key`, empty password).
+  (`~/.tauri/peeks.key`, or legacy `~/.tauri/snapcode.key`, empty password).
 
 **Update channels and releases:**
 
-Snapcode has a default **stable** channel and an opt-in **beta** channel
+Peeks has a default **stable** channel and an opt-in **beta** channel
 (Settings → Update channel). Beta gets new builds first for a 24-hour soak;
 stable users stay on the previous known-good build until promotion. Beta
 manifests live on the rolling `beta` GitHub release (`latest-beta.json`), while
@@ -93,21 +93,23 @@ Mac (no CI). See [docs/releases.md](docs/releases.md) for the beta flow
 
 ## Quick start
 
-1. **Download Snapcode** from
-   [Releases](https://github.com/dmitriy-zverev/snapcode/releases) (the
-   `Snapcode_0.4.1_*.dmg` file) or build it locally (see
-   [Building from source](#building-from-source)). Snapcode ships its own
+Earlier builds are named Snapcode. For those builds, use `Snapcode.app` in the paths below.
+
+1. **Download Peeks** from
+   [Releases](https://github.com/dmitriy-zverev/peeks/releases) (the
+   `*.dmg` file) or build it locally (see
+   [Building from source](#building-from-source)). Peeks ships its own
    pinned OpenCode engine inside the app — there is no CLI, Node.js or Homebrew
    setup step.
 
-2. **Open `Snapcode.app`** and drag the icon into `Applications`. On first
+2. **Open `Peeks.app`** and drag the icon into `Applications`. On first
    launch macOS asks for notification permission — needed to report task
    completion while the window is hidden.
 
 3. **Connect a model provider** (one-time; see
    [Configuring a model provider](#configuring-a-model-provider)).
 
-4. **Press `⌘⇧Space`** — the Snapcode window appears. Type a prompt and press
+4. **Press `⌘⇧Space`** — the Peeks window appears. Type a prompt and press
    `Enter`. The response starts streaming immediately and the window expands to
    600 px.
 
@@ -144,11 +146,11 @@ Mac (no CI). See [docs/releases.md](docs/releases.md) for the beta flow
 - **Response streaming** over the app-private OpenCode HTTP API + SSE: text,
   "Thinking…" / "Running commands…" statuses, and the active tool name.
 - **Current OpenCode session by default**: the same chat continues across
-  prompts, commands and app restarts. Snapcode remembers the last working folder,
+  prompts, commands and app restarts. Peeks remembers the last working folder,
   the last prompt, response and session id. A new chat starts only via the
   **`+`** button in the header.
 - **External session sync**: if the current session is continued in another
-  OpenCode client, Snapcode refreshes the prompt, working indicator and response
+  OpenCode client, Peeks refreshes the prompt, working indicator and response
   from OpenCode storage — even runs started elsewhere show their result here.
 - **Session tabs**: a horizontal strip under the header keeps open sessions one
   click away; `Shift+←/→` switch to the previous/next tab without wrapping.
@@ -176,7 +178,7 @@ Mac (no CI). See [docs/releases.md](docs/releases.md) for the beta flow
   saved connection show a **Connected** badge, and free models (`-free` / `:free`)
   show a **Free** badge.
 - **Working directories**: folder picker, history of the last 5 directories,
-  default directory (the Snapcode project folder when available, otherwise
+  default directory (the Peeks project folder when available, otherwise
   home), last folder remembered.
 - **Separate settings window**: default directory, model, CLI flags, engine
   status/override, hotkeys, theme (system / dark / light), update channel
@@ -207,7 +209,7 @@ Mac (no CI). See [docs/releases.md](docs/releases.md) for the beta flow
   UI from this mockup". The image is attached to the prompt and `opencode`
   receives it via `--file`.
 - **Long-running work on a feature in a project folder.** Pick the folder in the
-  header — Snapcode remembers it and the `session_id`. Close the laptop, come
+  header — Peeks remembers it and the `session_id`. Close the laptop, come
   back in the morning: same folder, last prompt/response and the conversation
   continues with full context. A new chat only via `+`.
 - **Commands and skills like in the TUI.** Type `/` — pick `/init` to create
@@ -226,18 +228,18 @@ Mac (no CI). See [docs/releases.md](docs/releases.md) for the beta flow
 
 ## Configuring a model provider
 
-Snapcode bundles a checksum-verified OpenCode engine (the exact version is
+Peeks bundles a checksum-verified OpenCode engine (the exact version is
 pinned in `engine-version.json`, currently v2.7.0) as a sidecar. You do not need
 to install OpenCode or set `PATH`: the engine starts with the app and runs
-against a Snapcode-managed profile in app data, isolated from global and
+against a Peeks-managed profile in app data, isolated from global and
 project OpenCode configuration.
 
 On first launch the setup guide shows the bundled engine, authentication and
 model status, with a "Check again" button (it can be closed and reopened later:
-folder menu in the header → "How to set up Snapcode", or Settings → "How to set
+folder menu in the header → "How to set up Peeks", or Settings → "How to set
 up OpenCode").
 
-![Snapcode setup guide](docs/screenshots/07-setup-guide.png)
+![Peeks setup guide](docs/screenshots/07-setup-guide.png)
 
 ### 1. Connect a provider and model
 
@@ -245,19 +247,19 @@ The setup guide shows the exact command using the bundled engine (also
 available in **Settings → OpenCode engine**):
 
 ```bash
-"/Applications/Snapcode.app/Contents/MacOS/opencode" auth login
+"/Applications/Peeks.app/Contents/MacOS/opencode" auth login
 ```
 
 Pick a provider (OpenCode Go/Zen, OpenAI, Anthropic, Google, OpenRouter, etc.)
 and follow the prompts — the key is stored locally in
-`~/.local/share/opencode/auth.json` and never reaches Snapcode. Check saved
+`~/.local/share/opencode/auth.json` and never reaches Peeks. Check saved
 connections with:
 
 ```bash
-"/Applications/Snapcode.app/Contents/MacOS/opencode" auth list --standalone
+"/Applications/Peeks.app/Contents/MacOS/opencode" auth list --standalone
 ```
 
-- **The default model** can be picked in Snapcode's window header or set in
+- **The default model** can be picked in Peeks's window header or set in
   **Settings → Default model** (`provider/model`).
 - **Engine override (advanced):** if you need a custom OpenCode binary, set it
   in **Settings → OpenCode engine** and press "Check". "Reset to bundled"
@@ -266,13 +268,13 @@ connections with:
 
 ### 2. Verify everything works
 
-Return to Snapcode and click **"Check again"** in the guide (or just send a
+Return to Peeks and click **"Check again"** in the guide (or just send a
 prompt). The guide closes once the engine is found, auth is connected and a
 model is resolved.
 
 ### 3. Permissions and safety
 
-Snapcode's managed profile gives the engine a friendly assistant prompt and
+Peeks's managed profile gives the engine a friendly assistant prompt and
 asks before consequential actions: running shell commands, editing files,
 accessing other directories, subagents and external/MCP tools. A confirmation
 dialog appears in the app with **Allow once / Allow for session / Deny**
@@ -284,16 +286,16 @@ request id, queued when several arrive, and stale ids are rejected.
 
 ### 4. Optional: AGENTS.md, commands and skills
 
-- **`/init`** in Snapcode — OpenCode creates an `AGENTS.md` in the current
+- **`/init`** in Peeks — OpenCode creates an `AGENTS.md` in the current
   folder describing the project; the agent takes it into account in future
   prompts.
-- Snapcode's managed profile is regenerated on launch and is intentionally
+- Peeks's managed profile is regenerated on launch and is intentionally
   separate from `~/.config/opencode`; global and project OpenCode config does
-  not alter Snapcode's assistant behavior.
+  not alter Peeks's assistant behavior.
 
 ### 5. If something doesn't work
 
-- **Engine missing** — the sidecar ships inside `Snapcode.app`; reinstall the
+- **Engine missing** — the sidecar ships inside `Peeks.app`; reinstall the
   app or open **Settings → OpenCode engine** and press "Check". A custom
   override path can be cleared with "Reset to bundled".
 - **Auth error / "no model"** — run the `auth login` command from the setup
@@ -321,7 +323,7 @@ request id, queued when several arrive, and stale ids are rejected.
   expanding to 600 px when a response is shown or generating.
 - The Menu Bar icon: left click shows/hides, right click opens the tray menu.
 
-![Snapcode compact window](docs/screenshots/01-compact.png)
+![Peeks compact window](docs/screenshots/01-compact.png)
 
 ### Prompt and response
 
@@ -361,7 +363,7 @@ request id, queued when several arrive, and stale ids are rejected.
 
 ### Current session and chat history
 
-This is Snapcode's key feature: by default the app **continues the same
+This is Peeks's key feature: by default the app **continues the same
 conversation** instead of starting a new one on every prompt.
 
 - Each working directory has its own OpenCode `session_id`. Regular prompts and
@@ -369,12 +371,12 @@ conversation** instead of starting a new one on every prompt.
   session id (the CLI `run --format json` path is kept only as an advanced
   fallback when extra CLI flags are configured).
 - After closing the window, restarting the app, or switching folders and coming
-  back, Snapcode restores:
+  back, Peeks restores:
   - the last working folder (`lastWorkspace` in `settings.json`);
   - the last prompt and last response;
   - the same `session_id`, so OpenCode remembers the conversation context.
 - If the last folder is no longer available, the default directory from settings
-  is used, then the managed Snapcode workspace, then the home directory.
+  is used, then the managed Peeks workspace, then the home directory.
 - **Past chats**: the history icon next to `+` queries OpenCode sessions through
   the API (`/api/session`) and shows them. Picking a chat loads its last
   prompt/response via `/api/session/{id}/message` and makes that session
@@ -399,7 +401,7 @@ conversation** instead of starting a new one on every prompt.
   directories.
 
 A typical scenario: during the day you work on a project in the `my-app` folder
-and close the laptop in the evening. In the morning you open Snapcode — the same
+and close the laptop in the evening. In the morning you open Peeks — the same
 folder is selected, the last prompt/response is on screen, and the next question
 continues the same OpenCode session with full context.
 
@@ -412,7 +414,7 @@ continues the same OpenCode session with full context.
   blocks and subagent from frontmatter apply just like in the TUI.
 - Type **`@`** anywhere in a prompt to search available skills. Selecting inserts
   `@id`, which OpenCode loads as an explicit skill mention. Global and project
-  OpenCode configs are intentionally not loaded into Snapcode's managed profile.
+  OpenCode configs are intentionally not loaded into Peeks's managed profile.
 - `Esc` closes the palette without hiding the window.
 - Keyboard navigation (`↑/↓`) scrolls the active row into view, so focus never
   disappears past the visible list.
@@ -455,7 +457,7 @@ continues the same OpenCode session with full context.
 - Clicking the folder name in the header opens a list of recent directories (up
   to 5), plus "Choose folder…" and "Default directory".
 - Each folder has its own current session and last exchange.
-- The default directory is the Snapcode project folder when it is available on
+- The default directory is the Peeks project folder when it is available on
   this Mac (otherwise the home directory); it can be changed in settings or via
   "Choose folder…".
 - The selected folder is remembered and restored on next launch.
@@ -481,7 +483,7 @@ field.
 
 | Section | What it configures |
 | --- | --- |
-| Default working directory | Folder to start in when there is no saved last folder. Empty — Snapcode project folder on this Mac (fallback: home directory). |
+| Default working directory | Folder to start in when there is no saved last folder. Empty — Peeks project folder on this Mac (fallback: home directory). |
 | Default model | Value for the session model; empty — OpenCode's model. |
 | Extra CLI flags | Advanced/legacy fallback: flags like `--auto --agent build` route the run through the CLI instead of the interactive API path. |
 | OpenCode engine | Shows the resolved engine source (`bundled` / custom override / `PATH`) and version, with "Check" and "Reset to bundled". |
@@ -490,7 +492,7 @@ field.
 | Update channel | Stable (default) or Beta (24-hour soak before promotion; see [docs/releases.md](docs/releases.md)). |
 | Font | One inline row: click the size number to type it or choose 11–20 px from the list (default 14), next to a searchable font-family selector (default `JetBrainsMono Nerd Font`). |
 | Language | Russian or English. Changes the interface, tray menu, notifications and the settings window title. |
-| Launch at login | Auto-start Snapcode on macOS login (Login Item / LaunchAgent). |
+| Launch at login | Auto-start Peeks on macOS login (Login Item / LaunchAgent). |
 
 The settings window uses the same rounded glass card and subtle shadow as the
 chat; opening it gently dims and blurs the chat behind (20% effect) and fades in
@@ -519,15 +521,15 @@ At the very bottom of the settings window the app version is shown (`Version
 | Show / hide window | `⌘⇧Space` | Settings → Hotkeys |
 | Screenshot to chat | `⌘⇧S` | Settings → Hotkeys |
 
-In-app shortcuts while the Snapcode window is focused: `⌘F` opens session
+In-app shortcuts while the Peeks window is focused: `⌘F` opens session
 search, `⌘T` starts a new chat in a new tab, `⌘W` closes the active tab, `⌘H`
 opens chat history, `⌘,` opens settings.
 
 You don't need to type a string in settings: click the shortcut block with the
-pencil icon, then press a key combo (e.g., `⌘⇧K`) — Snapcode records it in
+pencil icon, then press a key combo (e.g., `⌘⇧K`) — Peeks records it in
 `CommandOrControl+Shift+K` format and displays it as `⌘⇧K`. Global shortcuts are
 temporarily unregistered while recording, so assigning an already used combo
-is captured instead of triggering the app action. `Esc` cancels recording. If the combo is taken by another app or clashes with Snapcode's
+is captured instead of triggering the app action. `Esc` cancels recording. If the combo is taken by another app or clashes with Peeks's
 other hotkey, a warning appears in the header — reassign it.
 
 ---
@@ -542,13 +544,13 @@ other hotkey, a warning appears in the header — reassign it.
 After a local build the app is here:
 
 ```bash
-open src-tauri/target/universal-apple-darwin/release/bundle/macos/Snapcode.app
+open src-tauri/target/universal-apple-darwin/release/bundle/macos/Peeks.app
 ```
 
 Local build artifacts:
 
-- `src-tauri/target/universal-apple-darwin/release/bundle/macos/Snapcode.app`
-- `src-tauri/target/universal-apple-darwin/release/bundle/dmg/Snapcode_0.4.1_universal.dmg`
+- `src-tauri/target/universal-apple-darwin/release/bundle/macos/Peeks.app`
+- `src-tauri/target/universal-apple-darwin/release/bundle/dmg/Peeks_0.4.1_universal.dmg`
 
 ### Requirements
 
@@ -564,15 +566,15 @@ Building requires Command Line Tools, Rust (`~/.cargo/bin`), Node 20+ and pnpm.
 pnpm install
 pnpm tauri dev      # dev mode (Vite + Rust)
 # local signed universal build (needs the updater private key):
-RUSTFLAGS="--remap-path-prefix=$HOME=/home/snapcode" \
-  TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/snapcode.key" pnpm tauri build --target universal-apple-darwin
+RUSTFLAGS="--remap-path-prefix=$HOME=/home/peeks" \
+  TAURI_SIGNING_PRIVATE_KEY="$HOME/.tauri/peeks.key" pnpm tauri build --target universal-apple-darwin
 # stable local code signature (keeps macOS Screen Recording permission across rebuilds):
-bash scripts/sign-local.sh src-tauri/target/universal-apple-darwin/release/bundle/macos/Snapcode.app
-# production: .app, .dmg, Snapcode.app.tar.gz and .sig in src-tauri/target/universal-apple-darwin/release/bundle
+bash scripts/sign-local.sh src-tauri/target/universal-apple-darwin/release/bundle/macos/Peeks.app
+# production: .app, .dmg, Peeks.app.tar.gz and .sig in src-tauri/target/universal-apple-darwin/release/bundle
 ```
 
-> Snapcode screenshots need macOS Screen Recording permission. Grant it once
-> (System Settings → Privacy & Security → Screen Recording → Snapcode). The
+> Peeks screenshots need macOS Screen Recording permission. Grant it once
+> (System Settings → Privacy & Security → Screen Recording → Peeks). The
 > `sign-local.sh` script signs local builds with a stable local certificate, so
 > rebuilds no longer invalidate the granted permission.
 
@@ -587,9 +589,10 @@ pnpm release --dry-run               # build + verify + print manifest without p
 ```
 
 `pnpm release` stages the universal OpenCode sidecar, runs the offline engine
-smoke test, builds the signed universal app (`~/.tauri/snapcode.key` for the
-updater signature and the local `Snapcode Local Signing` certificate for
-codesign), verifies version/architectures/signature, generates `latest.json`
+smoke test, builds the signed universal app (`~/.tauri/peeks.key` — legacy
+`snapcode.key` is also accepted — for the updater signature and the preserved
+local `Snapcode Local Signing` certificate for codesign), verifies
+version/architectures/signature, generates `latest.json`
 (or `latest-beta.json` for prerelease versions) and uploads the DMG, updater
 archive and manifest via `gh`. It also updates the rolling `beta` release.
 
@@ -607,13 +610,14 @@ cd src-tauri && cargo test       # Rust unit tests (107 passed, 2 ignored)
 ## Where data is stored
 
 All data lives in
-`~/Library/Application Support/com.dmitriy-zverev.snapcode/`:
+`~/Library/Application Support/com.dmitriy-zverev.snapcode/` (the bundle
+identifier is preserved for compatibility with existing installs):
 
 | File | What it stores |
 | --- | --- |
 | `settings.json` | Settings (key `settings`): default directory, last working folder (`lastWorkspace`), model, flags, engine override, hotkeys, theme, font, language, launch at login, update channel, recent directories. |
 | `chat-state.json` | Per working folder: OpenCode `session_id`, last prompt, response, attachment count, cancel/error flags. |
-| `engine-config/opencode.json` | Managed OpenCode profile regenerated on launch: friendly assistant prompt, V2 permission rules, isolated config directory; `OPENCODE_CONFIG_PROJECT_DISABLE=1` keeps project/global config out of Snapcode. |
+| `engine-config/opencode.json` | Managed OpenCode profile regenerated on launch: friendly assistant prompt, V2 permission rules, isolated config directory; `OPENCODE_CONFIG_PROJECT_DISABLE=1` keeps project/global config out of Peeks. |
 
 - `chat-state.json` can be deleted — equivalent to clearing history for all
   directories; settings are preserved.
@@ -636,9 +640,9 @@ All data lives in
 ## Troubleshooting
 
 - **"OpenCode engine not found"** — the bundled sidecar lives inside
-  `Snapcode.app/Contents/MacOS/opencode`; reinstall the app, or check a custom
+  `Peeks.app/Contents/MacOS/opencode`; reinstall the app, or check a custom
   override in **Settings → OpenCode engine** and reset to bundled.
-- **`/…` commands don't appear** — Snapcode runs its own managed profile; global
+- **`/…` commands don't appear** — Peeks runs its own managed profile; global
   and project OpenCode configs are not loaded. Reopen the palette after the
   engine status shows ready.
 - **Screenshot isn't attached** — grant Screen Recording permission and restart
@@ -648,7 +652,7 @@ All data lives in
 - **Font didn't apply** — install `JetBrainsMono Nerd Font` into `~/Library/Fonts`
   or pick another installed family in settings.
 - **Notifications don't arrive** — check permission in System Settings →
-  Notifications → Snapcode.
+  Notifications → Peeks.
 - **Chat reset / context lost** — check whether you pressed `+` (New chat) and
   whether the right folder is selected in the header; deleting `chat-state.json`
   also resets history.

@@ -1,6 +1,6 @@
 # Engine pin updates and smoke tests
 
-Snapcode ships OpenCode as a Tauri sidecar. The repository never resolves "latest"
+Peeks ships OpenCode as a Tauri sidecar. The repository never resolves "latest"
 at runtime: `engine-version.json` is the single source of truth for the pinned
 engine version and the expected asset name and SHA-256 for every supported target
 (`aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-pc-windows-msvc`,

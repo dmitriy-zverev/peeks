@@ -5,9 +5,9 @@ use tauri::{AppHandle, Emitter, State, Url};
 use tauri_plugin_updater::UpdaterExt;
 
 const STABLE_ENDPOINT: &str =
-    "https://github.com/dmitriy-zverev/snapcode/releases/latest/download/latest.json";
+    "https://github.com/dmitriy-zverev/peeks/releases/latest/download/latest.json";
 const BETA_ENDPOINT: &str =
-    "https://github.com/dmitriy-zverev/snapcode/releases/download/beta/latest-beta.json";
+    "https://github.com/dmitriy-zverev/peeks/releases/download/beta/latest-beta.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UpdateChannel {
@@ -273,11 +273,11 @@ mod tests {
     fn manifest_url_matches_channel() {
         assert_eq!(
             manifest_url_for_channel(UpdateChannel::Stable),
-            "https://github.com/dmitriy-zverev/snapcode/releases/latest/download/latest.json"
+            "https://github.com/dmitriy-zverev/peeks/releases/latest/download/latest.json"
         );
         assert_eq!(
             manifest_url_for_channel(UpdateChannel::Beta),
-            "https://github.com/dmitriy-zverev/snapcode/releases/download/beta/latest-beta.json"
+            "https://github.com/dmitriy-zverev/peeks/releases/download/beta/latest-beta.json"
         );
     }
 

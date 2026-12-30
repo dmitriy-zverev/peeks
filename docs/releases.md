@@ -1,6 +1,6 @@
 # Release channels and staged rollout
 
-Snapcode ships app + bundled OpenCode engine builds through two update channels.
+Peeks ships app + bundled OpenCode engine builds through two update channels.
 Stable is the default; beta is an explicit opt-in in Settings. Updates are
 checked only once per launch and on manual "Check for updates", with no
 background polling.
@@ -12,8 +12,8 @@ CI pipeline.
 
 | Channel | Manifest | GitHub release |
 | --- | --- | --- |
-| Stable | `https://github.com/dmitriy-zverev/snapcode/releases/latest/download/latest.json` | Latest non-prerelease release |
-| Beta | `https://github.com/dmitriy-zverev/snapcode/releases/download/beta/latest-beta.json` | Rolling `beta` prerelease |
+| Stable | `https://github.com/dmitriy-zverev/peeks/releases/latest/download/latest.json` | Latest non-prerelease release |
+| Beta | `https://github.com/dmitriy-zverev/peeks/releases/download/beta/latest-beta.json` | Rolling `beta` prerelease |
 
 The stable endpoint points at the latest non-prerelease release, so a beta tag
 can never reach stable users before promotion. The beta endpoint is a rolling
@@ -37,7 +37,7 @@ Channel gating in the app:
 2. Stages the universal OpenCode sidecar with checksum verification and runs
    the offline engine smoke test (`pnpm smoke:engine`).
 3. Builds the signed universal macOS app with the local code-signing identity
-   (`Snapcode Local Signing`) and updater key (`~/.tauri/snapcode.key`), then
+   (`Snapcode Local Signing`) and updater key (`~/.tauri/peeks.key`), then
    verifies app version, bundled engine version/architectures and codesign.
 4. Pushes `main` / the `vX.Y.Z` tag if needed (unless `--no-push`), creates or
    updates the GitHub release via `gh`, uploads the DMG, updater archive and
@@ -46,9 +46,10 @@ Channel gating in the app:
    existing bundle; `--notes-file <path>` sets the GitHub release notes;
    `--skip-smoke` skips the engine smoke test.
 
-Requires `gh` authenticated for `dmitriy-zverev/snapcode`, Rust targets for both
+Requires `gh` authenticated for `dmitriy-zverev/peeks`, Rust targets for both
 `aarch64-apple-darwin` and `x86_64-apple-darwin`, pnpm dependencies installed,
-and the updater private key at `~/.tauri/snapcode.key` (or
+and the updater private key at `~/.tauri/peeks.key` (legacy
+`~/.tauri/snapcode.key` is accepted as fallback, or set
 `TAURI_SIGNING_PRIVATE_KEY`).
 
 ## Beta release flow

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Snapcode",
+  "productName": "Peeks",
   "version": "0.4.1",
   "identifier": "com.dmitriy-zverev.snapcode",
   "build": {
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Snapcode",
+        "title": "Peeks",
         "width": 720,
         "height": 158,
         "minWidth": 520,
@@ -41,8 +41,8 @@
       "app",
       "dmg"
     ],
-    "category": "DeveloperTool",
-    "shortDescription": "Spotlight-style client for OpenCode",
+    "category": "Productivity",
+    "shortDescription": "Personal AI assistant for macOS",
     "externalBin": [
       "binaries/opencode"
     ],
@@ -62,7 +62,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhCMTA5RDU1RTQxQjk3OTUKUldTVmx4dmtWWjBRaS9BdUs0WDAwUHdFeWdPQU5HUXNicllWbDBYMko3YTRud3UxT0xxZGRJOUYK",
       "endpoints": [
-        "https://github.com/dmitriy-zverev/snapcode/releases/latest/download/latest.json"
+        "https://github.com/dmitriy-zverev/peeks/releases/latest/download/latest.json"
       ]
     }
   }

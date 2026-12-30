@@ -94,11 +94,11 @@ pub struct EngineRunSpec {
     pub session: Option<String>,
 }
 
-/// Directory inside Snapcode's app data that holds the managed engine profile.
+/// Directory inside Peeks's app data that holds the managed engine profile.
 pub const PROFILE_DIR_NAME: &str = "engine-config";
 
 /// System prompt written into the managed profile for the `build` agent.
-pub const MANAGED_SYSTEM_PROMPT: &str = "You are Snapcode, a friendly and careful personal assistant. \
+pub const MANAGED_SYSTEM_PROMPT: &str = "You are Peeks (Пикс in Russian), a friendly and careful personal assistant. \
 Help the user get things done in plain language. Prefer read-only inspection first, keep changes \
 focused and minimal, explain consequential actions before taking them, and ask for confirmation \
 when something is ambiguous or risky.";
@@ -374,7 +374,7 @@ fn bundled_binary_name() -> &'static str {
 
 /// Locate the bundled sidecar next to the running executable. Tauri copies the
 /// sidecar there in dev builds (`target/debug`) and the macOS bundler copies it
-/// into `Snapcode.app/Contents/MacOS`.
+/// into `Peeks.app/Contents/MacOS`.
 pub fn bundled_binary_at(exe: &Path) -> Option<String> {
     let dir = exe.parent()?;
     let candidate = dir.join(bundled_binary_name());
@@ -878,7 +878,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = std::env::temp_dir().join(format!(
-            "snapcode-engine-locator-{}-{}",
+            "peeks-engine-locator-{}-{}",
             std::process::id(),
             "finds"
         ));
@@ -890,7 +890,7 @@ mod tests {
         perms.set_mode(0o755);
         fs::set_permissions(&sidecar, perms).unwrap();
 
-        let exe = dir.join("snapcode");
+        let exe = dir.join("peeks");
         assert_eq!(
             bundled_binary_at(&exe),
             Some(sidecar.to_string_lossy().into_owned())
@@ -902,13 +902,13 @@ mod tests {
     #[test]
     fn bundled_locator_ignores_missing_or_non_executable_file() {
         let dir = std::env::temp_dir().join(format!(
-            "snapcode-engine-locator-{}-{}",
+            "peeks-engine-locator-{}-{}",
             std::process::id(),
             "missing"
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let exe = dir.join("snapcode");
+        let exe = dir.join("peeks");
         assert_eq!(bundled_binary_at(&exe), None);
 
         fs::write(dir.join(bundled_binary_name()), b"not executable").unwrap();
@@ -945,7 +945,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = std::env::temp_dir().join(format!(
-            "snapcode-engine-locator-{}-{}",
+            "peeks-engine-locator-{}-{}",
             std::process::id(),
             "order"
         ));
@@ -956,7 +956,7 @@ mod tests {
         let mut perms = fs::metadata(&sidecar).unwrap().permissions();
         perms.set_mode(0o755);
         fs::set_permissions(&sidecar, perms).unwrap();
-        let exe = dir.join("snapcode");
+        let exe = dir.join("peeks");
 
         let resolver = LocatorResolver {
             exe: exe.clone(),
@@ -984,13 +984,13 @@ mod tests {
     #[test]
     fn locator_missing_everywhere_falls_back_to_path_or_error() {
         let dir = std::env::temp_dir().join(format!(
-            "snapcode-engine-locator-{}-{}",
+            "peeks-engine-locator-{}-{}",
             std::process::id(),
             "none"
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let exe = dir.join("snapcode");
+        let exe = dir.join("peeks");
 
         let resolver = LocatorResolver {
             exe: exe.clone(),
@@ -1041,7 +1041,7 @@ mod profile_tests {
         let system = config["agents"]["build"]["system"]
             .as_str()
             .expect("system prompt");
-        assert!(system.contains("Snapcode"));
+        assert!(system.contains("Peeks"));
         assert!(system.to_lowercase().contains("confirm"));
     }
 
@@ -1088,7 +1088,7 @@ mod profile_tests {
     #[test]
     fn ensure_managed_profile_writes_and_updates_file() {
         let dir = std::env::temp_dir().join(format!(
-            "snapcode-profile-test-{}",
+            "peeks-profile-test-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);
@@ -1105,7 +1105,7 @@ mod profile_tests {
 
     #[test]
     fn configure_engine_command_isolates_profile() {
-        let profile = PathBuf::from("/tmp/snapcode-engine-config");
+        let profile = PathBuf::from("/tmp/peeks-engine-config");
         let mut cmd = Command::new("opencode");
         configure_engine_command(&mut cmd, "/usr/bin:/bin", &profile);
         let envs: HashMap<OsString, Option<OsString>> = cmd
@@ -1115,7 +1115,7 @@ mod profile_tests {
         assert_eq!(
             envs.get(&OsString::from("OPENCODE_CONFIG_DIR"))
                 .and_then(|v| v.clone()),
-            Some(OsString::from("/tmp/snapcode-engine-config"))
+            Some(OsString::from("/tmp/peeks-engine-config"))
         );
         assert_eq!(
             envs.get(&OsString::from("OPENCODE_CONFIG_PROJECT_DISABLE"))

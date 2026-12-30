@@ -19,7 +19,7 @@ static STARTED: AtomicBool = AtomicBool::new(false);
 /// Make a window behave like a Spotlight-style overlay on macOS: visible on
 /// every Space (including other apps' full-screen Spaces), stays fixed while
 /// switching Spaces, floats above normal/full-screen windows, and can become
-/// key/front even when Snapcode was not the active application.
+/// key/front even when Peeks was not the active application.
 #[cfg(target_os = "macos")]
 unsafe fn apply_overlay_properties(ptr: *mut std::ffi::c_void) {
     use objc2_app_kit::{NSFloatingWindowLevel, NSWindow, NSWindowCollectionBehavior};
@@ -398,9 +398,9 @@ pub fn open_settings_window(app: AppHandle) -> Result<(), String> {
         WebviewUrl::App("index.html".into()),
     )
     .title(if crate::tray::is_english() {
-        "Snapcode Settings"
+        "Peeks Settings"
     } else {
-        "Настройки Snapcode"
+        "Настройки Пикса"
     })
     .inner_size(SETTINGS_WIDTH, SETTINGS_HEIGHT)
     .resizable(false)

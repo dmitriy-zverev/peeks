@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Sign Snapcode with a stable local code-signing identity so macOS TCC
+# Sign Peeks with a stable local code-signing identity so macOS TCC
 # (Screen Recording, etc.) keeps the granted permission across local rebuilds.
 set -euo pipefail
 
-APP="${1:-src-tauri/target/universal-apple-darwin/release/bundle/macos/Snapcode.app}"
+APP="${1:-src-tauri/target/universal-apple-darwin/release/bundle/macos/Peeks.app}"
+# Legacy file/identity names are kept intentionally so existing macOS TCC
+# permissions and the local signing certificate survive the Peeks rename.
 DIR="${HOME}/.tauri/snapcode-codesign"
 KEYCHAIN="${DIR}/snapcode-signing.keychain-db"
 IDENTITY="Snapcode Local Signing"

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Local release pipeline for Snapcode (macOS).
+ * Local release pipeline for Peeks (macOS).
  *
  * Builds the universal signed app + updater bundle, verifies the bundled
  * OpenCode sidecar, generates latest.json / latest-beta.json and publishes the
@@ -120,14 +120,17 @@ const bundleDir = join(
   'release',
   'bundle',
 )
-const appPath = join(bundleDir, 'macos', 'Snapcode.app')
-const tarPath = join(bundleDir, 'macos', 'Snapcode.app.tar.gz')
+const appPath = join(bundleDir, 'macos', 'Peeks.app')
+const tarPath = join(bundleDir, 'macos', 'Peeks.app.tar.gz')
 const sigPath = `${tarPath}.sig`
-const dmgPath = join(bundleDir, 'dmg', `Snapcode_${version}_universal.dmg`)
+const dmgPath = join(bundleDir, 'dmg', `Peeks_${version}_universal.dmg`)
 
 if (!skipBuild) {
+  const legacyKey = join(homedir(), '.tauri', 'snapcode.key')
+  const preferredKey = join(homedir(), '.tauri', 'peeks.key')
   const keyPath =
-    process.env.TAURI_SIGNING_PRIVATE_KEY || join(homedir(), '.tauri', 'snapcode.key')
+    process.env.TAURI_SIGNING_PRIVATE_KEY ||
+    (existsSync(preferredKey) ? preferredKey : legacyKey)
   if (!existsSync(keyPath)) {
     fail(`updater signing key not found at ${keyPath} (set TAURI_SIGNING_PRIVATE_KEY or create the key)`)
   }
@@ -159,10 +162,10 @@ if (!skipBuild) {
     ...previousKeychains.filter((item) => item !== keychain),
   ])
   try {
-    console.log(`[release] building Snapcode ${version} (universal, signed)`)
+    console.log(`[release] building Peeks ${version} (universal, signed)`)
     sh('pnpm', ['tauri', 'build', '--target', 'universal-apple-darwin'], {
       env: {
-        RUSTFLAGS: `--remap-path-prefix=${homedir()}=/home/snapcode`,
+        RUSTFLAGS: `--remap-path-prefix=${homedir()}=/home/peeks`,
         TAURI_SIGNING_PRIVATE_KEY: keyPath,
         APPLE_SIGNING_IDENTITY: 'Snapcode Local Signing',
       },
@@ -202,13 +205,13 @@ if (!engineOutput.includes(pinnedEngineVersion)) {
 sh('codesign', ['--verify', '--deep', '--strict', appPath])
 console.log(`[release] verified app ${version}, engine ${engineOutput} (${archs.join(' ')})`)
 
-const assetName = `Snapcode_${version}_universal.app.tar.gz`
-const dmgName = `Snapcode_${version}_universal.dmg`
-const downloadUrl = `https://github.com/dmitriy-zverev/snapcode/releases/download/${tag}/${assetName}`
+const assetName = `Peeks_${version}_universal.app.tar.gz`
+const dmgName = `Peeks_${version}_universal.dmg`
+const downloadUrl = `https://github.com/dmitriy-zverev/peeks/releases/download/${tag}/${assetName}`
 const signature = readFileSync(sigPath, 'utf8').trim()
 const manifest = {
   version,
-  notes: `Snapcode ${version}`,
+  notes: `Peeks ${version}`,
   pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, 'Z'),
   platforms: {
     'darwin-aarch64': { signature, url: downloadUrl },
@@ -216,7 +219,7 @@ const manifest = {
   },
 }
 
-const staging = mkdtempSync(join(tmpdir(), 'snapcode-release-'))
+const staging = mkdtempSync(join(tmpdir(), 'peeks-release-'))
 copyFileSync(tarPath, join(staging, assetName))
 copyFileSync(dmgPath, join(staging, dmgName))
 writeFileSync(join(staging, manifestName), `${JSON.stringify(manifest, null, 2)}\n`)
@@ -276,7 +279,7 @@ try {
     console.log(`[release] uploading assets to existing release ${tag}`)
     sh('gh', ['release', 'upload', tag, ...uploadAssets, '--clobber'])
     if (notesPath) {
-      sh('gh', ['release', 'edit', tag, '--title', `Snapcode ${version}`, '--notes-file', notesPath])
+      sh('gh', ['release', 'edit', tag, '--title', `Peeks ${version}`, '--notes-file', notesPath])
     }
   } else {
     console.log(`[release] creating GitHub release ${tag}`)
@@ -287,7 +290,7 @@ try {
       ...uploadAssets,
       '--verify-tag',
       '--title',
-      `Snapcode ${version}`,
+      `Peeks ${version}`,
     ]
     if (notesPath) createArgs.push('--notes-file', notesPath)
     else createArgs.push('--generate-notes')

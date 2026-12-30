@@ -12,7 +12,7 @@ describe("describeBinaryStatus", () => {
       describeBinaryStatus(
         {
           ok: true,
-          path: "/Applications/Snapcode.app/Contents/MacOS/opencode",
+          path: "/Applications/Peeks.app/Contents/MacOS/opencode",
           source: "bundled",
           version: "2.7.0",
           message: null,
