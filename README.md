@@ -20,7 +20,7 @@ while the agent works.
 All model, file and command work goes through your installed `opencode` —
 Snapcode is just a fast, convenient, minimalist interface on top of it.
 
-- Version: `0.3.0`
+- Version: `0.3.1`
 - Platform: macOS 10.15+ (Apple Silicon and Intel)
 - Interface: Russian and English, monochrome theme (white, black and shades of gray)
 - Detailed architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
@@ -104,7 +104,7 @@ automatically.
 
 2. **Download Snapcode** from
    [Releases](https://github.com/dmitriy-zverev/snapcode/releases) (the
-   `Snapcode_0.3.0_*.dmg` file) or build it locally (see
+   `Snapcode_0.3.1_*.dmg` file) or build it locally (see
    [Building from source](#building-from-source)).
 
 3. **Open `Snapcode.app`** and drag the icon into `Applications`. On first
@@ -491,7 +491,7 @@ placeholder. It is maximally minimalist: every option has a **?** icon with a
 detailed tooltip, and long descriptions are removed from the fields.
 
 At the very bottom of the settings window the app version is shown (e.g.,
-`Version 0.3.0`).
+`Version 0.3.1`).
 
 ![Settings window](docs/screenshots/05-settings.png)
 
@@ -537,7 +537,7 @@ open src-tauri/target/release/bundle/macos/Snapcode.app
 Local build artifacts:
 
 - `src-tauri/target/universal-apple-darwin/release/bundle/macos/Snapcode.app`
-- `src-tauri/target/universal-apple-darwin/release/bundle/dmg/Snapcode_0.3.0_universal.dmg`
+- `src-tauri/target/universal-apple-darwin/release/bundle/dmg/Snapcode_0.3.1_universal.dmg`
 
 ### Requirements
 
