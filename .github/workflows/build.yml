@@ -132,7 +132,8 @@ jobs:
         with:
           path: dist
 
-      - name: Prepare updater manifest (latest.json)
+      - name: Prepare updater manifest
+        id: meta
         run: |
           python3 - <<'PY'
           import datetime, glob, json, os, shutil
@@ -143,6 +144,12 @@ jobs:
           base = f"https://github.com/{repo}/releases/download/{tag}"
           out = "release-files"
           os.makedirs(out, exist_ok=True)
+
+          # Beta tags contain a hyphen (e.g. v0.4.0-beta.1). They publish a
+          # beta manifest only; the stable latest.json stays on the previous
+          # known-good release until promotion.
+          prerelease = "-" in tag
+          manifest_name = "latest-beta.json" if prerelease else "latest.json"
 
           tars = glob.glob("dist/**/*.app.tar.gz", recursive=True)
           if not tars:
@@ -168,16 +175,55 @@ jobs:
                   "darwin-x86_64": entry,
               },
           }
-          with open(f"{out}/latest.json", "w", encoding="utf-8") as f:
+          with open(f"{out}/{manifest_name}", "w", encoding="utf-8") as f:
               json.dump(manifest, f, ensure_ascii=False, indent=2)
           print(json.dumps(manifest, ensure_ascii=False, indent=2))
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"prerelease={'true' if prerelease else 'false'}\n")
+              f.write(f"manifest={manifest_name}\n")
           PY
 
-      - name: Publish release
+      - name: Publish stable release
+        if: steps.meta.outputs.prerelease == 'false'
         uses: softprops/action-gh-release@v2
         with:
+          prerelease: false
           files: |
             dist/**/*.dmg
             release-files/*.app.tar.gz
             release-files/latest.json
           generate_release_notes: true
+
+      - name: Publish beta prerelease
+        if: steps.meta.outputs.prerelease == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: true
+          files: |
+            dist/**/*.dmg
+            release-files/*.app.tar.gz
+          generate_release_notes: true
+
+      - name: Update rolling beta channel manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ steps.meta.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if [ "$PRERELEASE" = "true" ]; then
+            MANIFEST="release-files/latest-beta.json"
+          else
+            # Stable promotion: beta users converge to the promoted stable
+            # manifest once it is published.
+            cp release-files/latest.json release-files/latest-beta.json
+            MANIFEST="release-files/latest-beta.json"
+          fi
+          if ! gh release view beta >/dev/null 2>&1; then
+            gh release create beta \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --title "Beta channel" \
+              --notes "Rolling beta update manifest. The latest-beta.json asset points beta-channel clients at the current beta build or the promoted stable build."
+          fi
+          gh release upload beta "$MANIFEST" --clobber

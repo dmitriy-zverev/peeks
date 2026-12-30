@@ -111,3 +111,62 @@ describe("SettingsDialog engine status", () => {
     );
   });
 });
+
+describe("SettingsDialog update channel", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "get_autostart") return false;
+      if (command === "list_font_families") return [];
+      return null;
+    });
+  });
+
+  it("defaults to stable, switches to beta and saves the channel", async () => {
+    const { onSave } = renderDialog({}, vi.fn().mockResolvedValue(bundledStatus));
+
+    const group = await screen.findByRole("radiogroup", {
+      name: "Канал обновлений",
+    });
+    expect(group).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Стабильный" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+
+    const beta = screen.getByRole("radio", { name: "Бета" });
+    fireEvent.click(beta);
+    expect(beta).toHaveAttribute("aria-checked", "true");
+
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ updateChannel: "beta" }),
+      ),
+    );
+  });
+
+  it("checks for updates on the selected beta channel", async () => {
+    renderDialog({}, vi.fn().mockResolvedValue(bundledStatus));
+
+    fireEvent.click(await screen.findByRole("radio", { name: "Бета" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Проверить обновления" }),
+    );
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("check_update", {
+        channel: "beta",
+      }),
+    );
+  });
+
+  it("shows app version and bundled engine version", async () => {
+    renderDialog({}, vi.fn().mockResolvedValue(bundledStatus));
+
+    expect(
+      await screen.findByText(`Версия ${__APP_VERSION__}`),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("Движок 2.7.0")).toBeInTheDocument();
+  });
+});

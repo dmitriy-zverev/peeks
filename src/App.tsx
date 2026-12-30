@@ -1589,7 +1589,9 @@ export default function App() {
     let cancelled = false;
     const timer = window.setTimeout(async () => {
       try {
-        const info = await invoke<UpdateInfo | null>("check_update");
+        const info = await invoke<UpdateInfo | null>("check_update", {
+          channel: settings.updateChannel,
+        });
         if (!cancelled && info) setUpdateAvailable(info.version);
       } catch {
         // Offline or updater endpoint unavailable — ignore silently.
@@ -1599,7 +1601,7 @@ export default function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [hydrated]);
+  }, [hydrated, settings.updateChannel]);
 
   // ---------------------------------------------------------------------------
   // OpenCode events + window/tray/webview listeners

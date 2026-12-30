@@ -3,6 +3,7 @@ import { Store } from "@tauri-apps/plugin-store";
 import type { Language } from "@/lib/i18n";
 
 export type ThemeMode = "system" | "dark" | "light";
+export type UpdateChannel = "stable" | "beta";
 
 export const MIN_FONT_SIZE = 11;
 export const MAX_FONT_SIZE = 20;
@@ -24,6 +25,7 @@ export interface Settings {
   fontFamily: string;
   language: Language;
   launchAtLogin: boolean;
+  updateChannel: UpdateChannel;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -40,6 +42,7 @@ export const DEFAULT_SETTINGS: Settings = {
   fontFamily: DEFAULT_FONT_FAMILY,
   language: "ru",
   launchAtLogin: false,
+  updateChannel: "stable",
 };
 
 export function clampFontSize(value: unknown): number {
@@ -108,6 +111,7 @@ export function sanitizeSettings(raw: unknown): Settings {
       DEFAULT_FONT_FAMILY,
     language: source.language === "en" ? "en" : "ru",
     launchAtLogin: source.launchAtLogin === true,
+    updateChannel: source.updateChannel === "beta" ? "beta" : "stable",
   };
 }
 

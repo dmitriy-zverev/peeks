@@ -76,16 +76,17 @@ automatically.
   (`TAURI_SIGNING_PRIVATE_KEY`) and locally with the maintainer
   (`~/.tauri/snapcode.key`, empty password).
 
-**How to release an update:**
+**Update channels and releases:**
 
-1. Bump the version in `package.json`, `src-tauri/Cargo.toml`,
-   `src-tauri/Cargo.lock` and `src-tauri/tauri.conf.json`.
-2. Commit and tag `vX.Y.Z`, then push the tag.
-3. The `.github/workflows/build.yml` workflow builds a universal macOS binary
-   (arm64 + x86_64), signs it, creates `latest.json` with URLs and signatures,
-   and publishes a GitHub Release with the DMG and `.app.tar.gz`.
-4. Users on older versions see the update on next launch or when checking in
-   settings.
+Snapcode has a default **stable** channel and an opt-in **beta** channel
+(Settings → Update channel). Beta gets new builds first for a 24-hour soak;
+stable users stay on the previous known-good build until promotion. Beta
+manifests live on the rolling `beta` GitHub release (`latest-beta.json`), while
+stable uses `latest.json`.
+
+**How to release an update:** follow [docs/releases.md](docs/releases.md) for
+the beta tag flow (`vX.Y.Z-beta.N`), promotion to stable (`vX.Y.Z`), and
+hold/rollback behavior.
 
 ---
 

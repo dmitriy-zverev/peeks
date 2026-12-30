@@ -44,6 +44,7 @@ import {
   MIN_FONT_SIZE,
   type Settings,
   type ThemeMode,
+  type UpdateChannel,
 } from "@/lib/settings";
 import { cn, prettyShortcut } from "@/lib/utils";
 
@@ -174,6 +175,14 @@ const THEMES: {
   { value: "light", labelKey: "settings.themeLight", icon: Sun },
 ];
 
+const CHANNELS: {
+  value: UpdateChannel;
+  labelKey: "settings.channelStable" | "settings.channelBeta";
+}[] = [
+  { value: "stable", labelKey: "settings.channelStable" },
+  { value: "beta", labelKey: "settings.channelBeta" },
+];
+
 const LANGUAGES: { value: Language; label: string }[] = [
   { value: "ru", label: "Русский" },
   { value: "en", label: "English" },
@@ -294,7 +303,9 @@ export function SettingsDialog({
     updateBusyRef.current = true;
     setUpdateState({ kind: "checking" });
     try {
-      const info = await invoke<UpdateInfo | null>("check_update");
+      const info = await invoke<UpdateInfo | null>("check_update", {
+        channel: draft.updateChannel,
+      });
       if (!info) {
         setUpdateState({ kind: "uptodate" });
         updateBusyRef.current = false;
@@ -306,28 +317,33 @@ export function SettingsDialog({
         downloaded: 0,
         total: null,
       });
-      const version = await invoke<string>("download_update");
+      const version = await invoke<string>("download_update", {
+        channel: draft.updateChannel,
+      });
       setUpdateState({ kind: "ready", version });
     } catch (err) {
       setUpdateState({ kind: "error", message: describeError(err) });
     } finally {
       updateBusyRef.current = false;
     }
-  }, []);
+  }, [draft.updateChannel]);
 
-  const installUpdate = React.useCallback(async (version: string) => {
-    if (updateBusyRef.current) return;
-    updateBusyRef.current = true;
-    setUpdateState({ kind: "installing", version });
-    try {
-      await invoke("install_update");
-      setUpdateState({ kind: "idle" });
-    } catch (err) {
-      setUpdateState({ kind: "error", message: describeError(err) });
-    } finally {
-      updateBusyRef.current = false;
-    }
-  }, []);
+  const installUpdate = React.useCallback(
+    async (version: string) => {
+      if (updateBusyRef.current) return;
+      updateBusyRef.current = true;
+      setUpdateState({ kind: "installing", version });
+      try {
+        await invoke("install_update", { channel: draft.updateChannel });
+        setUpdateState({ kind: "idle" });
+      } catch (err) {
+        setUpdateState({ kind: "error", message: describeError(err) });
+      } finally {
+        updateBusyRef.current = false;
+      }
+    },
+    [draft.updateChannel],
+  );
 
   React.useEffect(() => {
     if (!open) return;
@@ -750,6 +766,41 @@ export function SettingsDialog({
         </Field>
 
         <Field
+          label={t("settings.updateChannel")}
+          help={t("settings.updateChannelHelp")}
+        >
+          <div
+            className="flex gap-1.5"
+            role="radiogroup"
+            aria-label={t("settings.updateChannel")}
+          >
+            {CHANNELS.map((channel) => {
+              const active = draft.updateChannel === channel.value;
+              return (
+                <Button
+                  key={channel.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  variant={active ? "default" : "outline"}
+                  size="sm"
+                  className="h-8 flex-1"
+                  onClick={() => {
+                    update("updateChannel", channel.value);
+                    setUpdateState({ kind: "idle" });
+                  }}
+                >
+                  {t(channel.labelKey)}
+                </Button>
+              );
+            })}
+          </div>
+          <p className="fs-ui-sm leading-relaxed text-muted-foreground">
+            {t("settings.updateChannelNote")}
+          </p>
+        </Field>
+
+        <Field
           label={t("settings.font")}
           help={t("settings.fontFamilyHint")}
         >
@@ -824,9 +875,16 @@ export function SettingsDialog({
 
       <div className="flex shrink-0 items-center gap-3 border-t border-border/60 px-5 py-3">
         <div className="flex min-w-0 flex-1 items-center gap-3">
-          <span className="shrink-0 fs-ui-sm text-muted-foreground">
-            {t("settings.version", { version: __APP_VERSION__ })}
-          </span>
+          <div className="flex min-w-0 shrink-0 flex-col leading-tight fs-ui-sm text-muted-foreground">
+            <span className="truncate">
+              {t("settings.version", { version: __APP_VERSION__ })}
+            </span>
+            <span className="truncate">
+              {t("settings.engineVersion", {
+                version: binaryStatus?.version ?? t("engine.versionUnknown"),
+              })}
+            </span>
+          </div>
           <div className="flex h-7 w-[240px] max-w-full items-center">
             <div className="relative flex h-7 w-full items-center overflow-hidden rounded-md">
               {isDownloading ? (

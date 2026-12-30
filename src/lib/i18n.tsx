@@ -127,6 +127,14 @@ const en = {
   "settings.language": "Language",
   "settings.hotkeyRequired": "Set both hotkeys",
   "settings.version": "Version {version}",
+  "settings.engineVersion": "Engine {version}",
+  "settings.updateChannel": "Update channel",
+  "settings.channelStable": "Stable",
+  "settings.channelBeta": "Beta",
+  "settings.updateChannelHelp":
+    "Stable receives updates after they have soaked on beta. Beta gets new versions first.",
+  "settings.updateChannelNote":
+    "Beta gets new versions first for a 24-hour soak; stable receives them after verification.",
   "settings.updateChecking": "Checking for updates…",
   "settings.updateLatest": "Up to date",
   "settings.updateAvailable": "{version} available",
@@ -493,6 +501,14 @@ const ru: Record<TranslationKey, string> = {
   "settings.language": "Язык",
   "settings.hotkeyRequired": "Укажите обе горячие клавиши",
   "settings.version": "Версия {version}",
+  "settings.engineVersion": "Движок {version}",
+  "settings.updateChannel": "Канал обновлений",
+  "settings.channelStable": "Стабильный",
+  "settings.channelBeta": "Бета",
+  "settings.updateChannelHelp":
+    "Стабильный канал получает обновления после проверки на бета-канале. Бета-канал получает новые версии первыми.",
+  "settings.updateChannelNote":
+    "Бета получает новые версии первыми на 24 часа проверки, стабильный канал — после подтверждения.",
   "settings.updateChecking": "Проверяем обновления…",
   "settings.updateLatest": "Последняя версия",
   "settings.updateAvailable": "доступно {version}",
