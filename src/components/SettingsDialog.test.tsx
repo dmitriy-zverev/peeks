@@ -1,0 +1,113 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const invokeMock = vi.fn();
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+
+vi.mock("@tauri-apps/api/event", () => ({
+  emitTo: vi.fn().mockResolvedValue(undefined),
+  listen: vi.fn().mockResolvedValue(vi.fn()),
+}));
+
+vi.mock("@tauri-apps/plugin-global-shortcut", () => ({
+  unregisterAll: vi.fn().mockResolvedValue(undefined),
+}));
+
+import { SettingsDialog } from "@/components/SettingsDialog";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import { I18nProvider } from "@/lib/i18n";
+import type { BinaryStatus } from "@/lib/opencode";
+import { DEFAULT_SETTINGS, type Settings } from "@/lib/settings";
+
+const bundledStatus: BinaryStatus = {
+  ok: true,
+  path: "/Applications/Snapcode.app/Contents/MacOS/opencode",
+  source: "bundled",
+  version: "2.7.0",
+  message: null,
+};
+
+const overrideStatus: BinaryStatus = {
+  ok: true,
+  path: "/custom/opencode",
+  source: "override",
+  version: "2.7.0",
+  message: null,
+};
+
+function renderDialog(
+  overrides: Partial<Settings>,
+  onCheckBinary: (path: string) => Promise<BinaryStatus | null>,
+  onSave = vi.fn().mockResolvedValue(null),
+) {
+  const settings: Settings = { ...DEFAULT_SETTINGS, language: "ru", ...overrides };
+  render(
+    <I18nProvider lang="ru">
+      <TooltipProvider delayDuration={0}>
+        <SettingsDialog
+          open={true}
+          onOpenChange={vi.fn()}
+          settings={settings}
+          onSave={onSave}
+          onCheckBinary={onCheckBinary}
+          onPickDirectory={vi.fn().mockResolvedValue(null)}
+          onOpenGuide={vi.fn()}
+          shortcutError={null}
+          currentModel={null}
+        />
+      </TooltipProvider>
+    </I18nProvider>,
+  );
+  return { onSave };
+}
+
+describe("SettingsDialog engine status", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "get_autostart") return false;
+      if (command === "list_font_families") return [];
+      return null;
+    });
+  });
+
+  it("shows the bundled engine version and source", async () => {
+    renderDialog({}, vi.fn().mockResolvedValue(bundledStatus));
+
+    expect(await screen.findByText("Встроенный движок OpenCode 2.7.0")).toBeInTheDocument();
+  });
+
+  it("shows a custom binary override source and path", async () => {
+    renderDialog(
+      { opencodePath: "/custom/opencode" },
+      vi.fn().mockResolvedValue(overrideStatus),
+    );
+
+    expect(
+      await screen.findByText("Свой бинарник: /custom/opencode · версия 2.7.0"),
+    ).toBeInTheDocument();
+  });
+
+  it("resets a custom binary override back to the bundled engine", async () => {
+    const onCheckBinary = vi.fn().mockResolvedValue(overrideStatus);
+    const { onSave } = renderDialog({ opencodePath: "/custom/opencode" }, onCheckBinary);
+
+    const input = (await screen.findByLabelText("Движок OpenCode")) as HTMLInputElement;
+    expect(input.value).toBe("/custom/opencode");
+
+    fireEvent.click(screen.getByRole("button", { name: "Сбросить на встроенный" }));
+
+    expect(input.value).toBe("");
+    await waitFor(() => expect(onCheckBinary).toHaveBeenLastCalledWith(""));
+
+    fireEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(
+        expect.objectContaining({ opencodePath: "" }),
+      ),
+    );
+  });
+});

@@ -29,9 +29,13 @@ export type OpenCodeEvent =
       error: string | null;
     };
 
+export type EngineSource = "bundled" | "override" | "path";
+
 export interface BinaryStatus {
   ok: boolean;
   path: string | null;
+  source: EngineSource | null;
+  version: string | null;
   message: string | null;
 }
 

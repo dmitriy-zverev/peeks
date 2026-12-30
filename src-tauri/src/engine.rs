@@ -251,10 +251,59 @@ fn read_service_password() -> Option<String> {
         .map(str::to_string)
 }
 
-/// Bundled sidecar lookup placeholder: until sidecar packaging resolves a real
-/// bundled binary, resolution falls through to the login-shell PATH.
+const ENGINE_PIN: &str = include_str!("../../engine-version.json");
+
+/// Engine version pinned in `engine-version.json`, without a leading `v`.
+pub fn pinned_version() -> Option<String> {
+    let value: Value = serde_json::from_str(ENGINE_PIN).ok()?;
+    let version = value.get("version").and_then(Value::as_str)?.trim();
+    let version = version
+        .strip_prefix('v')
+        .or_else(|| version.strip_prefix('V'))
+        .unwrap_or(version);
+    if version.is_empty() {
+        None
+    } else {
+        Some(version.to_string())
+    }
+}
+
+/// Use the version reported by the binary, falling back to the pinned version
+/// for the bundled sidecar when it cannot be executed.
+pub fn fallback_version(source: EngineSource, reported: Option<String>) -> Option<String> {
+    reported.or_else(|| {
+        if source == EngineSource::Bundled {
+            pinned_version()
+        } else {
+            None
+        }
+    })
+}
+
+fn bundled_binary_name() -> &'static str {
+    if cfg!(windows) {
+        "opencode.exe"
+    } else {
+        "opencode"
+    }
+}
+
+/// Locate the bundled sidecar next to the running executable. Tauri copies the
+/// sidecar there in dev builds (`target/debug`) and the macOS bundler copies it
+/// into `Snapcode.app/Contents/MacOS`.
+pub fn bundled_binary_at(exe: &Path) -> Option<String> {
+    let dir = exe.parent()?;
+    let candidate = dir.join(bundled_binary_name());
+    if is_executable(&candidate) {
+        Some(candidate.to_string_lossy().into_owned())
+    } else {
+        None
+    }
+}
+
 fn bundled_binary() -> Option<String> {
-    None
+    let exe = std::env::current_exe().ok()?;
+    bundled_binary_at(&exe)
 }
 
 impl EngineResolver for OpenCodeEngine {
@@ -294,7 +343,13 @@ impl AgentEngine for OpenCodeEngine {
 
     fn status(&self, override_path: &str, path_env: &str) -> EngineStatus {
         let resolution = self.resolve(override_path, path_env);
-        engine_status(resolution, |binary| self.version(binary, path_env))
+        let source = resolution.as_ref().ok().map(|resolved| resolved.source);
+        engine_status(resolution, |binary| {
+            fallback_version(
+                source.unwrap_or(EngineSource::Path),
+                self.version(binary, path_env),
+            )
+        })
     }
 
     fn version(&self, binary: &str, path_env: &str) -> Option<String> {
@@ -587,5 +642,164 @@ mod tests {
         );
         assert_eq!(parse_version("\n  \n"), None);
         assert_eq!(parse_version("opencode"), None);
+    }
+
+    #[test]
+    fn pinned_version_comes_from_pin_file() {
+        assert_eq!(pinned_version().as_deref(), Some("2.7.0"));
+    }
+
+    #[test]
+    fn bundled_source_falls_back_to_pinned_version() {
+        assert_eq!(
+            fallback_version(EngineSource::Bundled, None).as_deref(),
+            Some("2.7.0")
+        );
+        assert_eq!(
+            fallback_version(EngineSource::Bundled, Some("2.7.0".to_string())).as_deref(),
+            Some("2.7.0")
+        );
+        assert_eq!(fallback_version(EngineSource::Override, None), None);
+        assert_eq!(fallback_version(EngineSource::Path, None), None);
+    }
+
+    #[test]
+    fn bundled_locator_finds_executable_next_to_exe() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "snapcode-engine-locator-{}-{}",
+            std::process::id(),
+            "finds"
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let sidecar = dir.join(bundled_binary_name());
+        fs::write(&sidecar, b"#!/bin/sh\n").unwrap();
+        let mut perms = fs::metadata(&sidecar).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&sidecar, perms).unwrap();
+
+        let exe = dir.join("snapcode");
+        assert_eq!(
+            bundled_binary_at(&exe),
+            Some(sidecar.to_string_lossy().into_owned())
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bundled_locator_ignores_missing_or_non_executable_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "snapcode-engine-locator-{}-{}",
+            std::process::id(),
+            "missing"
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("snapcode");
+        assert_eq!(bundled_binary_at(&exe), None);
+
+        fs::write(dir.join(bundled_binary_name()), b"not executable").unwrap();
+        assert_eq!(bundled_binary_at(&exe), None);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    struct LocatorResolver {
+        exe: PathBuf,
+        path_result: Result<String, String>,
+        calls: RefCell<Vec<&'static str>>,
+    }
+
+    impl EngineResolver for LocatorResolver {
+        fn resolve_override(&self, value: &str, _path_env: &str) -> Result<String, String> {
+            self.calls.borrow_mut().push("override");
+            Ok(value.to_string())
+        }
+
+        fn resolve_bundled(&self) -> Option<String> {
+            self.calls.borrow_mut().push("bundled");
+            bundled_binary_at(&self.exe)
+        }
+
+        fn resolve_path(&self, _path_env: &str) -> Result<String, String> {
+            self.calls.borrow_mut().push("path");
+            self.path_result.clone()
+        }
+    }
+
+    #[test]
+    fn locator_bundled_sidecar_wins_over_path_and_override_wins_first() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!(
+            "snapcode-engine-locator-{}-{}",
+            std::process::id(),
+            "order"
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let sidecar = dir.join(bundled_binary_name());
+        fs::write(&sidecar, b"#!/bin/sh\n").unwrap();
+        let mut perms = fs::metadata(&sidecar).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&sidecar, perms).unwrap();
+        let exe = dir.join("snapcode");
+
+        let resolver = LocatorResolver {
+            exe: exe.clone(),
+            path_result: Ok("/usr/bin/opencode".to_string()),
+            calls: RefCell::new(Vec::new()),
+        };
+        let bundled = resolve_engine(&resolver, "", "/usr/bin").unwrap();
+        assert_eq!(bundled.binary, sidecar.to_string_lossy());
+        assert_eq!(bundled.source, EngineSource::Bundled);
+        assert_eq!(*resolver.calls.borrow(), vec!["bundled"]);
+
+        let resolver = LocatorResolver {
+            exe,
+            path_result: Ok("/usr/bin/opencode".to_string()),
+            calls: RefCell::new(Vec::new()),
+        };
+        let overridden = resolve_engine(&resolver, "/custom/opencode", "/usr/bin").unwrap();
+        assert_eq!(overridden.binary, "/custom/opencode");
+        assert_eq!(overridden.source, EngineSource::Override);
+        assert_eq!(*resolver.calls.borrow(), vec!["override"]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn locator_missing_everywhere_falls_back_to_path_or_error() {
+        let dir = std::env::temp_dir().join(format!(
+            "snapcode-engine-locator-{}-{}",
+            std::process::id(),
+            "none"
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("snapcode");
+
+        let resolver = LocatorResolver {
+            exe: exe.clone(),
+            path_result: Ok("/usr/bin/opencode".to_string()),
+            calls: RefCell::new(Vec::new()),
+        };
+        let fallback = resolve_engine(&resolver, "", "/usr/bin").unwrap();
+        assert_eq!(fallback.binary, "/usr/bin/opencode");
+        assert_eq!(fallback.source, EngineSource::Path);
+
+        let resolver = LocatorResolver {
+            exe,
+            path_result: Err("opencode not found".to_string()),
+            calls: RefCell::new(Vec::new()),
+        };
+        let err = resolve_engine(&resolver, "", "/usr/bin").unwrap_err();
+        assert_eq!(err, "opencode not found");
+        assert_eq!(*resolver.calls.borrow(), vec!["bundled", "path"]);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

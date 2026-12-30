@@ -8,12 +8,16 @@ import {
 
 import { CopyButton } from "@/components/CopyButton";
 import { Button } from "@/components/ui/button";
+import { describeBinaryStatus, engineSourceLabel } from "@/lib/engine";
 import { useT } from "@/lib/i18n";
+import type { BinaryStatus, EngineSource } from "@/lib/opencode";
 
 interface SetupGuideProps {
   binaryOk: boolean | null;
   binaryMessage: string | null;
   binaryPath: string | null;
+  binarySource: EngineSource | null;
+  binaryVersion: string | null;
   authOk: boolean | null;
   currentModel: string | null;
   checking: boolean;
@@ -66,10 +70,16 @@ function StatusRow({
   );
 }
 
+function shellQuotePath(path: string): string {
+  return /\s/.test(path) ? `"${path}"` : path;
+}
+
 export function SetupGuide({
   binaryOk,
   binaryMessage,
   binaryPath,
+  binarySource,
+  binaryVersion,
   authOk,
   currentModel,
   checking,
@@ -80,6 +90,20 @@ export function SetupGuide({
   const t = useT();
   const stepClass =
     "flex items-start gap-2.5 rounded-lg border border-border/60 bg-muted/30 px-3 py-2.5";
+  const status: BinaryStatus = {
+    ok: binaryOk === true,
+    path: binaryPath,
+    source: binarySource,
+    version: binaryVersion,
+    message: binaryMessage,
+  };
+  const engineDetail =
+    binaryOk === null
+      ? t("setup.checking")
+      : binaryOk
+        ? describeBinaryStatus(status, t)
+        : (binaryMessage ?? t("setup.notFoundShort"));
+  const authCommand = `${binaryPath ? shellQuotePath(binaryPath) : "opencode"} auth login`;
 
   return (
     <div className="mt-1.5 flex min-h-0 flex-1 flex-col">
@@ -111,16 +135,22 @@ export function SetupGuide({
             <div className="min-w-0 flex-1 space-y-1.5">
               <p className="fs-ui font-medium">{t("setup.step1Title")}</p>
               <p className="fs-ui-sm leading-relaxed text-muted-foreground">
-                {t("setup.brew")}
+                {t("setup.engineHint")}
               </p>
-              <CommandRow command="brew install opencode" />
-              <p className="fs-ui-sm leading-relaxed text-muted-foreground">
-                {t("setup.installScript")}
-              </p>
-              <CommandRow command="curl -fsSL https://opencode.ai/install | bash" />
-              <p className="fs-ui-sm leading-relaxed text-muted-foreground">
-                {t("setup.step1Hint")}
-              </p>
+              <div className="space-y-1 rounded-md border border-border/60 bg-background/60 px-2.5 py-2">
+                <StatusRow
+                  ok={binaryOk}
+                  label={t("setup.engineLabel")}
+                  detail={engineDetail}
+                />
+                {binaryOk && (
+                  <StatusRow
+                    ok={true}
+                    label={t("setup.engineSourceLabel")}
+                    detail={engineSourceLabel(binarySource, t)}
+                  />
+                )}
+              </div>
             </div>
           </section>
 
@@ -133,7 +163,10 @@ export function SetupGuide({
               <p className="fs-ui-sm leading-relaxed text-muted-foreground">
                 {t("setup.authIntro")}
               </p>
-              <CommandRow command="opencode auth login" />
+              <p className="fs-ui-sm leading-relaxed text-muted-foreground">
+                {t("setup.authCommandLabel")}
+              </p>
+              <CommandRow command={authCommand} />
               <p className="fs-ui-sm leading-relaxed text-muted-foreground">
                 {t("setup.authHint")}
               </p>
@@ -150,17 +183,6 @@ export function SetupGuide({
                 {t("setup.step3Hint")}
               </p>
               <div className="space-y-1 rounded-md border border-border/60 bg-background/60 px-2.5 py-2">
-                <StatusRow
-                  ok={binaryOk}
-                  label={t("setup.binaryLabel")}
-                  detail={
-                    binaryOk === null
-                      ? t("setup.checking")
-                      : binaryOk
-                        ? (binaryPath ?? t("setup.foundShort"))
-                        : (binaryMessage ?? t("setup.notFoundShort"))
-                  }
-                />
                 <StatusRow
                   ok={authOk}
                   label={t("setup.authLabel")}

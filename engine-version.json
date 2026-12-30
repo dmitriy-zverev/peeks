@@ -1,0 +1,25 @@
+{
+  "version": "v2.7.0",
+  "artifacts": {
+    "aarch64-apple-darwin": {
+      "asset": "opencode-darwin-arm64.zip",
+      "sha256": "241b846a3008c6b5ca091f50d9cedcfcebd21b298d51e9b83c451bb2821a055c",
+      "binary": "opencode"
+    },
+    "x86_64-apple-darwin": {
+      "asset": "opencode-darwin-x64.zip",
+      "sha256": "d6de7ff9c2d230d1db7b0ef7be6b94c586c6bf88c719b9b2c35be849b8781061",
+      "binary": "opencode"
+    },
+    "x86_64-pc-windows-msvc": {
+      "asset": "opencode-windows-x64.zip",
+      "sha256": "f4c6984bf4c2a1992ddaba521ffb6d2010928257b625a73c503f7f793c0dd7fa",
+      "binary": "opencode.exe"
+    },
+    "x86_64-unknown-linux-gnu": {
+      "asset": "opencode-linux-x64.tar.gz",
+      "sha256": "da3079ad0a80fa2c4c751ac5a14e1d6f7877f2529cbc417a039fe563e7171c60",
+      "binary": "opencode"
+    }
+  }
+}

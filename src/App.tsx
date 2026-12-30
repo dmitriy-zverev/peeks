@@ -1049,6 +1049,8 @@ export default function App() {
         const status: BinaryStatus = {
           ok: false,
           path: null,
+          source: null,
+          version: null,
           message: describeError(err),
         };
         setBinaryStatus(status);
@@ -3334,6 +3336,8 @@ export default function App() {
             binaryOk={binaryStatus ? binaryStatus.ok : null}
             binaryMessage={binaryStatus?.message ?? null}
             binaryPath={binaryStatus?.path ?? null}
+            binarySource={binaryStatus?.source ?? null}
+            binaryVersion={binaryStatus?.version ?? null}
             authOk={authOk}
             currentModel={currentModel}
             checking={setupChecking}

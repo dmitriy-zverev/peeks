@@ -16,6 +16,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Sun,
   X,
 } from "lucide-react";
@@ -28,6 +29,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { describeBinaryStatus } from "@/lib/engine";
 import { useT, type Language } from "@/lib/i18n";
 import type {
   BinaryStatus,
@@ -394,6 +396,16 @@ export function SettingsDialog({
     }
   };
 
+  const handleResetToBundled = async () => {
+    update("opencodePath", "");
+    setChecking(true);
+    try {
+      setBinaryStatus(await onCheckBinary(""));
+    } finally {
+      setChecking(false);
+    }
+  };
+
   const handlePickDefault = async () => {
     const picked = await onPickDirectory(draft.defaultWorkspace || undefined);
     if (picked) update("defaultWorkspace", picked);
@@ -543,6 +555,19 @@ export function SettingsDialog({
               {t("settings.check")}
             </Button>
           </div>
+          {draft.opencodePath.trim().length > 0 && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="xs"
+              className="h-6 gap-1.5 px-0 fs-ui-sm text-muted-foreground hover:bg-transparent hover:text-foreground"
+              onClick={handleResetToBundled}
+              disabled={checking}
+            >
+              <RotateCcw className="size-3.5" />
+              {t("settings.resetToBundled")}
+            </Button>
+          )}
           {binaryStatus && (
             <p
               className={cn(
@@ -556,9 +581,7 @@ export function SettingsDialog({
                 <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
               )}
               <span className="break-all">
-                {binaryStatus.ok
-                  ? t("settings.found", { path: binaryStatus.path ?? "" })
-                  : binaryStatus.message}
+                {describeBinaryStatus(binaryStatus, t)}
               </span>
             </p>
           )}

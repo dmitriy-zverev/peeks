@@ -45,6 +45,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Stage bundled OpenCode sidecar (universal)
+        env:
+          TAURI_ENV_TARGET_TRIPLE: universal-apple-darwin
+        run: pnpm stage:engine
+
       - name: Trust local code-signing certificate
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
@@ -66,6 +71,39 @@ jobs:
         run: |
           export RUSTFLAGS="--remap-path-prefix=${HOME}=/home/snapcode"
           pnpm tauri build --target universal-apple-darwin
+
+      - name: Verify bundled OpenCode engine in app bundle
+        run: |
+          APP="src-tauri/target/universal-apple-darwin/release/bundle/macos/Snapcode.app"
+          BIN="$APP/Contents/MacOS/opencode"
+          VERSION="$(node -p "require('./engine-version.json').version")"
+          if [ ! -f "$BIN" ]; then
+            echo "::error::Bundled engine missing at $BIN"
+            exit 1
+          fi
+          if [ ! -x "$BIN" ]; then
+            echo "::error::Bundled engine is not executable: $BIN"
+            exit 1
+          fi
+          ARCHS="$(lipo -archs "$BIN")"
+          echo "Bundled engine architectures: $ARCHS"
+          case "$ARCHS" in
+            *arm64*x86_64*|*x86_64*arm64*) ;;
+            *)
+              echo "::error::Bundled engine is not universal: $ARCHS"
+              exit 1
+              ;;
+          esac
+          OUTPUT="$("$BIN" --version)"
+          echo "Bundled engine version: $OUTPUT"
+          case "$OUTPUT" in
+            *"$VERSION"*) ;;
+            *)
+              echo "::error::Bundled engine version mismatch: expected $VERSION, got $OUTPUT"
+              exit 1
+              ;;
+          esac
+          codesign --verify --deep --strict "$APP"
 
       - name: Upload app, dmg and updater artifacts
         uses: actions/upload-artifact@v4
