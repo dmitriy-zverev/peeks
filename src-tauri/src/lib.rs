@@ -49,8 +49,9 @@ pub fn run() {
                 .app_data_dir()
                 .unwrap_or_else(|_| std::env::temp_dir().join("com.dmitriy-zverev.snapcode"));
 
-            // Replace the default macOS menu without the Hide (Cmd+H) item so
-            // Cmd+H reaches the webview and opens the chat history instead.
+            // Replace the default macOS menu without the Hide (Cmd+H) and
+            // Close (Cmd+W) items so those shortcuts reach the webview:
+            // Cmd+H opens chat history, Cmd+W closes the active tab.
             #[cfg(target_os = "macos")]
             {
                 use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
@@ -67,12 +68,6 @@ pub fn run() {
                         &PredefinedMenuItem::separator(app)?,
                         &PredefinedMenuItem::quit(app, None)?,
                     ],
-                )?;
-                let file_menu = Submenu::with_items(
-                    app,
-                    "File",
-                    true,
-                    &[&PredefinedMenuItem::close_window(app, None)?],
                 )?;
                 let edit_menu = Submenu::with_items(
                     app,
@@ -95,12 +90,10 @@ pub fn run() {
                     &[
                         &PredefinedMenuItem::minimize(app, None)?,
                         &PredefinedMenuItem::maximize(app, None)?,
-                        &PredefinedMenuItem::separator(app)?,
-                        &PredefinedMenuItem::close_window(app, None)?,
                     ],
                 )?;
                 let menu =
-                    Menu::with_items(app, &[&app_menu, &file_menu, &edit_menu, &window_menu])?;
+                    Menu::with_items(app, &[&app_menu, &edit_menu, &window_menu])?;
                 app.set_menu(menu)?;
             }
 

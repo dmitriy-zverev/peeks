@@ -507,7 +507,8 @@ At the very bottom of the settings window the app version is shown (e.g.,
 | Screenshot to chat | `⌘⇧S` | Settings → Hotkeys |
 
 In-app shortcuts while the Snapcode window is focused: `⌘F` opens session
-search, `⌘T` starts a new chat in a new tab, `⌘H` opens chat history.
+search, `⌘T` starts a new chat in a new tab, `⌘W` closes the active tab, `⌘H`
+opens chat history, `⌘,` opens settings.
 
 You don't need to type a string in settings: click the shortcut block with the
 pencil icon, then press a key combo (e.g., `⌘⇧K`) — Snapcode records it in

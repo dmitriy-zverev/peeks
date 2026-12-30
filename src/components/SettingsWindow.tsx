@@ -183,7 +183,14 @@ export default function SettingsWindow() {
     );
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.isComposing) return;
+      if (event.isComposing) return;
+      const closeShortcut =
+        event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        (event.code === "KeyW" || event.key.toLowerCase() === "w");
+      if (event.key !== "Escape" && !closeShortcut) return;
       event.preventDefault();
       closeWindow();
     };

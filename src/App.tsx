@@ -2899,11 +2899,30 @@ export default function App() {
         } else {
           void handleMenuOpenChange("history", true);
         }
+        return;
+      }
+      if (key === "w" || event.code === "KeyW") {
+        event.preventDefault();
+        const active = tabsRef.current.find(
+          (tab) => tab.id === activeTabRef.current,
+        );
+        if (active) void closeTab(active);
+        return;
+      }
+      if (key === "," || event.code === "Comma") {
+        event.preventDefault();
+        openSettings();
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [newChat, closePromptPalette, handleMenuOpenChange]);
+  }, [
+    closeTab,
+    closePromptPalette,
+    handleMenuOpenChange,
+    newChat,
+    openSettings,
+  ]);
 
   const handleSaveSettings = React.useCallback(
     async (next: Settings): Promise<string | null> => {
