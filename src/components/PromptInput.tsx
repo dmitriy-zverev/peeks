@@ -24,6 +24,7 @@ import {
 import { UsageIndicator } from "@/components/UsageIndicator";
 import { useT } from "@/lib/i18n";
 import type { Attachment, UsageInfo } from "@/lib/opencode";
+import type { TaskSchedule } from "@/lib/tasks";
 import {
   cn,
   hasOpenShortcutOverlay,
@@ -63,7 +64,7 @@ interface PromptInputProps {
   scheduleFlipUp?: boolean;
   onScheduleOpenChange: (open: boolean) => void;
   onCancelTaskMode: () => void;
-  onConfirmSchedule: (runAt: number) => Promise<string | null>;
+  onConfirmSchedule: (schedule: TaskSchedule) => Promise<string | null>;
 }
 
 export function PromptInput({

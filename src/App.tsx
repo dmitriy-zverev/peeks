@@ -108,6 +108,7 @@ import {
   formatLocalDateTime,
   translateTaskError,
   type ScheduledTask,
+  type TaskSchedule,
 } from "@/lib/tasks";
 import {
   cn,
@@ -2403,16 +2404,17 @@ export default function App() {
   }, [closeSchedule]);
 
   const confirmSchedule = React.useCallback(
-    async (runAt: number): Promise<string | null> => {
+    async (schedule: TaskSchedule): Promise<string | null> => {
       const prompt = inputRef.current.trim();
       if (!prompt) return tr("task.errorPrompt");
       const ws = workspaceRef.current;
       if (!ws) return tr("task.errorWorkspace");
+      let task: ScheduledTask;
       try {
-        await invoke<ScheduledTask>("create_task", {
+        task = await invoke<ScheduledTask>("create_task", {
           prompt,
           workspace: ws,
-          schedule: { kind: "once", run_at: runAt },
+          schedule,
         });
       } catch (err) {
         return translateTaskError(describeError(err), tr);
@@ -2437,7 +2439,10 @@ export default function App() {
       }
       showToast(
         tr("task.scheduledToast", {
-          time: formatLocalDateTime(runAt, languageRef.current),
+          time: formatLocalDateTime(
+            task.next_run_at ?? Date.now(),
+            languageRef.current,
+          ),
         }),
       );
       window.requestAnimationFrame(() => textareaRef.current?.focus());

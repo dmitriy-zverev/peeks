@@ -39,17 +39,202 @@ fn fresh_task_id(now: i64) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TaskSchedule {
-    Once { run_at: i64 },
+    Once {
+        run_at: i64,
+    },
+    Interval {
+        minutes: u32,
+        anchor: i64,
+    },
+    Daily {
+        hour: u8,
+        minute: u8,
+    },
+    /// `days` uses ISO weekday numbers: 1 = Monday … 7 = Sunday.
+    Weekdays {
+        days: Vec<u8>,
+        hour: u8,
+        minute: u8,
+    },
 }
 
 impl TaskSchedule {
+    pub fn is_valid(&self) -> bool {
+        match self {
+            TaskSchedule::Once { run_at } => *run_at > 0,
+            TaskSchedule::Interval { minutes, anchor } => *minutes > 0 && *anchor > 0,
+            TaskSchedule::Daily { hour, minute } => *hour < 24 && *minute < 60,
+            TaskSchedule::Weekdays {
+                days,
+                hour,
+                minute,
+            } => {
+                *hour < 24
+                    && *minute < 60
+                    && !days.is_empty()
+                    && days.iter().all(|day| (1..=7).contains(day))
+            }
+        }
+    }
+
+    pub fn is_recurring(&self) -> bool {
+        !matches!(self, TaskSchedule::Once { .. })
+    }
+
     /// Next occurrence strictly after `now`, or `None` if the schedule has no
     /// future occurrence left.
     pub fn next_run_at(&self, now: i64) -> Option<i64> {
         match self {
             TaskSchedule::Once { run_at } => (*run_at > now).then_some(*run_at),
+            TaskSchedule::Interval { minutes, anchor } => {
+                if *minutes == 0 {
+                    return None;
+                }
+                Some(next_interval_after(*anchor, i64::from(*minutes) * 60_000, now))
+            }
+            TaskSchedule::Daily { hour, minute } => next_daily_after(now, *hour, *minute),
+            TaskSchedule::Weekdays {
+                days,
+                hour,
+                minute,
+            } => {
+                if days.is_empty() || days.iter().any(|day| !(1..=7).contains(day)) {
+                    return None;
+                }
+                next_weekdays_after(now, days, *hour, *minute)
+            }
         }
     }
+}
+
+/// First anchored interval slot strictly after `now`. Advancing from the anchor
+/// rather than from the actual completion time keeps long runs from drifting.
+fn next_interval_after(anchor: i64, step_ms: i64, now: i64) -> i64 {
+    if now < anchor {
+        return anchor;
+    }
+    let step = i128::from(step_ms.max(1));
+    let elapsed = i128::from(now) - i128::from(anchor);
+    let slots = elapsed / step + 1;
+    let next = i128::from(anchor) + slots * step;
+    i64::try_from(next).unwrap_or(i64::MAX)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct LocalCivil {
+    year: i32,
+    month: u32,
+    day: u32,
+    hour: u32,
+    minute: u32,
+}
+
+fn local_civil_from_ms(ms: i64) -> Option<LocalCivil> {
+    let seconds = ms.div_euclid(1000) as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    let ok = unsafe { !libc::localtime_r(&seconds, &mut tm).is_null() };
+    if !ok {
+        return None;
+    }
+    Some(LocalCivil {
+        year: tm.tm_year + 1900,
+        month: (tm.tm_mon + 1) as u32,
+        day: tm.tm_mday as u32,
+        hour: tm.tm_hour as u32,
+        minute: tm.tm_min as u32,
+    })
+}
+
+/// Resolve a local wall-clock date/time to a timestamp. `mktime` with
+/// `tm_isdst = -1` follows the system timezone and DST rules, keeping daily
+/// and weekday wall-clock times stable across DST transitions.
+fn local_ms_from_civil(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> Option<i64> {
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    tm.tm_year = year - 1900;
+    tm.tm_mon = month as i32 - 1;
+    tm.tm_mday = day as i32;
+    tm.tm_hour = hour as i32;
+    tm.tm_min = minute as i32;
+    tm.tm_sec = 0;
+    tm.tm_isdst = -1;
+    let seconds = unsafe { libc::mktime(&mut tm) };
+    if seconds == -1 {
+        return None;
+    }
+    Some((seconds as i64) * 1000)
+}
+
+/// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's
+/// algorithm). Kept pure so wall-clock date stepping is testable.
+fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
+    let year = i64::from(year) - if month <= 2 { 1 } else { 0 };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let yoe = year - era * 400;
+    let mp = (i64::from(month) + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn civil_from_days(days: i64) -> (i32, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = year + if month <= 2 { 1 } else { 0 };
+    (year as i32, month as u32, day as u32)
+}
+
+/// ISO weekday for days since 1970-01-01: 1 = Monday … 7 = Sunday.
+fn iso_weekday(days: i64) -> u8 {
+    ((days + 3).rem_euclid(7) + 1) as u8
+}
+
+fn next_daily_after(now: i64, hour: u8, minute: u8) -> Option<i64> {
+    if hour >= 24 || minute >= 60 {
+        return None;
+    }
+    let local = local_civil_from_ms(now)?;
+    let base = days_from_civil(local.year, local.month, local.day);
+    for offset in 0..=2 {
+        let (year, month, day) = civil_from_days(base + offset);
+        if let Some(candidate) =
+            local_ms_from_civil(year, month, day, u32::from(hour), u32::from(minute))
+        {
+            if candidate > now {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn next_weekdays_after(now: i64, days: &[u8], hour: u8, minute: u8) -> Option<i64> {
+    if hour >= 24 || minute >= 60 {
+        return None;
+    }
+    let local = local_civil_from_ms(now)?;
+    let base = days_from_civil(local.year, local.month, local.day);
+    for offset in 0..=8 {
+        let date = base + offset;
+        if !days.contains(&iso_weekday(date)) {
+            continue;
+        }
+        let (year, month, day) = civil_from_days(date);
+        if let Some(candidate) =
+            local_ms_from_civil(year, month, day, u32::from(hour), u32::from(minute))
+        {
+            if candidate > now {
+                return Some(candidate);
+            }
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,9 +282,8 @@ fn parse_task(value: &Value) -> Option<ScheduledTask> {
     }
     let schedule: TaskSchedule =
         serde_json::from_value(object.get("schedule")?.clone()).ok()?;
-    match &schedule {
-        TaskSchedule::Once { run_at } if *run_at <= 0 => return None,
-        TaskSchedule::Once { .. } => {}
+    if !schedule.is_valid() {
+        return None;
     }
     let enabled = object
         .get("enabled")
@@ -112,9 +296,10 @@ fn parse_task(value: &Value) -> Option<ScheduledTask> {
     let last_run_at = object.get("last_run_at").and_then(Value::as_i64);
     let mut next_run_at = object.get("next_run_at").and_then(Value::as_i64);
     if next_run_at.is_none() && enabled {
-        match &schedule {
-            TaskSchedule::Once { run_at } => next_run_at = Some(*run_at),
-        }
+        next_run_at = match &schedule {
+            TaskSchedule::Once { run_at } => Some(*run_at),
+            _ => schedule.next_run_at(now_millis()),
+        };
     }
     let last_status = object
         .get("last_status")
@@ -218,6 +403,9 @@ impl TaskStore {
         if workspace.is_empty() {
             return Err("task_workspace_unavailable".to_string());
         }
+        if !schedule.is_valid() {
+            return Err("task_schedule_invalid".to_string());
+        }
         let next_run_at = schedule
             .next_run_at(now)
             .ok_or_else(|| "task_schedule_past".to_string())?;
@@ -277,6 +465,11 @@ impl TaskStore {
                 task.enabled = false;
                 task.next_run_at = None;
             }
+            _ => {
+                // Recurring tasks advance to the first future slot, coalescing
+                // any missed occurrences into this single immediate run.
+                task.next_run_at = task.schedule.next_run_at(now);
+            }
         }
         task.last_status = Some("running".to_string());
         let claimed = task.clone();
@@ -299,6 +492,10 @@ impl TaskStore {
             TaskSchedule::Once { .. } => {
                 task.enabled = false;
                 task.next_run_at = None;
+            }
+            _ => {
+                // Recurring tasks keep their already-advanced future slot,
+                // whether the run succeeded or failed.
             }
         }
         let view = task.clone();
@@ -532,6 +729,55 @@ mod tests {
         TaskSchedule::Once { run_at }
     }
 
+    fn interval(minutes: u32, anchor: i64) -> TaskSchedule {
+        TaskSchedule::Interval { minutes, anchor }
+    }
+
+    fn daily(hour: u8, minute: u8) -> TaskSchedule {
+        TaskSchedule::Daily { hour, minute }
+    }
+
+    fn weekdays(days: &[u8], hour: u8, minute: u8) -> TaskSchedule {
+        TaskSchedule::Weekdays {
+            days: days.to_vec(),
+            hour,
+            minute,
+        }
+    }
+
+    /// US Eastern with explicit DST rules, independent of system tzdata files:
+    /// DST starts second Sunday in March and ends first Sunday in November.
+    const TEST_TZ: &str = "EST5EDT,M3.2.0,M11.1.0";
+
+    static TZ_LOCK: Mutex<()> = Mutex::new(());
+
+    fn with_tz<F, R>(f: F) -> R
+    where
+        F: FnOnce() -> R,
+    {
+        let _guard = TZ_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let previous = std::env::var("TZ").ok();
+        std::env::set_var("TZ", TEST_TZ);
+        unsafe {
+            libc::tzset();
+        }
+        let result = f();
+        match previous {
+            Some(value) => std::env::set_var("TZ", value),
+            None => std::env::remove_var("TZ"),
+        }
+        unsafe {
+            libc::tzset();
+        }
+        result
+    }
+
+    /// UTC timestamp for a civil date/time.
+    fn utc_ms(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> i64 {
+        days_from_civil(year, month, day) * 86_400_000
+            + (i64::from(hour) * 60 + i64::from(minute)) * 60_000
+    }
+
     #[test]
     fn once_schedule_next_run_is_future_only() {
         let schedule = once(5_000);
@@ -753,6 +999,267 @@ mod tests {
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].1, 10_000);
         assert_eq!(earliest, Some(20_000));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn interval_next_run_derives_from_anchor_without_drift() {
+        let anchor = utc_ms(2026, 1, 1, 9, 0);
+        let step = 15 * 60_000;
+        let schedule = interval(15, anchor);
+        assert_eq!(schedule.next_run_at(anchor - 1), Some(anchor));
+        assert_eq!(schedule.next_run_at(anchor), Some(anchor + step));
+        assert_eq!(schedule.next_run_at(anchor + step - 1), Some(anchor + step));
+        // At an exact slot, skip to the next anchored slot.
+        assert_eq!(
+            schedule.next_run_at(anchor + step),
+            Some(anchor + 2 * step)
+        );
+        // A late/overdue check still aligns to the anchor grid, not to `now`.
+        assert_eq!(
+            schedule.next_run_at(anchor + 50 * 60_000),
+            Some(anchor + 60 * 60_000)
+        );
+    }
+
+    #[test]
+    fn invalid_recurring_schedules_are_rejected() {
+        let dir = temp_dir("invalid_recurring");
+        let mut store = TaskStore::new(dir.clone());
+        assert_eq!(
+            store
+                .create("hi".into(), "/tmp/ws".into(), interval(0, 1_000), 1_000)
+                .unwrap_err(),
+            "task_schedule_invalid"
+        );
+        assert_eq!(
+            store
+                .create("hi".into(), "/tmp/ws".into(), daily(24, 0), 1_000)
+                .unwrap_err(),
+            "task_schedule_invalid"
+        );
+        assert_eq!(
+            store
+                .create("hi".into(), "/tmp/ws".into(), daily(9, 60), 1_000)
+                .unwrap_err(),
+            "task_schedule_invalid"
+        );
+        assert_eq!(
+            store
+                .create(
+                    "hi".into(),
+                    "/tmp/ws".into(),
+                    weekdays(&[], 9, 0),
+                    1_000
+                )
+                .unwrap_err(),
+            "task_schedule_invalid"
+        );
+        assert_eq!(
+            store
+                .create(
+                    "hi".into(),
+                    "/tmp/ws".into(),
+                    weekdays(&[0, 8], 9, 0),
+                    1_000
+                )
+                .unwrap_err(),
+            "task_schedule_invalid"
+        );
+        assert!(store.list().is_empty());
+
+        let path = dir.join("tasks.json");
+        let mixed = serde_json::json!({
+            "version": 1,
+            "tasks": [
+                {
+                    "id": "bad-interval",
+                    "prompt": "Bad",
+                    "workspace": "/tmp/ws",
+                    "schedule": { "kind": "interval", "minutes": 0, "anchor": 1_000 }
+                },
+                {
+                    "id": "bad-weekdays",
+                    "prompt": "Bad",
+                    "workspace": "/tmp/ws",
+                    "schedule": { "kind": "weekdays", "days": [], "hour": 9, "minute": 0 }
+                },
+                {
+                    "id": "good-daily",
+                    "prompt": "Good",
+                    "workspace": "/tmp/ws",
+                    "schedule": { "kind": "daily", "hour": 9, "minute": 30 },
+                    "enabled": true
+                }
+            ]
+        });
+        std::fs::write(&path, mixed.to_string()).unwrap();
+        let loaded = TaskStore::new(dir.clone());
+        let tasks = loaded.list();
+        assert_eq!(tasks.len(), 1);
+        assert_eq!(tasks[0].id, "good-daily");
+        assert_eq!(tasks[0].schedule, daily(9, 30));
+        assert!(tasks[0].next_run_at.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn daily_schedule_uses_local_wall_clock_across_dst() {
+        with_tz(|| {
+            let schedule = daily(9, 0);
+
+            // Same day, before 09:00 local (EST = UTC-5).
+            assert_eq!(
+                schedule.next_run_at(utc_ms(2026, 3, 7, 13, 0)),
+                Some(utc_ms(2026, 3, 7, 14, 0))
+            );
+            // At 09:00 local, next run is the next day at 09:00 local (EDT).
+            assert_eq!(
+                schedule.next_run_at(utc_ms(2026, 3, 7, 14, 0)),
+                Some(utc_ms(2026, 3, 8, 13, 0))
+            );
+
+            // Spring forward (Mar 8 2026): 09:00 local stays 09:00 EDT (UTC-4),
+            // so the gap is 23 wall-clock hours, not 24.
+            let spring = schedule.next_run_at(utc_ms(2026, 3, 7, 15, 0)).unwrap();
+            assert_eq!(spring, utc_ms(2026, 3, 8, 13, 0));
+            assert_eq!(spring - utc_ms(2026, 3, 7, 14, 0), 23 * 3_600_000);
+            let civil = local_civil_from_ms(spring).unwrap();
+            assert_eq!((civil.hour, civil.minute), (9, 0));
+
+            // Fall back (Nov 1 2026): 09:00 local stays 09:00 EST (UTC-5),
+            // so the gap is 25 wall-clock hours.
+            let fall = schedule.next_run_at(utc_ms(2026, 10, 31, 14, 0)).unwrap();
+            assert_eq!(fall, utc_ms(2026, 11, 1, 14, 0));
+            assert_eq!(fall - utc_ms(2026, 10, 31, 13, 0), 25 * 3_600_000);
+            let civil = local_civil_from_ms(fall).unwrap();
+            assert_eq!((civil.hour, civil.minute), (9, 0));
+        });
+    }
+
+    #[test]
+    fn weekday_schedule_skips_weekends_and_follows_dst() {
+        with_tz(|| {
+            let schedule = weekdays(&[1, 2, 3, 4, 5], 9, 0);
+
+            // Friday Mar 6 2026 10:00 EST -> Monday Mar 9 09:00 EDT.
+            assert_eq!(
+                schedule.next_run_at(utc_ms(2026, 3, 6, 15, 0)),
+                Some(utc_ms(2026, 3, 9, 13, 0))
+            );
+            // Saturday always rolls to Monday.
+            assert_eq!(
+                schedule.next_run_at(utc_ms(2026, 3, 7, 16, 0)),
+                Some(utc_ms(2026, 3, 9, 13, 0))
+            );
+            // Monday before 09:00 local runs same day.
+            assert_eq!(
+                schedule.next_run_at(utc_ms(2026, 3, 9, 12, 0)),
+                Some(utc_ms(2026, 3, 9, 13, 0))
+            );
+            // Monday at/after 09:00 local rolls to Tuesday.
+            assert_eq!(
+                schedule.next_run_at(utc_ms(2026, 3, 9, 13, 0)),
+                Some(utc_ms(2026, 3, 10, 13, 0))
+            );
+            // Single selected day works too.
+            let sunday = weekdays(&[7], 9, 0);
+            assert_eq!(
+                sunday.next_run_at(utc_ms(2026, 3, 9, 13, 0)),
+                Some(utc_ms(2026, 3, 15, 13, 0))
+            );
+            let civil = local_civil_from_ms(utc_ms(2026, 3, 9, 13, 0)).unwrap();
+            assert_eq!((civil.hour, civil.minute), (9, 0));
+        });
+    }
+
+    #[test]
+    fn recurring_claim_coalesces_missed_interval_occurrences() {
+        let dir = temp_dir("coalesce_interval");
+        let mut store = TaskStore::new(dir.clone());
+        let anchor = 1_000_000;
+        let step = 15 * 60_000;
+        let task = store
+            .create(
+                "ping".into(),
+                "/tmp/ws".into(),
+                interval(15, anchor),
+                anchor,
+            )
+            .unwrap();
+        assert_eq!(task.next_run_at, Some(anchor + step));
+
+        // Laptop slept for 50 minutes: several slots were missed. Claiming
+        // yields exactly one run and advances to the first future anchored slot.
+        let now = anchor + 50 * 60_000;
+        let claimed = store.claim_due(now).expect("task is due");
+        assert_eq!(claimed.id, task.id);
+        assert!(claimed.enabled);
+        assert_eq!(claimed.next_run_at, Some(anchor + 60 * 60_000));
+        assert_eq!(claimed.last_status.as_deref(), Some("running"));
+        assert!(store.claim_due(now).is_none());
+
+        let completed = store.complete(&task.id, true, None, now + 1_000).unwrap();
+        assert!(completed.enabled);
+        assert_eq!(completed.next_run_at, Some(anchor + 60 * 60_000));
+        assert_eq!(completed.last_status.as_deref(), Some("completed"));
+
+        // Restart must not replay the coalesced occurrence.
+        let reloaded = TaskStore::new(dir.clone());
+        let stored = reloaded.list();
+        assert_eq!(stored[0].next_run_at, Some(anchor + 60 * 60_000));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recurring_claim_coalesces_missed_daily_occurrences() {
+        with_tz(|| {
+            let dir = temp_dir("coalesce_daily");
+            let mut store = TaskStore::new(dir.clone());
+            // Fri Mar 6 2026 08:00 EST -> next Fri 09:00 EST (14:00 UTC).
+            let start = utc_ms(2026, 3, 6, 13, 0);
+            let task = store
+                .create("report".into(), "/tmp/ws".into(), daily(9, 0), start)
+                .unwrap();
+            assert_eq!(task.next_run_at, Some(utc_ms(2026, 3, 6, 14, 0)));
+
+            // App was down until Tue Mar 10 12:00 EDT (16:00 UTC): 4 slots missed.
+            let now = utc_ms(2026, 3, 10, 16, 0);
+            let claimed = store.claim_due(now).expect("task is due");
+            assert_eq!(claimed.id, task.id);
+            // One immediate run, then first future slot Wed Mar 11 09:00 EDT.
+            assert_eq!(claimed.next_run_at, Some(utc_ms(2026, 3, 11, 13, 0)));
+            assert!(store.claim_due(now).is_none());
+
+            // Failure still advances a recurring task to its next occurrence.
+            let failed = store
+                .complete(&task.id, false, Some("boom".into()), now + 1_000)
+                .unwrap();
+            assert!(failed.enabled);
+            assert_eq!(failed.last_status.as_deref(), Some("failed"));
+            assert_eq!(failed.last_error.as_deref(), Some("boom"));
+            assert_eq!(failed.next_run_at, Some(utc_ms(2026, 3, 11, 13, 0)));
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+    }
+
+    #[test]
+    fn overdue_once_task_runs_once_then_completes() {
+        let dir = temp_dir("overdue_once");
+        let mut store = TaskStore::new(dir.clone());
+        let task = store
+            .create("late".into(), "/tmp/ws".into(), once(5_000), 1_000)
+            .unwrap();
+        // App starts hours late.
+        let claimed = store.claim_due(50_000).expect("overdue task is due");
+        assert_eq!(claimed.id, task.id);
+        assert!(!claimed.enabled);
+        assert_eq!(claimed.next_run_at, None);
+        assert!(store.claim_due(50_000).is_none());
+        let completed = store.complete(&task.id, true, None, 51_000).unwrap();
+        assert!(!completed.enabled);
+        assert_eq!(completed.last_status.as_deref(), Some("completed"));
+        assert_eq!(completed.last_run_at, Some(51_000));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

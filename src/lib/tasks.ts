@@ -1,9 +1,11 @@
 import type { Language, Translate, TranslationKey } from "@/lib/i18n";
 
-export type TaskSchedule = {
-  kind: "once";
-  run_at: number;
-};
+export type TaskSchedule =
+  | { kind: "once"; run_at: number }
+  | { kind: "interval"; minutes: number; anchor: number }
+  | { kind: "daily"; hour: number; minute: number }
+  /** `days` uses ISO weekday numbers: 1 = Monday … 7 = Sunday. */
+  | { kind: "weekdays"; days: number[]; hour: number; minute: number };
 
 export type ScheduledTask = {
   id: string;
@@ -93,9 +95,121 @@ export function tomorrowAtNine(now: number): number {
   return date.getTime();
 }
 
+/** Parse a positive whole number, rejecting signs, decimals and empty input. */
+export function parsePositiveInt(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const value = Number(trimmed);
+  if (!Number.isSafeInteger(value) || value <= 0) return null;
+  return value;
+}
+
+export function parseTimeParts(
+  time: string,
+): { hour: number; minute: number } | null {
+  const match = /^(\d{2}):(\d{2})(?::\d{2})?$/.exec(time.trim());
+  if (!match) return null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (hour > 23 || minute > 59) return null;
+  return { hour, minute };
+}
+
+function isValidTime(hour: number, minute: number): boolean {
+  return (
+    Number.isInteger(hour) &&
+    Number.isInteger(minute) &&
+    hour >= 0 &&
+    hour < 24 &&
+    minute >= 0 &&
+    minute < 60
+  );
+}
+
+function localDateCandidate(
+  now: number,
+  dayOffset: number,
+  hour: number,
+  minute: number,
+): number {
+  const date = new Date(now);
+  return new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate() + dayOffset,
+    hour,
+    minute,
+    0,
+    0,
+  ).getTime();
+}
+
+/**
+ * Next occurrence strictly after `now` in local time, mirroring the Rust
+ * schedule math. Used for the live next-run preview.
+ */
+export function nextRunForSchedule(
+  schedule: TaskSchedule,
+  now: number,
+): number | null {
+  switch (schedule.kind) {
+    case "once":
+      return schedule.run_at > now ? schedule.run_at : null;
+    case "interval": {
+      if (!Number.isInteger(schedule.minutes) || schedule.minutes <= 0) {
+        return null;
+      }
+      const step = schedule.minutes * 60_000;
+      if (!Number.isFinite(step) || step <= 0) return null;
+      if (now < schedule.anchor) return schedule.anchor;
+      const slots = Math.floor((now - schedule.anchor) / step) + 1;
+      return schedule.anchor + slots * step;
+    }
+    case "daily": {
+      if (!isValidTime(schedule.hour, schedule.minute)) return null;
+      for (let offset = 0; offset <= 2; offset++) {
+        const candidate = localDateCandidate(
+          now,
+          offset,
+          schedule.hour,
+          schedule.minute,
+        );
+        if (candidate > now) return candidate;
+      }
+      return null;
+    }
+    case "weekdays": {
+      if (!isValidTime(schedule.hour, schedule.minute)) return null;
+      if (schedule.days.length === 0) return null;
+      for (let offset = 0; offset <= 8; offset++) {
+        const date = new Date(now);
+        const candidateDate = new Date(
+          date.getFullYear(),
+          date.getMonth(),
+          date.getDate() + offset,
+        );
+        const isoWeekday = ((candidateDate.getDay() + 6) % 7) + 1;
+        if (!schedule.days.includes(isoWeekday)) continue;
+        const candidate = new Date(
+          candidateDate.getFullYear(),
+          candidateDate.getMonth(),
+          candidateDate.getDate(),
+          schedule.hour,
+          schedule.minute,
+          0,
+          0,
+        ).getTime();
+        if (candidate > now) return candidate;
+      }
+      return null;
+    }
+  }
+}
+
 const TASK_ERROR_KEYS: Record<string, TranslationKey> = {
   task_limit_reached: "task.errorLimit",
   task_schedule_past: "task.errorPast",
+  task_schedule_invalid: "task.errorScheduleInvalid",
   task_prompt_empty: "task.errorPrompt",
   task_workspace_unavailable: "task.errorWorkspace",
 };
