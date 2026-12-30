@@ -17,15 +17,16 @@
 │              Rust backend (Tauri v2)                           │
 │  lib.rs      — плагины, setup, cleanup на выходе               │
 │  window.rs   — позиционирование, анимация высоты, layout меню  │
-│  opencode.rs — процессы opencode, события, скриншоты, модели   │
+│  engine.rs   — AgentEngine, sidecar, профиль, приватный сервер │
+│  opencode.rs — процессы движка, события, скриншоты, модели     │
 │  tray.rs     — TrayIcon, пульсация статуса                     │
 └────────────────────────────────────────────────────────────────┘
                                │ shell
                                ▼
-                   /usr/sbin/screencapture
-                   opencode run --format json …
-                   opencode models
-                   opencode debug config
+              встроенный sidecar: Snapcode.app/Contents/MacOS/opencode
+              (override из настроек → sidecar → login-shell PATH)
+              opencode serve (приватный сервер) + SSE API
+              opencode models / debug config / auth list --standalone
 ```
 
 Основное окно `main` (label `main`, ширина 720 px, стартовая высота 126 px),
@@ -71,6 +72,18 @@ AppKit создавал основное окно уже в режиме accesso
 - В `RunEvent::Exit` останавливает активную задачу и удаляет все
   `/tmp/opencode_shot_*`.
 
+### `src-tauri/src/engine.rs`
+
+Граница движка `AgentEngine` и реализация `OpenCodeEngine`: разрешение
+бинарника (override → встроенный sidecar → PATH), статус с источником и
+версией (пин в `engine-version.json`), генерация управляемого профиля
+(`engine-config/opencode.json`: `agents.build.system`, V2-permissions,
+`update: disable`), изолирующие переменные окружения (`OPENCODE_CONFIG_DIR`,
+`OPENCODE_CONFIG_PROJECT_DISABLE=1`, `OPENCODE_DISABLE_AUTOUPDATE=1`),
+`--standalone` для CLI-команд, запуск и парсинг URL/пароля приватного
+`opencode serve`. Unit-тесты покрывают порядок разрешения, парсинг версии и
+сервера, содержимое профиля и правила permissions.
+
 ### `src-tauri/src/opencode.rs`
 
 `TaskState` (управляется Tauri, разделяется потоками):
@@ -83,16 +96,49 @@ AppKit создавал основное окно уже в режиме accesso
 | `run_counter` | генератор `run_id` для фильтрации событий на фронте |
 | `models_cache` | кэш `Vec<ModelOption>` по ключу `binary|cwd` |
 | `chat: Mutex<ChatStore>` | текущие сессии/последний обмен по workspace + путь `chat-state.json` |
+| `profile_dir` | `engine-config/` в app data: управляемый `opencode.json` (системный промпт, permissions, `update: disable`) |
+| `engine_server` | процесс приватного `opencode serve` (URL/пароль), перезапускается при смене бинарника, гасится на выходе |
+| `pending_permission` | очередь запросов разрешений, привязанных к `run_id`/`request_id` |
 
 #### Запуск задачи
 
-`run_opencode`:
+Актуальная реализация (`engine.rs` + `opencode.rs`):
+
+- Все обращения к движку идут через `AgentEngine` (`OpenCodeEngine`).
+  Бинарник: явный override из настроек → встроенный sidecar рядом с
+  исполняемым файлом (`Contents/MacOS/opencode`) → fallback в login-shell PATH.
+  Статус содержит `source` (`bundled`/`override`/`path`) и `version`.
+- Каждый запуск движка получает изолированный профиль:
+  `OPENCODE_CONFIG_DIR=<app data>/engine-config`,
+  `OPENCODE_CONFIG_PROJECT_DISABLE=1`, `OPENCODE_DISABLE_AUTOUPDATE=1`;
+  CLI-команды (`models`, `debug config`, `auth list`, `run`) выполняются с
+  `--standalone`, без общего фонового сервиса пользователя.
+- Обычные промпты (и команды) идут через приватный `opencode serve
+  --hostname 127.0.0.1 --port 0` (URL и пароль читаются из stdout, процесс
+  живёт в `TaskState::engine_server`, перезапускается при смене бинарника и
+  убивается на выходе). Перед `POST /api/session/{id}/prompt` (или
+  `/command`) открывается SSE `GET /api/event?types=...`; события
+  `session.*` маппятся в прежние `OpenCodeEvent`, а `permission.asked`
+  превращается в `PermissionRequested` с человекочитаемой целью.
+- Решения по разрешениям (`reply_permission`: `once`/`always`/`reject`)
+  проверяются по очереди pending-запросов (run_id + request_id), затем
+  отправляются в `POST /api/session/{session}/permission/{request}/reply`.
+  Отмена/остановка/новый запуск/выход очищают очередь и отвечают `reject`.
+  Устаревшие id отклоняются; при сетевой ошибке pending возвращается в
+  очередь. Фронтенд показывает `PermissionDialog` с таймаутом 2 минуты
+  (авто-отказ) и очередью запросов.
+- CLI-ветка `opencode run --format json` остаётся fallback-ом только когда в
+  настройках заданы дополнительные флаги (`extraArgs`) — при её
+  использовании permissions движка недоступны интерактивно. Ниже — её
+  устройство.
+
+`run_opencode` (CLI fallback):
 
 1. Проверяет, что задача не выполняется, и что `cwd` — существующая
    директория (`resolve_directory`, поддерживает `~`).
-2. Находит бинарник: явный путь из настроек → поиск в PATH (login-shell PATH +
-   `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `/bin`, `~/.opencode/bin`,
-   `~/.local/bin`, `~/.bun/bin`, `~/.cargo/bin`).
+2. Находит бинарник: override → встроенный sidecar → поиск в PATH (login-shell
+   PATH + `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `/bin`,
+   `~/.opencode/bin`, `~/.local/bin`, `~/.bun/bin`, `~/.cargo/bin`).
 3. Собирает аргументы:
 
    ```
@@ -139,14 +185,13 @@ AppKit создавал основное окно уже в режиме accesso
   100 отправленных запросов; служебный `active_run` не сериализуется).
   У старых файлов без `history` последний `user_prompt` мигрирует в историю.
   Запись атомарная (tmp + rename).
-- `run_opencode` для обычного запроса читает `session_id` для `cwd` и
-  передаёт его в `opencode run --session <id>` (`build_args`); если сессии
-  ещё нет, OpenCode создаёт новую, а stdout-ридер сохраняет `sessionID` из
-  первой NDJSON-строки (`chat_set_session`). После успешного `spawn`
-  вызывается `chat_start_exchange` (сохраняет отображаемый prompt
-  `displayPrompt`, число вложений и `active_run = run_id`), а waiter по
-  завершении собирает текст из частей (`text`-события) и вызывает
-  `chat_update_outcome` (response, cancelled, error).
+- `run_opencode` для обычного запроса без `extraArgs` создаёт/переиспользует
+  сессию через API (`POST /api/session` с `id = session_id` для текущего
+  workspace), открывает SSE и отправляет `POST /api/session/{id}/prompt`
+  (`delivery: steer`); при наличии вложений они передаются как `file://` URL.
+  Сессия сохраняется (`chat_set_session`), а по завершении SSE-потока
+  `chat_update_outcome` сохраняет response/ошибку. CLI-ветка с
+  `opencode run --session` используется только при заданных `extraArgs`.
 - Команды через API используют сохранённый `session_id`: `POST /api/session`
   получает `id = session_id` (если сессия существует — возвращается она же;
   при ошибке выполняется fallback без `id`), затем `session.command` идёт в
@@ -175,9 +220,9 @@ AppKit создавал основное окно уже в режиме accesso
 
 #### Команды OpenCode (`opencode_api.rs` + API-ветка `opencode.rs`)
 
-- `get_opencode_palette(binary?, workspace?)` находит фоновый сервис
-  (`opencode service start` при необходимости), читает Basic-пароль из
-  `~/.config/opencode/service.json` и запрашивает
+- `get_opencode_palette(binary?, workspace?)` поднимает/переиспользует
+  приватный сервер приложения (`opencode serve`, пароль из stdout) и
+  запрашивает
   `GET /api/command?location[directory]=…` и `GET /api/skill?...` с тем же
   `location`. Возвращает `{ commands: [{ name, description }], skills:
   [{ id, name, description }] }` для текущей рабочей директории.
@@ -186,7 +231,7 @@ AppKit создавал основное окно уже в режиме accesso
   1. `POST /api/session` с `title: "/<command>"`, `location.directory = cwd`
      и выбранной моделью (если задана в Snapcode);
   2. подписка на SSE `GET /api/event?types=...` (текст, шаги, инструменты,
-     завершение/ошибка/прерывание);
+     завершение/ошибка/прерывание, `permission.asked`/`permission.replied`);
   3. `POST /api/session/{id}/command` с `{ name, text: arguments, files?,
      skills? }`; файлы передаются как `file://` URL, `@skill-id` из аргументов
      — как `skills: [{ id }]`;

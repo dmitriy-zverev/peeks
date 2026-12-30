@@ -92,25 +92,19 @@ hold/rollback behavior.
 
 ## Quick start
 
-1. **Install the OpenCode CLI** and make sure the `opencode` command is
-   available in a terminal:
-
-   ```bash
-   opencode --version
-   ```
-
-   Snapcode uses `opencode` v2.x (`opencode run --format json`,
-   `opencode models`, `opencode debug config` and the background `opencode
-   service` for commands/skills).
-
-2. **Download Snapcode** from
+1. **Download Snapcode** from
    [Releases](https://github.com/dmitriy-zverev/snapcode/releases) (the
    `Snapcode_0.3.2_*.dmg` file) or build it locally (see
-   [Building from source](#building-from-source)).
+   [Building from source](#building-from-source)). Snapcode ships its own
+   pinned OpenCode engine inside the app — there is no CLI, Node.js or Homebrew
+   setup step.
 
-3. **Open `Snapcode.app`** and drag the icon into `Applications`. On first
+2. **Open `Snapcode.app`** and drag the icon into `Applications`. On first
    launch macOS asks for notification permission — needed to report task
    completion while the window is hidden.
+
+3. **Connect a model provider** (one-time; see
+   [Configuring a model provider](#configuring-a-model-provider)).
 
 4. **Press `⌘⇧Space`** — the Snapcode window appears. Type a prompt and press
    `Enter`. The response starts streaming immediately and the window expands to
@@ -124,6 +118,12 @@ hold/rollback behavior.
 
 ## Features
 
+- **Bundled OpenCode engine**: pinned v2.7.0 sidecar, checksum-verified at
+  build time, zero terminal setup, with automatic engine update PRs and smoke
+  tests; a managed profile and in-app permission confirmations for risky
+  actions.
+- **Stable and beta update channels**: beta builds ship first, stable remains on
+  the previous known-good release until promotion.
 - **Borderless floating window** with adaptive height: the compact input row
   (158 px) expands to 600 px while generating or when a response is shown. Menus
   open without shifting the card.
@@ -210,105 +210,82 @@ hold/rollback behavior.
 
 ---
 
-## Configuring OpenCode
+## Configuring a model provider
 
-Snapcode is an interface over your local [OpenCode](https://opencode.ai). To
-make everything work you need the `opencode` v2.x CLI installed and a provider
-connected (an account or an API key). This is a one-time terminal setup.
+Snapcode bundles a checksum-verified OpenCode engine (the exact version is
+pinned in `engine-version.json`, currently v2.7.0) as a sidecar. You do not need
+to install OpenCode or set `PATH`: the engine starts with the app and runs
+against a Snapcode-managed profile in app data, isolated from global and
+project OpenCode configuration.
 
-On **first launch**, if `opencode` is missing or not configured, Snapcode shows
-a step-by-step guide with commands and a "Check again" button (it can be closed
-and reopened later: folder menu in the header → "How to set up OpenCode", or
-Settings → "How to set up OpenCode").
+On first launch the setup guide shows the bundled engine, authentication and
+model status, with a "Check again" button (it can be closed and reopened later:
+folder menu in the header → "How to set up Snapcode", or Settings → "How to set
+up OpenCode").
 
-![OpenCode setup guide on first launch](docs/screenshots/07-setup-guide.png)
+### 1. Connect a provider and model
 
-
-### 1. Install the OpenCode CLI
-
-```bash
-# Homebrew
-brew install opencode
-
-# or the install script
-curl -fsSL https://opencode.ai/install | bash
-```
-
-Verify the command is available:
+The setup guide shows the exact command using the bundled engine (also
+available in **Settings → OpenCode engine**):
 
 ```bash
-opencode --version
+"/Applications/Snapcode.app/Contents/MacOS/opencode" auth login
 ```
 
-Snapcode loads `PATH` through a login shell (`/bin/zsh -l`), but if the binary
-lives in a non-standard location, set the path in **Settings → opencode binary
-path** and click "Check".
-
-### 2. Connect a provider and model
-
-Authenticate a provider or your OpenCode subscription:
-
-```bash
-opencode auth login
-```
-
-Pick a provider (OpenCode Zen / Go, OpenAI, Anthropic, Google, OpenRouter, etc.)
+Pick a provider (OpenCode Go/Zen, OpenAI, Anthropic, Google, OpenRouter, etc.)
 and follow the prompts — the key is stored locally in
-`~/.local/share/opencode/auth.json` and never reaches Snapcode.
-
-Check saved connections:
-
-```bash
-opencode auth list
-```
-
-- **Local models and custom providers** (Ollama, LM Studio, etc.) are configured
-  in `~/.config/opencode/opencode.json` (the `provider` section) — the same way
-  as for the OpenCode CLI/TUI.
-- **The default model** is set in `opencode.json` (`"model":
-  "provider/model"`), or picked right in Snapcode's window header, or set
-  manually in **Settings → Default model** (passed as `--model`).
-
-View the current config and model list:
+`~/.local/share/opencode/auth.json` and never reaches Snapcode. Check saved
+connections with:
 
 ```bash
-opencode debug config
-opencode models
+"/Applications/Snapcode.app/Contents/MacOS/opencode" auth list --standalone
 ```
 
-### 3. Verify everything works
+- **The default model** can be picked in Snapcode's window header or set in
+  **Settings → Default model** (`provider/model`).
+- **Engine override (advanced):** if you need a custom OpenCode binary, set it
+  in **Settings → OpenCode engine** and press "Check". "Reset to bundled"
+  returns to the verified sidecar. Resolution order is explicit override →
+  bundled sidecar → login-shell `PATH`.
 
-```bash
-opencode run "Hi! Reply with one word"
-```
+### 2. Verify everything works
 
-If the command responds, return to Snapcode and click **"Check again"** in the
-guide (or just send a prompt). The guide closes once the binary is found, auth
-is connected and a model is resolved.
+Return to Snapcode and click **"Check again"** in the guide (or just send a
+prompt). The guide closes once the engine is found, auth is connected and a
+model is resolved.
 
-### 4. Optional: commands, skills, AGENTS.md
+### 3. Permissions and safety
+
+Snapcode's managed profile gives the engine a friendly assistant prompt and
+asks before consequential actions: running shell commands, editing files,
+accessing other directories, subagents and external/MCP tools. A confirmation
+dialog appears in the app with **Allow once / Allow for session / Deny**
+(unanswered prompts are denied automatically after 2 minutes; cancelling the
+task or quitting also denies them).
+
+### 4. Optional: AGENTS.md, commands and skills
 
 - **`/init`** in Snapcode — OpenCode creates an `AGENTS.md` in the current
-  folder describing the project; the agent will take it into account in future
+  folder describing the project; the agent takes it into account in future
   prompts.
-- **Custom commands**: markdown files in `~/.config/opencode/commands/` or the
-  project's `.opencode/commands/` — they appear in the `/` palette.
-- **Skills**: directories with `SKILL.md` in `~/.config/opencode/skills/` or
-  `.opencode/skills/` — available via `@` in the prompt.
-- **MCP servers** are connected with `opencode mcp` and become available to the
-  agent automatically.
+- Snapcode's managed profile is regenerated on launch and is intentionally
+  separate from `~/.config/opencode`; global and project OpenCode config does
+  not alter Snapcode's assistant behavior.
 
 ### 5. If something doesn't work
 
-```bash
-opencode service status    # background service status (commands and skills)
-opencode service start     # start the service manually
-```
-
-- **"opencode not found"** — install the CLI or set the path in settings.
-- **Auth error / "no model"** — run `opencode auth login` again or check
-  `opencode auth list`; then "Check again".
-- **`/…` commands don't work** — check `opencode service status`.
+- **Engine missing** — the sidecar ships inside `Snapcode.app`; reinstall the
+  app or open **Settings → OpenCode engine** and press "Check". A custom
+  override path can be cleared with "Reset to bundled".
+- **Auth error / "no model"** — run the `auth login` command from the setup
+  guide again or check `auth list --standalone`; then "Check again".
+- **A permission prompt is waiting** — answer the confirmation dialog in the
+  app; if it is dismissed, the action is denied and the task continues without
+  it.
+- **Updates** — stable is the default channel; opt into beta in settings to
+  get new app/engine builds before they are promoted to stable (see
+  [docs/releases.md](docs/releases.md)). The footer shows the app version and
+  the bundled engine version.
 
 ---
 
@@ -606,11 +583,12 @@ All data lives in
 
 ## Troubleshooting
 
-- **"opencode not found"** — check Settings → opencode binary path (the "Check"
-  button). Snapcode loads PATH via `/bin/zsh -l`, but GUI apps don't read
-  `.zshrc` automatically.
-- **`/…` commands don't run** — make sure the OpenCode background service is
-  running (`opencode service status`); Snapcode starts it when needed.
+- **"OpenCode engine not found"** — the bundled sidecar lives inside
+  `Snapcode.app/Contents/MacOS/opencode`; reinstall the app, or check a custom
+  override in **Settings → OpenCode engine** and reset to bundled.
+- **`/…` commands don't appear** — Snapcode runs its own managed profile; global
+  and project OpenCode configs are not loaded. Reopen the palette after the
+  engine status shows ready.
 - **Screenshot isn't attached** — grant Screen Recording permission and restart
   the app.
 - **Hotkey doesn't work** — another app is using it; a warning appears in the
