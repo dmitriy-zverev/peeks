@@ -110,6 +110,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             opencode::check_opencode,
             opencode::check_opencode_auth,
+            opencode::get_connected_providers,
             updater::check_update,
             updater::download_update,
             updater::install_update,

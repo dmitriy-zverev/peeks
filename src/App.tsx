@@ -168,6 +168,7 @@ export default function App() {
   const [shortcutError, setShortcutError] = React.useState<string | null>(null);
   const [currentModel, setCurrentModel] = React.useState<string | null>(null);
   const [models, setModels] = React.useState<ModelOption[]>([]);
+  const [connectedProviders, setConnectedProviders] = React.useState<string[]>([]);
   const [modelsLoading, setModelsLoading] = React.useState(false);
   const [modelsError, setModelsError] = React.useState<string | null>(null);
   const [usage, setUsage] = React.useState<UsageInfo | null>(null);
@@ -503,13 +504,20 @@ export default function App() {
       setModelsLoading(true);
       setModelsError(null);
       try {
-        const list = await invoke<ModelOption[]>("list_opencode_models", {
-          binary: binary.trim() ? binary.trim() : null,
-          workspace: ws,
-        });
+        const binaryArg = binary.trim() ? binary.trim() : null;
+        const [list, providers] = await Promise.all([
+          invoke<ModelOption[]>("list_opencode_models", {
+            binary: binaryArg,
+            workspace: ws,
+          }),
+          invoke<string[]>("get_connected_providers", {
+            binary: binaryArg,
+          }).catch(() => [] as string[]),
+        ]);
         modelsRef.current = list;
         modelsKeyRef.current = key;
         setModels(list);
+        setConnectedProviders(Array.isArray(providers) ? providers : []);
       } catch (err) {
         setModelsError(describeError(err));
       } finally {
@@ -3208,6 +3216,7 @@ export default function App() {
                 value={settings.model}
                 currentModel={currentModel}
                 models={models}
+                connectedProviders={connectedProviders}
                 loading={modelsLoading}
                 error={modelsError}
                 onSelect={selectModel}

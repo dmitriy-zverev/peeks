@@ -261,6 +261,7 @@ const en = {
   "model.empty": "No model found",
   "model.refreshing": "Refreshing list…",
   "model.freeBadge": "Free",
+  "model.connectedBadge": "Connected",
 
   "markdown.code": "code",
 
@@ -638,6 +639,7 @@ const ru: Record<TranslationKey, string> = {
   "model.empty": "Модель не найдена",
   "model.refreshing": "Обновляем список…",
   "model.freeBadge": "Бесплатно",
+  "model.connectedBadge": "Подключено",
 
   "markdown.code": "код",
 

@@ -71,6 +71,7 @@ interface ModelPickerProps {
   /** Model resolved from the user's current OpenCode configuration. */
   currentModel: string | null;
   models: ModelOption[];
+  connectedProviders?: string[];
   loading: boolean;
   error: string | null;
   onSelect: (model: string) => void;
@@ -84,6 +85,7 @@ export function ModelPicker({
   value,
   currentModel,
   models,
+  connectedProviders = [],
   loading,
   error,
   onSelect,
@@ -91,6 +93,10 @@ export function ModelPicker({
 }: ModelPickerProps) {
   const t = useT();
   const groups = React.useMemo(() => groupModels(models), [models]);
+  const connected = React.useMemo(
+    () => new Set(connectedProviders),
+    [connectedProviders],
+  );
   const selectedId = value.trim();
   const effective = selectedId || currentModel || "";
   const triggerLabel = effective
@@ -184,7 +190,22 @@ export function ModelPicker({
             ) : (
               <>
                 {groups.map(([provider, items]) => (
-                  <CommandGroup key={provider} heading={providerLabel(provider)}>
+                  <CommandGroup
+                    key={provider}
+                    heading={
+                      <span className="flex items-center gap-1.5">
+                        <span>{providerLabel(provider)}</span>
+                        {connected.has(provider) && (
+                          <Badge
+                            variant="outline"
+                            className="h-4 shrink-0 border-primary/30 bg-primary/10 px-1.5 fs-ui-xs font-medium text-primary"
+                          >
+                            {t("model.connectedBadge")}
+                          </Badge>
+                        )}
+                      </span>
+                    }
+                  >
                     {items.map((item) => (
                       <CommandItem
                         key={item.id}

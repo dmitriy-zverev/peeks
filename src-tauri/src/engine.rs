@@ -13,8 +13,8 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::opencode::{
-    build_args, expand_tilde, is_executable, parse_auth_has_credentials, parse_current_model,
-    parse_models_output, search_in_path,
+    build_args, expand_tilde, is_executable, parse_current_model, parse_models_output,
+    search_in_path,
 };
 
 /// Where the resolved engine binary came from, in resolution priority order.
@@ -278,6 +278,12 @@ pub trait AgentEngine: Send + Sync {
         path_env: &str,
         profile_dir: &Path,
     ) -> Result<bool, String>;
+    fn connected_providers(
+        &self,
+        binary: &str,
+        path_env: &str,
+        profile_dir: &Path,
+    ) -> Result<Vec<String>, String>;
     fn start_server(
         &self,
         binary: &str,
@@ -515,6 +521,15 @@ impl AgentEngine for OpenCodeEngine {
         path_env: &str,
         profile_dir: &Path,
     ) -> Result<bool, String> {
+        Ok(!self.connected_providers(binary, path_env, profile_dir)?.is_empty())
+    }
+
+    fn connected_providers(
+        &self,
+        binary: &str,
+        path_env: &str,
+        profile_dir: &Path,
+    ) -> Result<Vec<String>, String> {
         let mut cmd = Command::new(binary);
         configure_engine_command(&mut cmd, path_env, profile_dir);
         let output = cmd
@@ -531,7 +546,7 @@ impl AgentEngine for OpenCodeEngine {
         }
         let value: Value = serde_json::from_slice(&output.stdout)
             .map_err(|err| format!("Некорректный ответ opencode auth list: {err}"))?;
-        Ok(parse_auth_has_credentials(&value))
+        Ok(crate::opencode::parse_connected_providers(&value))
     }
 
     fn start_server(

@@ -1591,21 +1591,31 @@ pub async fn check_opencode(
     })
 }
 
-/// True when `opencode auth list --format json` reports at least one stored
-/// connection (provider credential). Used by the first-run setup guide.
-pub fn parse_auth_has_credentials(value: &Value) -> bool {
+/// Provider IDs with at least one stored connection in `opencode auth list --format json`.
+pub fn parse_connected_providers(value: &Value) -> Vec<String> {
     value
         .as_array()
         .map(|providers| {
-            providers.iter().any(|provider| {
-                provider
-                    .get("connections")
-                    .and_then(Value::as_array)
-                    .map(|connections| !connections.is_empty())
-                    .unwrap_or(false)
-            })
+            let mut ids: Vec<String> = providers
+                .iter()
+                .filter_map(|provider| {
+                    let connections = provider.get("connections").and_then(Value::as_array)?;
+                    if connections.is_empty() {
+                        return None;
+                    }
+                    let id = provider.get("id").and_then(Value::as_str)?.trim();
+                    if id.is_empty() {
+                        None
+                    } else {
+                        Some(id.to_string())
+                    }
+                })
+                .collect();
+            ids.sort_unstable();
+            ids.dedup();
+            ids
         })
-        .unwrap_or(false)
+        .unwrap_or_default()
 }
 
 #[tauri::command]
@@ -1624,6 +1634,24 @@ pub async fn check_opencode_auth(
     })
     .await
     .map_err(|err| format!("Ошибка проверки авторизации OpenCode: {err}"))?
+}
+
+#[tauri::command]
+pub async fn get_connected_providers(
+    app: AppHandle,
+    binary: Option<String>,
+) -> Result<Vec<String>, String> {
+    let (path_env, profile_dir) = {
+        let state = app.state::<TaskState>();
+        (state.path_env(), state.profile_dir())
+    };
+    let binary = binary.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        let resolved = OpenCodeEngine.resolve(&binary, &path_env)?;
+        OpenCodeEngine.connected_providers(&resolved.binary, &path_env, &profile_dir)
+    })
+    .await
+    .map_err(|err| format!("Ошибка проверки подключённых провайдеров: {err}"))?
 }
 
 #[tauri::command]
@@ -4096,16 +4124,33 @@ mod tests {
     #[test]
     fn parses_auth_list_credentials() {
         let empty = serde_json::json!([]);
-        assert!(!parse_auth_has_credentials(&empty));
+        assert!(parse_connected_providers(&empty).is_empty());
         let without = serde_json::json!([
             {"id": "openai", "name": "OpenAI", "connections": []}
         ]);
-        assert!(!parse_auth_has_credentials(&without));
+        assert!(parse_connected_providers(&without).is_empty());
         let with = serde_json::json!([
             {"id": "openai", "name": "OpenAI", "connections": [{"type": "credential", "id": "cred_1"}]}
         ]);
-        assert!(parse_auth_has_credentials(&with));
-        assert!(!parse_auth_has_credentials(&serde_json::json!({})));
+        assert_eq!(parse_connected_providers(&with), vec!["openai".to_string()]);
+        assert!(parse_connected_providers(&serde_json::json!({})).is_empty());
+    }
+
+    #[test]
+    fn parses_connected_provider_ids() {
+        let value = serde_json::json!([
+            {"id": "openai", "connections": [{"type": "credential", "id": "cred_1"}]},
+            {"id": "deepseek", "connections": []},
+            {"id": "opencode-go", "connections": [{"type": "credential", "id": "cred_2"}]},
+            {"id": "openai", "connections": [{"type": "env", "name": "X"}]},
+            {"connections": [{"type": "credential", "id": "cred_3"}]}
+        ]);
+        assert_eq!(
+            parse_connected_providers(&value),
+            vec!["openai".to_string(), "opencode-go".to_string()]
+        );
+        assert_eq!(parse_connected_providers(&serde_json::json!([])), Vec::<String>::new());
+        assert_eq!(parse_connected_providers(&serde_json::json!({})), Vec::<String>::new());
     }
 
     #[test]
