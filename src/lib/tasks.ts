@@ -80,6 +80,76 @@ export function formatLocalDateTime(ms: number, lang: Language): string {
   }
 }
 
+/** Human relative time, e.g. "in 5 minutes" / "через 5 минут". */
+export function formatRelativeTime(
+  ms: number,
+  now: number,
+  lang: Language,
+): string {
+  const diff = ms - now;
+  const abs = Math.abs(diff);
+  const sign = diff < 0 ? -1 : 1;
+  try {
+    const format = new Intl.RelativeTimeFormat(
+      lang === "ru" ? "ru-RU" : "en-US",
+      { numeric: "always" },
+    );
+    if (abs < 60_000) {
+      return format.format(sign * Math.max(1, Math.round(abs / 1000)), "second");
+    }
+    if (abs < 3_600_000) {
+      return format.format(sign * Math.round(abs / 60_000), "minute");
+    }
+    if (abs < 86_400_000) {
+      return format.format(sign * Math.round(abs / 3_600_000), "hour");
+    }
+    return format.format(sign * Math.round(abs / 86_400_000), "day");
+  } catch {
+    return formatLocalDateTime(ms, lang);
+  }
+}
+
+const WEEKDAY_KEYS: TranslationKey[] = [
+  "task.weekdayMon",
+  "task.weekdayTue",
+  "task.weekdayWed",
+  "task.weekdayThu",
+  "task.weekdayFri",
+  "task.weekdaySat",
+  "task.weekdaySun",
+];
+
+export function formatScheduleSummary(
+  schedule: TaskSchedule,
+  t: Translate,
+): string {
+  switch (schedule.kind) {
+    case "once":
+      return t("task.recurOnce");
+    case "interval": {
+      if (schedule.minutes % 60 === 0 && schedule.minutes >= 60) {
+        return t("task.recurEveryHours", { count: schedule.minutes / 60 });
+      }
+      return t("task.recurEveryMinutes", { count: schedule.minutes });
+    }
+    case "daily": {
+      const time = `${pad2(schedule.hour)}:${pad2(schedule.minute)}`;
+      return t("task.recurDaily", { time });
+    }
+    case "weekdays": {
+      const days = [...new Set(schedule.days)]
+        .filter((day) => day >= 1 && day <= 7)
+        .sort((a, b) => a - b);
+      const time = `${pad2(schedule.hour)}:${pad2(schedule.minute)}`;
+      if (days.join(",") === "1,2,3,4,5") {
+        return t("task.recurWeekdaysStandard", { time });
+      }
+      const labels = days.map((day) => t(WEEKDAY_KEYS[day - 1])).join(", ");
+      return t("task.recurWeekdaysList", { days: labels, time });
+    }
+  }
+}
+
 export function localTimeZone(): string {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -212,6 +282,7 @@ const TASK_ERROR_KEYS: Record<string, TranslationKey> = {
   task_schedule_invalid: "task.errorScheduleInvalid",
   task_prompt_empty: "task.errorPrompt",
   task_workspace_unavailable: "task.errorWorkspace",
+  task_not_found: "task.errorNotFound",
 };
 
 export function translateTaskError(message: string, tr: Translate): string {

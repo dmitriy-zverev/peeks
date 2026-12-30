@@ -440,6 +440,77 @@ impl TaskStore {
         tasks
     }
 
+    fn update(
+        &mut self,
+        id: &str,
+        prompt: String,
+        schedule: TaskSchedule,
+        now: i64,
+    ) -> Result<ScheduledTask, String> {
+        let prompt = prompt.trim().to_string();
+        if prompt.is_empty() {
+            return Err("task_prompt_empty".to_string());
+        }
+        if !schedule.is_valid() {
+            return Err("task_schedule_invalid".to_string());
+        }
+        let next_run_at = schedule
+            .next_run_at(now)
+            .ok_or_else(|| "task_schedule_past".to_string())?;
+        let task = self
+            .tasks
+            .iter_mut()
+            .find(|task| task.id == id)
+            .ok_or_else(|| "task_not_found".to_string())?;
+        task.prompt = prompt;
+        task.schedule = schedule;
+        task.enabled = true;
+        task.next_run_at = Some(next_run_at);
+        let view = task.clone();
+        self.save();
+        Ok(view)
+    }
+
+    /// Pause or resume a task. Pausing keeps the schedule definition and next
+    /// run timestamp untouched so the UI can still show them; the scheduler
+    /// skips disabled tasks. Resuming recalculates the next future occurrence
+    /// from `now`.
+    fn set_enabled(
+        &mut self,
+        id: &str,
+        enabled: bool,
+        now: i64,
+    ) -> Result<ScheduledTask, String> {
+        let task = self
+            .tasks
+            .iter_mut()
+            .find(|task| task.id == id)
+            .ok_or_else(|| "task_not_found".to_string())?;
+        if enabled {
+            let next_run_at = task
+                .schedule
+                .next_run_at(now)
+                .ok_or_else(|| "task_schedule_past".to_string())?;
+            task.enabled = true;
+            task.next_run_at = Some(next_run_at);
+        } else {
+            task.enabled = false;
+        }
+        let view = task.clone();
+        self.save();
+        Ok(view)
+    }
+
+    fn delete(&mut self, id: &str) -> Result<(), String> {
+        let before = self.tasks.len();
+        self.tasks.retain(|task| task.id != id);
+        if self.tasks.len() == before {
+            return Err("task_not_found".to_string());
+        }
+        self.save();
+        Ok(())
+    }
+
     fn claim_due(&mut self, now: i64) -> Option<ScheduledTask> {
         let index = self
             .tasks
@@ -591,6 +662,29 @@ impl TaskManager {
         self.store.lock().unwrap().list()
     }
 
+    pub fn update(
+        &self,
+        id: &str,
+        prompt: String,
+        schedule: TaskSchedule,
+        now: i64,
+    ) -> Result<ScheduledTask, String> {
+        self.with_store(|store| store.update(id, prompt, schedule, now))
+    }
+
+    pub fn set_enabled(
+        &self,
+        id: &str,
+        enabled: bool,
+        now: i64,
+    ) -> Result<ScheduledTask, String> {
+        self.with_store(|store| store.set_enabled(id, enabled, now))
+    }
+
+    pub fn delete(&self, id: &str) -> Result<(), String> {
+        self.with_store(|store| store.delete(id))
+    }
+
     pub fn claim_due(&self, now: i64) -> Option<ScheduledTask> {
         self.with_store(|store| store.claim_due(now))
     }
@@ -698,6 +792,30 @@ pub fn create_task(
 #[tauri::command]
 pub fn list_tasks(state: State<'_, TaskManager>) -> Vec<ScheduledTask> {
     state.list()
+}
+
+#[tauri::command]
+pub fn update_task(
+    state: State<'_, TaskManager>,
+    task_id: String,
+    prompt: String,
+    schedule: TaskSchedule,
+) -> Result<ScheduledTask, String> {
+    state.update(&task_id, prompt, schedule, now_millis())
+}
+
+#[tauri::command]
+pub fn set_task_enabled(
+    state: State<'_, TaskManager>,
+    task_id: String,
+    enabled: bool,
+) -> Result<ScheduledTask, String> {
+    state.set_enabled(&task_id, enabled, now_millis())
+}
+
+#[tauri::command]
+pub fn delete_task(state: State<'_, TaskManager>, task_id: String) -> Result<(), String> {
+    state.delete(&task_id)
 }
 
 #[tauri::command]
@@ -1260,6 +1378,148 @@ mod tests {
         assert!(!completed.enabled);
         assert_eq!(completed.last_status.as_deref(), Some("completed"));
         assert_eq!(completed.last_run_at, Some(51_000));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_changes_prompt_and_schedule_and_persists() {
+        let dir = temp_dir("update");
+        let mut store = TaskStore::new(dir.clone());
+        let task = store
+            .create("old".into(), "/tmp/ws".into(), once(10_000), 1_000)
+            .unwrap();
+        let updated = store
+            .update(&task.id, "  new prompt  ".into(), daily(9, 30), 2_000)
+            .unwrap();
+        assert_eq!(updated.prompt, "new prompt");
+        assert_eq!(updated.schedule, daily(9, 30));
+        assert!(updated.enabled);
+        assert_eq!(updated.next_run_at, Some(daily(9, 30).next_run_at(2_000).unwrap()));
+
+        // Editing a completed one-time task re-enables it with a future run.
+        store.claim_due(updated.next_run_at.unwrap()).unwrap();
+        store
+            .complete(&task.id, true, None, 3_000)
+            .unwrap();
+        let rescheduled = store
+            .update(&task.id, "again".into(), once(9_000), 4_000)
+            .unwrap();
+        assert!(rescheduled.enabled);
+        assert_eq!(rescheduled.next_run_at, Some(9_000));
+
+        let reloaded = TaskStore::new(dir.clone());
+        let stored = reloaded.list();
+        assert_eq!(stored.len(), 1);
+        assert_eq!(stored[0].prompt, "again");
+        assert_eq!(stored[0].schedule, once(9_000));
+        assert!(stored[0].enabled);
+        assert_eq!(stored[0].next_run_at, Some(9_000));
+
+        assert_eq!(
+            store
+                .update("missing", "x".into(), once(10_000), 5_000)
+                .unwrap_err(),
+            "task_not_found"
+        );
+        assert_eq!(
+            store
+                .update(&task.id, "   ".into(), once(10_000), 5_000)
+                .unwrap_err(),
+            "task_prompt_empty"
+        );
+        assert_eq!(
+            store
+                .update(&task.id, "x".into(), once(5_000), 5_000)
+                .unwrap_err(),
+            "task_schedule_past"
+        );
+        assert_eq!(
+            store
+                .update(&task.id, "x".into(), interval(0, 1_000), 5_000)
+                .unwrap_err(),
+            "task_schedule_invalid"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn paused_task_keeps_schedule_and_is_never_claimed_until_resumed() {
+        let dir = temp_dir("pause");
+        let mut store = TaskStore::new(dir.clone());
+        let anchor = 1_000_000;
+        let step = 60_000;
+        let task = store
+            .create(
+                "ping".into(),
+                "/tmp/ws".into(),
+                interval(1, anchor),
+                anchor,
+            )
+            .unwrap();
+        assert_eq!(task.next_run_at, Some(anchor + step));
+
+        let paused = store.set_enabled(&task.id, false, anchor).unwrap();
+        assert!(!paused.enabled);
+        assert_eq!(paused.schedule, interval(1, anchor));
+        assert_eq!(paused.next_run_at, Some(anchor + step));
+
+        // Paused tasks are never claimed, even when long overdue.
+        assert!(store.claim_due(anchor + 10 * step).is_none());
+        let (due, earliest) = store.due_and_earliest(anchor + 10 * step);
+        assert!(due.is_empty());
+        assert_eq!(earliest, None);
+
+        // Paused state and retained schedule survive a restart.
+        let mut reloaded = TaskStore::new(dir.clone());
+        let stored = reloaded.list();
+        assert_eq!(stored.len(), 1);
+        assert!(!stored[0].enabled);
+        assert_eq!(stored[0].schedule, interval(1, anchor));
+        assert!(reloaded.claim_due(anchor + 10 * step).is_none());
+
+        // Resuming recalculates the next future run from now and wakes claims.
+        let now = anchor + 10 * step + 15_000;
+        let resumed = reloaded.set_enabled(&task.id, true, now).unwrap();
+        assert!(resumed.enabled);
+        assert_eq!(resumed.schedule, interval(1, anchor));
+        let expected_next = interval(1, anchor).next_run_at(now).unwrap();
+        assert_eq!(resumed.next_run_at, Some(expected_next));
+        assert!(expected_next > now);
+        assert!(reloaded.claim_due(now).is_none());
+        assert_eq!(
+            reloaded.claim_due(expected_next).unwrap().id,
+            task.id
+        );
+
+        // A completed one-time task cannot be resumed without rescheduling.
+        let once_task = reloaded
+            .create("late".into(), "/tmp/ws".into(), once(100), 50)
+            .unwrap();
+        reloaded.claim_due(100).unwrap();
+        assert_eq!(
+            reloaded.set_enabled(&once_task.id, true, 200).unwrap_err(),
+            "task_schedule_past"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delete_removes_task_immediately_cancels_runs_and_persists() {
+        let dir = temp_dir("delete");
+        let mut store = TaskStore::new(dir.clone());
+        let task = store
+            .create("bye".into(), "/tmp/ws".into(), once(5_000), 1_000)
+            .unwrap();
+        store.delete(&task.id).unwrap();
+        assert!(store.list().is_empty());
+        assert!(store.claim_due(5_000).is_none());
+        assert_eq!(
+            store.delete(&task.id).unwrap_err(),
+            "task_not_found"
+        );
+
+        let reloaded = TaskStore::new(dir.clone());
+        assert!(reloaded.list().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -30,6 +30,7 @@ import {
 import { ChatHistoryMenu } from "@/components/ChatHistoryMenu";
 import { SessionSearchMenu } from "@/components/SessionSearchMenu";
 import { SessionTabs } from "@/components/SessionTabs";
+import { TasksPopover } from "@/components/TasksPopover";
 import { CopyButton } from "@/components/CopyButton";
 import { ModelPicker } from "@/components/ModelPicker";
 import { PromptInput } from "@/components/PromptInput";
@@ -130,12 +131,13 @@ const EXPANDED_HEIGHT = 600;
 const ATTACHMENTS_EXTRA = 62;
 const MAX_PROMPT_HISTORY = 100;
 
-type MenuKind = "workspace" | "model" | "history" | "search";
+type MenuKind = "workspace" | "model" | "history" | "search" | "tasks";
 const MENU_HEIGHTS: Record<MenuKind, number> = {
   workspace: 430,
   model: 540,
   history: 430,
   search: 430,
+  tasks: 460,
 };
 
 function describeError(error: unknown): string {
@@ -174,6 +176,7 @@ export default function App() {
   const [paletteIndex, setPaletteIndex] = React.useState(0);
   const [taskMode, setTaskMode] = React.useState(false);
   const [scheduleOpen, setScheduleOpen] = React.useState(false);
+  const [tasks, setTasks] = React.useState<ScheduledTask[]>([]);
 
   const [input, setInput] = React.useState("");
   const [inputExtra, setInputExtra] = React.useState(0);
@@ -312,6 +315,7 @@ export default function App() {
   const modelOpen = openMenu === "model";
   const historyOpen = openMenu === "history";
   const searchOpen = openMenu === "search";
+  const tasksOpen = openMenu === "tasks";
   const openMenuRef = React.useRef<MenuKind | null>(openMenu);
   openMenuRef.current = openMenu;
   const menuLayoutRef = React.useRef<{ active: boolean; lift: number }>({
@@ -799,10 +803,27 @@ export default function App() {
     [],
   );
 
+  const loadTasks = React.useCallback(async () => {
+    try {
+      const list = await invoke<ScheduledTask[]>("list_tasks");
+      if (Array.isArray(list)) setTasks(list);
+    } catch {
+      // Keep the last known list; the store stays the source of truth.
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (!hydrated) return;
+    void loadTasks();
+  }, [hydrated, loadTasks]);
+
   const handleMenuOpenChange = React.useCallback(
     async (kind: MenuKind, open: boolean) => {
       const seq = ++menuSeqRef.current;
       if (open) {
+        if (kind === "tasks") {
+          void loadTasks();
+        }
         if (kind === "model" && workspaceRef.current) {
           void loadModels(
             workspaceRef.current,
@@ -860,7 +881,7 @@ export default function App() {
         }
       }
     },
-    [loadModels, loadSessions],
+    [loadModels, loadSessions, loadTasks],
   );
 
   const selectModel = React.useCallback(
@@ -2404,8 +2425,8 @@ export default function App() {
   }, [closeSchedule]);
 
   const confirmSchedule = React.useCallback(
-    async (schedule: TaskSchedule): Promise<string | null> => {
-      const prompt = inputRef.current.trim();
+    async (promptValue: string, schedule: TaskSchedule): Promise<string | null> => {
+      const prompt = promptValue.trim();
       if (!prompt) return tr("task.errorPrompt");
       const ws = workspaceRef.current;
       if (!ws) return tr("task.errorWorkspace");
@@ -2419,6 +2440,7 @@ export default function App() {
       } catch (err) {
         return translateTaskError(describeError(err), tr);
       }
+      void loadTasks();
       closeSchedule();
       setTaskMode(false);
       setInput("");
@@ -2448,7 +2470,63 @@ export default function App() {
       window.requestAnimationFrame(() => textareaRef.current?.focus());
       return null;
     },
-    [closeSchedule, showToast, tr],
+    [closeSchedule, loadTasks, showToast, tr],
+  );
+
+  const updateTask = React.useCallback(
+    async (
+      task: ScheduledTask,
+      prompt: string,
+      schedule: TaskSchedule,
+    ): Promise<string | null> => {
+      try {
+        await invoke<ScheduledTask>("update_task", {
+          taskId: task.id,
+          prompt,
+          schedule,
+        });
+      } catch (err) {
+        return translateTaskError(describeError(err), tr);
+      }
+      await loadTasks();
+      showToast(tr("task.updatedToast"));
+      return null;
+    },
+    [loadTasks, showToast, tr],
+  );
+
+  const toggleTask = React.useCallback(
+    async (task: ScheduledTask, enabled: boolean) => {
+      try {
+        await invoke<ScheduledTask>("set_task_enabled", {
+          taskId: task.id,
+          enabled,
+        });
+      } catch (err) {
+        showToast(translateTaskError(describeError(err), tr));
+      }
+      await loadTasks();
+    },
+    [loadTasks, showToast, tr],
+  );
+
+  const deleteTask = React.useCallback(
+    async (task: ScheduledTask) => {
+      if (pendingScheduledRef.current?.id === task.id) {
+        pendingScheduledRef.current = null;
+      }
+      setTasks((current) => current.filter((item) => item.id !== task.id));
+      if (tasks.length <= 1) {
+        void handleMenuOpenChange("tasks", false);
+      }
+      try {
+        await invoke("delete_task", { taskId: task.id });
+      } catch (err) {
+        showToast(translateTaskError(describeError(err), tr));
+        await loadTasks();
+      }
+    },
+    [handleMenuOpenChange, loadTasks, showToast, tasks.length, tr],
   );
 
   const finishScheduledRun = React.useCallback(
@@ -2469,9 +2547,10 @@ export default function App() {
           // Best-effort result recording.
         }
       }
+      void loadTasks();
       processScheduledRef.current();
     },
-    [],
+    [loadTasks],
   );
 
   finishScheduledRef.current = (success, error) => {
@@ -2534,11 +2613,12 @@ export default function App() {
       } catch {
         // Best-effort result recording.
       }
+      void loadTasks();
       processScheduledRef.current();
       return;
     }
     scheduledRunIdRef.current = runId;
-  }, [replaceParts, scrollResponseToTop]);
+  }, [replaceParts, scrollResponseToTop, loadTasks]);
 
   const processScheduled = React.useCallback(async () => {
     if (!hydratedRef.current) return;
@@ -2560,6 +2640,7 @@ export default function App() {
       claimingRef.current = false;
     }
     if (!task) return;
+    void loadTasks();
     if (
       runningRef.current ||
       externalRunningRef.current ||
@@ -2570,7 +2651,7 @@ export default function App() {
       return;
     }
     await startScheduledRun(task);
-  }, [startScheduledRun]);
+  }, [loadTasks, startScheduledRun]);
 
   processScheduledRef.current = () => {
     void processScheduled();
@@ -3113,6 +3194,20 @@ export default function App() {
                   {t("app.updateTooltip", { version: updateAvailable })}
                 </TooltipContent>
               </Tooltip>
+            )}
+
+            {tasks.length > 0 && (
+              <TasksPopover
+                open={tasksOpen}
+                onOpenChange={(open) =>
+                  void handleMenuOpenChange("tasks", open)
+                }
+                side={menuFlipUp ? "top" : "bottom"}
+                tasks={tasks}
+                onToggle={toggleTask}
+                onDelete={deleteTask}
+                onUpdate={updateTask}
+              />
             )}
 
             <Tooltip>

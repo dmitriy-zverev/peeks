@@ -1,14 +1,16 @@
 import * as React from "react";
-import { AlertCircle, Clock, Loader2 } from "lucide-react";
+import { AlertCircle, Check, Clock, Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { useI18n, type TranslationKey } from "@/lib/i18n";
 import {
   formatLocalDateTime,
   localDateTimeToMs,
   localTimeZone,
   nextRunForSchedule,
+  pad2,
   parsePositiveInt,
   parseTimeParts,
   toDateInputValue,
@@ -34,27 +36,81 @@ const WEEKDAYS: { day: number; key: TranslationKey }[] = [
 
 export interface SchedulePopoverProps {
   prompt: string;
-  /** Returns an error message to display, or null when the task was created. */
-  onConfirm: (schedule: TaskSchedule) => Promise<string | null>;
+  /** Prefill the schedule when editing an existing task. */
+  initialSchedule?: TaskSchedule;
+  /** Show the prompt as an editable field (edit mode). */
+  editablePrompt?: boolean;
+  editing?: boolean;
+  onCancel?: () => void;
+  /** Returns an error message to display, or null when the task was saved. */
+  onConfirm: (prompt: string, schedule: TaskSchedule) => Promise<string | null>;
+}
+
+function initialOnceMs(initial?: TaskSchedule): number {
+  if (initial?.kind === "once") return initial.run_at;
+  return Date.now() + 60 * 60 * 1000;
+}
+
+function initialRepeatTime(initial?: TaskSchedule): string {
+  if (initial && (initial.kind === "daily" || initial.kind === "weekdays")) {
+    return `${pad2(initial.hour)}:${pad2(initial.minute)}`;
+  }
+  return "09:00";
+}
+
+function intervalToInput(initial?: TaskSchedule): {
+  value: string;
+  unit: IntervalUnit;
+} {
+  if (initial?.kind === "interval") {
+    const minutes = initial.minutes;
+    if (minutes >= 60 && minutes % 60 === 0) {
+      return { value: String(minutes / 60), unit: "hours" };
+    }
+    return { value: String(minutes), unit: "minutes" };
+  }
+  return { value: "15", unit: "minutes" };
 }
 
 export function SchedulePopoverContent({
   prompt,
+  initialSchedule,
+  editablePrompt = false,
+  editing = false,
+  onCancel,
   onConfirm,
 }: SchedulePopoverProps) {
   const { lang, t } = useI18n();
-  const [mode, setMode] = React.useState<ScheduleMode>("once");
-  const [date, setDate] = React.useState(() =>
-    toDateInputValue(Date.now() + 60 * 60 * 1000),
+  const onceMs = initialOnceMs(initialSchedule);
+  const initialInterval = intervalToInput(initialSchedule);
+  const [promptText, setPromptText] = React.useState(prompt);
+  const [mode, setMode] = React.useState<ScheduleMode>(() =>
+    initialSchedule && initialSchedule.kind !== "once" ? "repeat" : "once",
   );
-  const [time, setTime] = React.useState(() =>
-    toTimeInputValue(Date.now() + 60 * 60 * 1000),
+  const [date, setDate] = React.useState(() => toDateInputValue(onceMs));
+  const [time, setTime] = React.useState(() => toTimeInputValue(onceMs));
+  const [repeatKind, setRepeatKind] = React.useState<RepeatKind>(() => {
+    if (initialSchedule?.kind === "daily") return "daily";
+    if (initialSchedule?.kind === "weekdays") return "weekdays";
+    return "interval";
+  });
+  const [intervalValue, setIntervalValue] = React.useState(
+    initialInterval.value,
   );
-  const [repeatKind, setRepeatKind] = React.useState<RepeatKind>("interval");
-  const [intervalValue, setIntervalValue] = React.useState("15");
-  const [intervalUnit, setIntervalUnit] = React.useState<IntervalUnit>("minutes");
-  const [repeatTime, setRepeatTime] = React.useState("09:00");
-  const [weekdays, setWeekdays] = React.useState<number[]>([1, 2, 3, 4, 5]);
+  const [intervalUnit, setIntervalUnit] = React.useState<IntervalUnit>(
+    initialInterval.unit,
+  );
+  const [intervalAnchor, setIntervalAnchor] = React.useState(() =>
+    initialSchedule?.kind === "interval" ? initialSchedule.anchor : Date.now(),
+  );
+  const [repeatTime, setRepeatTime] = React.useState(() =>
+    initialRepeatTime(initialSchedule),
+  );
+  const [weekdays, setWeekdays] = React.useState<number[]>(() =>
+    initialSchedule?.kind === "weekdays"
+      ? [...initialSchedule.days]
+      : [1, 2, 3, 4, 5],
+  );
   const [touched, setTouched] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState(false);
@@ -91,7 +147,7 @@ export function SchedulePopoverContent({
       const schedule: TaskSchedule = {
         kind: "interval",
         minutes,
-        anchor: now,
+        anchor: intervalAnchor,
       };
       return { schedule, error: null, now };
     }
@@ -127,6 +183,7 @@ export function SchedulePopoverContent({
     repeatKind,
     intervalValue,
     intervalUnit,
+    intervalAnchor,
     repeatTime,
     weekdays,
     t,
@@ -176,7 +233,8 @@ export function SchedulePopoverContent({
   const handleConfirm = async () => {
     if (busy) return;
     setTouched(true);
-    if (!prompt.trim()) {
+    const effectivePrompt = (editablePrompt ? promptText : prompt).trim();
+    if (!effectivePrompt) {
       setError(t("task.errorPrompt"));
       return;
     }
@@ -204,7 +262,7 @@ export function SchedulePopoverContent({
         setError(t("task.errorInterval"));
         return;
       }
-      schedule = { kind: "interval", minutes, anchor: now };
+      schedule = { kind: "interval", minutes, anchor: intervalAnchor };
     } else {
       const parts = parseTimeParts(repeatTime);
       if (!parts) {
@@ -229,7 +287,7 @@ export function SchedulePopoverContent({
     setBusy(true);
     setError(null);
     try {
-      const result = await onConfirm(schedule);
+      const result = await onConfirm(effectivePrompt, schedule);
       if (result) setError(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -246,13 +304,32 @@ export function SchedulePopoverContent({
         </div>
         <div className="min-w-0 flex-1">
           <div className="fs-ui font-medium text-foreground">
-            {t("task.popoverTitle")}
+            {t(editing ? "task.editTitle" : "task.popoverTitle")}
           </div>
           <div className="fs-ui-xs text-muted-foreground">
-            {t("task.popoverDescription")}
+            {t(editing ? "task.editDescription" : "task.popoverDescription")}
           </div>
         </div>
       </div>
+
+      {editablePrompt && (
+        <label className="flex min-w-0 flex-col gap-1">
+          <span className="fs-ui-xs text-muted-foreground">
+            {t("task.promptLabel")}
+          </span>
+          <Textarea
+            value={promptText}
+            onChange={(event) => {
+              setPromptText(event.target.value);
+              clearError();
+            }}
+            rows={2}
+            aria-label={t("task.promptLabel")}
+            aria-invalid={Boolean(shownError && !promptText.trim())}
+            className="min-h-12 resize-none fs-ui-sm"
+          />
+        </label>
+      )}
 
       <div className="flex gap-0.5 rounded-lg bg-muted p-0.5">
         <Button
@@ -383,6 +460,9 @@ export function SchedulePopoverContent({
                 className="min-w-0 flex-1 px-1.5"
                 aria-pressed={repeatKind === kind}
                 onClick={() => {
+                  if (kind === "interval" && repeatKind !== "interval") {
+                    setIntervalAnchor(Date.now());
+                  }
                   setRepeatKind(kind);
                   clearError();
                 }}
@@ -406,6 +486,7 @@ export function SchedulePopoverContent({
                   placeholder={t("task.intervalPlaceholder")}
                   onChange={(event) => {
                     setIntervalValue(event.target.value);
+                    setIntervalAnchor(Date.now());
                     clearError();
                   }}
                   aria-label={t("task.intervalAria")}
@@ -432,6 +513,7 @@ export function SchedulePopoverContent({
                     aria-label={t("task.unitMinutesAria")}
                     onClick={() => {
                       setIntervalUnit("minutes");
+                      setIntervalAnchor(Date.now());
                       clearError();
                     }}
                   >
@@ -445,6 +527,7 @@ export function SchedulePopoverContent({
                     aria-label={t("task.unitHoursAria")}
                     onClick={() => {
                       setIntervalUnit("hours");
+                      setIntervalAnchor(Date.now());
                       clearError();
                     }}
                   >
@@ -526,20 +609,37 @@ export function SchedulePopoverContent({
         <span className="min-w-0 truncate fs-ui-xs text-muted-foreground">
           {t("task.timezoneNote", { zone: timeZone })}
         </span>
-        <Button
-          type="button"
-          size="sm"
-          className="shrink-0"
-          disabled={busy}
-          onClick={() => void handleConfirm()}
-        >
-          {busy ? (
-            <Loader2 className="size-3.5 animate-spin" />
-          ) : (
-            <Clock className="size-3.5" />
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onCancel && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={onCancel}
+            >
+              {t("common.cancel")}
+            </Button>
           )}
-          {busy ? t("task.confirming") : t("task.confirm")}
-        </Button>
+          <Button
+            type="button"
+            size="sm"
+            className="shrink-0"
+            disabled={busy}
+            onClick={() => void handleConfirm()}
+          >
+            {busy ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : editing ? (
+              <Check className="size-3.5" />
+            ) : (
+              <Clock className="size-3.5" />
+            )}
+            {busy
+              ? t(editing ? "task.saving" : "task.confirming")
+              : t(editing ? "common.save" : "task.confirm")}
+          </Button>
+        </div>
       </div>
     </div>
   );

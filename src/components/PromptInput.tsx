@@ -64,7 +64,10 @@ interface PromptInputProps {
   scheduleFlipUp?: boolean;
   onScheduleOpenChange: (open: boolean) => void;
   onCancelTaskMode: () => void;
-  onConfirmSchedule: (schedule: TaskSchedule) => Promise<string | null>;
+  onConfirmSchedule: (
+    prompt: string,
+    schedule: TaskSchedule,
+  ) => Promise<string | null>;
 }
 
 export function PromptInput({
