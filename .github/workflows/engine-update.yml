@@ -1,0 +1,202 @@
+name: Engine update
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Upstream OpenCode release tag to pin (defaults to the latest release)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: engine-update
+  cancel-in-progress: false
+
+jobs:
+  update-engine:
+    name: Check upstream OpenCode release
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Update engine pin from upstream release
+        id: pin
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          NOTES_FILE="$RUNNER_TEMP/engine-release-notes.md"
+          if [ -n "$RELEASE_TAG" ]; then
+            node scripts/update-engine-pin.mjs --release-tag "$RELEASE_TAG" --notes-file "$NOTES_FILE"
+          else
+            node scripts/update-engine-pin.mjs --notes-file "$NOTES_FILE"
+          fi
+
+      - name: Report up-to-date pin
+        if: steps.pin.outputs.update_available != 'true'
+        run: |
+          echo "Engine pin is up to date at ${{ steps.pin.outputs.version }} (latest upstream: ${{ steps.pin.outputs.latest_version }})."
+
+      - name: Stage host engine sidecar
+        id: stage
+        if: steps.pin.outputs.update_available == 'true'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          pnpm stage:engine 2>&1 | tee "$RUNNER_TEMP/stage.log"
+
+      - name: Smoke test staged engine
+        id: smoke
+        if: steps.pin.outputs.update_available == 'true' && steps.stage.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -o pipefail
+          pnpm smoke:engine 2>&1 | tee "$RUNNER_TEMP/smoke.log"
+
+      - name: Open or update draft engine update PR
+        if: steps.pin.outputs.update_available == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          VERSION: ${{ steps.pin.outputs.version }}
+          PREVIOUS_VERSION: ${{ steps.pin.outputs.previous_version }}
+          RELEASE_URL: ${{ steps.pin.outputs.release_url }}
+          NOTES_FILE: ${{ steps.pin.outputs.release_notes_file }}
+          REPO: ${{ steps.pin.outputs.repo }}
+          STAGE_OUTCOME: ${{ steps.stage.outcome }}
+          SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
+        run: |
+          set -euo pipefail
+          BRANCH="chore/update-engine-${VERSION}"
+          TITLE="chore: update OpenCode engine to ${VERSION}"
+          BODY_FILE="$RUNNER_TEMP/engine-pr-body.md"
+
+          if [ "$STAGE_OUTCOME" != "success" ]; then
+            SMOKE_STATUS="FAILED (staging failed before smoke test)"
+          elif [ "$SMOKE_OUTCOME" = "success" ]; then
+            SMOKE_STATUS="PASSED"
+          else
+            SMOKE_STATUS="FAILED"
+          fi
+
+          {
+            echo "## Upstream release"
+            echo
+            echo "- Engine version: \`${VERSION}\`"
+            echo "- Previous pin: \`${PREVIOUS_VERSION}\`"
+            echo "- Upstream repository: \`${REPO}\`"
+            echo "- Release: ${RELEASE_URL}"
+            echo
+            echo "### Upstream release notes"
+            echo
+            if [ -s "$NOTES_FILE" ]; then
+              head -c 40000 "$NOTES_FILE"
+              if [ "$(wc -c < "$NOTES_FILE")" -gt 40000 ]; then
+                echo
+                echo
+                echo "_Release notes truncated; see ${RELEASE_URL}._"
+              fi
+            else
+              echo "_No release notes were provided by upstream._"
+            fi
+            echo
+            echo "## Engine pin"
+            echo
+            echo "Updated \`engine-version.json\` from upstream \`SHA256SUMS\`:"
+            echo
+            node --input-type=module -e '
+              import { readFileSync } from "node:fs";
+              const pin = JSON.parse(readFileSync("engine-version.json", "utf8"));
+              console.log("| Target | Asset | SHA-256 |");
+              console.log("| --- | --- | --- |");
+              for (const [target, artifact] of Object.entries(pin.artifacts)) {
+                console.log(`| \`${target}\` | \`${artifact.asset}\` | \`${artifact.sha256}\` |`);
+              }
+            '
+            echo
+            echo "## Smoke test"
+            echo
+            echo "- Result: **${SMOKE_STATUS}**"
+            echo "- Command: \`pnpm smoke:engine\` against the newly staged host sidecar"
+            echo
+            if [ "$STAGE_OUTCOME" != "success" ]; then
+              echo "### Stage log"
+              echo
+              echo '```text'
+              if [ -f "$RUNNER_TEMP/stage.log" ]; then
+                tail -n 120 "$RUNNER_TEMP/stage.log"
+              else
+                echo "stage log unavailable"
+              fi
+              echo '```'
+            elif [ -s "$RUNNER_TEMP/smoke.log" ]; then
+              echo "### Smoke output"
+              echo
+              echo '```text'
+              tail -n 200 "$RUNNER_TEMP/smoke.log"
+              echo '```'
+            fi
+            echo
+            echo "This is a draft PR. Do not merge until the smoke test and review are green."
+          } > "$BODY_FILE"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add engine-version.json
+          git commit -m "$TITLE"
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+            git fetch origin "refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+            git push "--force-with-lease=refs/heads/$BRANCH:refs/remotes/origin/$BRANCH" origin "$BRANCH"
+          else
+            git push -u origin "$BRANCH"
+          fi
+
+          EXISTING="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$EXISTING" ]; then
+            gh pr edit "$EXISTING" --title "$TITLE" --body-file "$BODY_FILE"
+            echo "Updated PR #$EXISTING"
+          else
+            gh pr create --draft --base "$DEFAULT_BRANCH" --head "$BRANCH" --title "$TITLE" --body-file "$BODY_FILE"
+          fi
+
+      - name: Upload engine update diagnostics
+        if: always() && steps.pin.outputs.update_available == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-update-${{ steps.pin.outputs.version }}
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/stage.log
+            ${{ runner.temp }}/smoke.log
+            ${{ runner.temp }}/engine-release-notes.md
+            ${{ runner.temp }}/engine-pr-body.md
+
+      - name: Fail when staged engine smoke test fails
+        if: steps.pin.outputs.update_available == 'true' && (steps.stage.outcome != 'success' || steps.smoke.outcome != 'success')
+        run: |
+          echo "::error::Engine smoke test failed for ${{ steps.pin.outputs.version }}; see the draft PR and uploaded logs."
+          exit 1

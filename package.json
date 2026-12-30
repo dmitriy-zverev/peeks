@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "stage:engine": "node scripts/fetch-opencode.mjs",
+    "smoke:engine": "node scripts/smoke-opencode.mjs",
     "sign:local": "bash scripts/sign-local.sh"
   },
   "dependencies": {
