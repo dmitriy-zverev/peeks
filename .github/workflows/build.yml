@@ -50,6 +50,11 @@ jobs:
           TAURI_ENV_TARGET_TRIPLE: universal-apple-darwin
         run: pnpm stage:engine
 
+      - name: Smoke test bundled OpenCode engine
+        env:
+          TAURI_ENV_TARGET_TRIPLE: universal-apple-darwin
+        run: pnpm smoke:engine
+
       - name: Trust local code-signing certificate
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}

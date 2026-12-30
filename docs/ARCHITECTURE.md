@@ -712,6 +712,10 @@ interface Settings {
 - `cargo test real_models_smoke -- --ignored` — реальные `debug config` /
   `models` через найденный бинарник.
 - `pnpm build` — `tsc` (strict, `noUnusedLocals`) + Vite production build.
+- `pnpm smoke:engine` — офлайн smoke-тест staged/bundled бинарника движка
+  (версия, managed-профиль, auth list, models, NDJSON-стриминг через локальный
+  stub-провайдер). Процесс обновления пина и workflow — см.
+  [`docs/engine-updates.md`](engine-updates.md).
 - UI-потоки (меню, настройки, вложения, стоп, скролл, копирование, темы,
   выравнивание, направление меню) проверялись в Playwright с мок-реализацией
   Tauri IPC, а критичные сценарии (реальный ответ `opencode`, остановка,
