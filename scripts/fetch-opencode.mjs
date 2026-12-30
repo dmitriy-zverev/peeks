@@ -280,6 +280,9 @@ async function main() {
     const binaries = []
     for (const macOS of MACOS_TARGETS) {
       const prepared = await prepareTarget(pin, macOS)
+      // Tauri builds each macOS slice separately (its build script expects the
+      // arch-specific sidecar) and then bundles the universal sidecar.
+      stageFile(macOS, prepared.binaryPath, prepared.artifact.binary)
       binaries.push(prepared.binaryPath)
     }
     mkdirSync(binariesDir, { recursive: true })
