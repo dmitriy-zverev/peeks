@@ -25,8 +25,6 @@ import {
   Plus,
   RotateCcw,
   Settings as SettingsIcon,
-  Square,
-  Wrench,
 } from "lucide-react";
 
 import { ChatHistoryMenu } from "@/components/ChatHistoryMenu";
@@ -71,7 +69,6 @@ import {
   IMAGE_EXTENSIONS,
   isImagePath,
   joinParts,
-  toolLabel,
   type Attachment,
   type BinaryStatus,
   type ChatStateView,
@@ -179,7 +176,6 @@ export default function App() {
   const [externalRunning, setExternalRunning] = React.useState(false);
   const [stopping, setStopping] = React.useState(false);
   const [phase, setPhase] = React.useState<RunPhase>("idle");
-  const [activeTool, setActiveTool] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [cancelled, setCancelled] = React.useState(false);
   const [dragging, setDragging] = React.useState(false);
@@ -401,7 +397,6 @@ export default function App() {
       setExternalRunning(false);
       setStopping(false);
       setPhase("idle");
-      setActiveTool(null);
       historyIndexRef.current = null;
       historyDraftRef.current = "";
       resetCardNavigation();
@@ -434,7 +429,6 @@ export default function App() {
     setRunning(false);
     setStopping(false);
     setPhase("idle");
-    setActiveTool(null);
   }, []);
 
   const showToast = React.useCallback((message: string) => {
@@ -1533,11 +1527,9 @@ export default function App() {
         break;
       case "step_start":
         setPhase("thinking");
-        setActiveTool(null);
         break;
       case "tool":
         setPhase("tools");
-        setActiveTool(ev.title || toolLabel(ev.tool, languageRef.current));
         break;
       case "text": {
         const list = partsRef.current;
@@ -1568,7 +1560,6 @@ export default function App() {
         setRunning(false);
         setStopping(false);
         setPhase("idle");
-        setActiveTool(null);
         if (ev.cancelled) setCancelled(true);
         if (ev.error) setError((prev) => prev ?? ev.error);
         if (workspaceRef.current) {
@@ -2180,7 +2171,6 @@ export default function App() {
     setStopping(false);
     setRunning(true);
     setPhase("thinking");
-    setActiveTool(null);
     scrollResponseToTop();
 
     try {
@@ -2757,29 +2747,6 @@ export default function App() {
               </Tooltip>
             )}
 
-            {running && (
-              <>
-                <Badge
-                  variant="secondary"
-                  className="h-6 gap-1.5 rounded-md px-2 fs-ui-sm font-medium"
-                >
-                  <Loader2 className="size-3 animate-spin" />
-                  {phaseLabel}
-                </Badge>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="xs"
-                  className="h-6 gap-1 rounded-md border-destructive/30 px-2 fs-ui-sm text-destructive hover:bg-destructive/10 hover:text-destructive"
-                  onClick={() => void stopTask()}
-                  disabled={stopping}
-                >
-                  <Square className="size-2.5 fill-current" />
-                  {stopping ? t("app.stopping") : t("app.stop")}
-                </Button>
-              </>
-            )}
-
             {updateAvailable && (
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -3005,16 +2972,6 @@ export default function App() {
                     </div>
                   )}
 
-                  {!viewedCard && running && phase === "tools" && activeTool && (
-                    <div className="flex items-center gap-2 rounded-lg border border-border/60 bg-muted/35 px-2.5 py-1.5 fs-ui-sm text-muted-foreground">
-                      <Wrench className="size-3 shrink-0 text-primary" />
-                      <span className="shrink-0">{t("app.toolCommands")}</span>
-                      <span className="truncate font-mono fs-ui-sm text-foreground/90">
-                        {activeTool}
-                      </span>
-                    </div>
-                  )}
-
                   {!displayRunning &&
                     !displayResponseText &&
                     !displayError &&
@@ -3070,6 +3027,7 @@ export default function App() {
                 value={input}
                 onChange={handlePromptChange}
                 onSend={() => void submit()}
+                onStop={() => void stopTask()}
                 running={running || externalRunning}
                 stopping={stopping}
                 attachments={attachments}

@@ -4,6 +4,7 @@ import {
   Camera,
   Loader2,
   Paperclip,
+  Square,
   X,
 } from "lucide-react";
 
@@ -29,6 +30,7 @@ interface PromptInputProps {
   value: string;
   onChange: (value: string) => void;
   onSend: () => void;
+  onStop: () => void;
   running: boolean;
   stopping: boolean;
   attachments: Attachment[];
@@ -55,6 +57,7 @@ export function PromptInput({
   value,
   onChange,
   onSend,
+  onStop,
   running,
   stopping,
   attachments,
@@ -271,18 +274,30 @@ export function PromptInput({
           <TooltipTrigger asChild>
             <Button
               type="button"
-              variant={canSend ? "default" : "ghost"}
+              variant={running ? "outline" : canSend ? "default" : "ghost"}
               size="icon-sm"
               className={cn(
                 "icon-hit size-10 shrink-0 rounded-xl",
-                !canSend && "text-muted-foreground/50",
+                running &&
+                  "border-destructive/30 text-destructive hover:bg-destructive/10 hover:text-destructive",
+                !running && !canSend && "text-muted-foreground/50",
               )}
-              disabled={!canSend}
-              onClick={onSend}
-              aria-label={t("input.sendAria")}
+              disabled={running ? stopping : !canSend}
+              onClick={running ? onStop : onSend}
+              aria-label={
+                running
+                  ? stopping
+                    ? t("app.stopping")
+                    : t("app.stop")
+                  : t("input.sendAria")
+              }
             >
               {running ? (
-                <Loader2 className="size-5 animate-spin" />
+                stopping ? (
+                  <Loader2 className="size-5 animate-spin" />
+                ) : (
+                  <Square className="size-4 fill-current" />
+                )
               ) : (
                 <ArrowUp className="size-5" />
               )}
@@ -290,7 +305,9 @@ export function PromptInput({
           </TooltipTrigger>
           <TooltipContent side="bottom" className="whitespace-pre-line">
             {running
-              ? t("input.sendBusyTooltip")
+              ? stopping
+                ? t("app.stopping")
+                : t("app.stop")
               : t("input.sendTooltip")}
           </TooltipContent>
         </Tooltip>
