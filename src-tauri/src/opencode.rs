@@ -594,10 +594,12 @@ impl TaskState {
         inner.pending_permission = Some(pending);
     }
 
+    #[cfg(test)]
     pub(crate) fn pending_permission(&self) -> Option<PendingPermission> {
         self.inner.lock().unwrap().pending_permission.clone()
     }
 
+    #[cfg(test)]
     pub(crate) fn clear_pending_permission(&self) -> Option<PendingPermission> {
         self.inner.lock().unwrap().pending_permission.take()
     }
